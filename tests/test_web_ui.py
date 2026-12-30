@@ -270,7 +270,7 @@ def test_work_summary_distinguishes_failed_from_stopped(page):
     assert page.eval("getComputedStyle(log.querySelector('.cmds > summary')).display") == "none"
     page.eval("(() => { const t = log.querySelector('.turn'); t.classList.add('live'); foldRun([t], 0, true); })()")
     live = page.eval("log.querySelector('.turn > summary').textContent")
-    assert live.startswith("Working") and "1 stopped" in live and "failed" not in live, live
+    assert live.startswith("Thinking") and "1 stopped" in live and "failed" not in live, live
     assert "failed" not in page.eval("log.querySelector('.cmds > summary').textContent")
     assert page.eval("Boolean(log.querySelector('.step.failed'))")           # the command itself is still marked
     assert page.eval("log.querySelectorAll('.step .cmd > svg').length") == 2

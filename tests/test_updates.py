@@ -79,6 +79,57 @@ def test_the_check_runs_once_a_day(publish, monkeypatch):
     assert check()
 
 
+def test_long_session_checks_when_due_even_if_another_session_checked_at_start(publish, monkeypatch):
+    assert check()
+    now = time.time()
+    monkeypatch.setattr(updates.time, "time", lambda: now)
+    publish("999.0.1")
+    stop = threading.Event()
+    waits = []
+
+    def wait(seconds):
+        nonlocal now
+        waits.append((seconds, updates.newer()))
+        now += [3600, 3 * updates.DAY_S, 60, 60][len(waits) - 1]
+        return len(waits) == 4
+
+    monkeypatch.setattr(stop, "wait", wait)
+    worker = updates.check_later(stop=stop)
+    assert worker and worker.daemon
+    worker.join(10)
+    assert not worker.is_alive()
+    assert [version for _, version in waits] == [NEWER, NEWER, "999.0.1", "999.0.1"]
+    assert all(0 < seconds <= updates.DAY_S for seconds, _ in waits)
+    assert not check()
+
+
+def test_long_session_stops_when_disabled_or_closed(publish, monkeypatch):
+    assert check()
+    stop = threading.Event()
+    now = time.time()
+    monkeypatch.setattr(updates.time, "time", lambda: now)
+    publish("999.0.1")
+
+    def disable(seconds):
+        nonlocal now
+        session.write_settings({"update_check": False})
+        now += updates.DAY_S + 1
+        return False
+
+    with monkeypatch.context() as patch:
+        patch.setattr(stop, "wait", disable)
+        worker = updates.check_later(stop=stop)
+        worker.join(10)
+        assert not worker.is_alive()
+        assert updates.newer() == NEWER
+    session.write_settings({"update_check": True})
+    worker = updates.check_later(stop=stop)
+    wait_until(lambda: updates.newer() == "999.0.1", what="fresh check")
+    stop.set()
+    worker.join(10)
+    assert not worker.is_alive()
+
+
 def test_sessions_that_start_together_check_once(publish, monkeypatch):
     asked, urlopen = [], updates.urllib.request.urlopen
 

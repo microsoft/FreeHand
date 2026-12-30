@@ -42,6 +42,16 @@ def test_search_reuses_unchanged_history_across_queries_and_restarts(tmp_path, m
     assert not opened
 
 
+def test_search_preview_keeps_the_full_match_for_highlighting(tmp_path):
+    log = conversation(tmp_path, "Build notes")
+    reference = "Abc123" * 33 + "XY"
+    append(log, {"kind": "user", "text": "Ref: " + reference + " extra text"})
+    hub = server.Hub(tmp_path)
+    for length, expected in ((62, 80), (80, 80), (81, 81), (114, 114), (200, 200)):
+        hit = hub.search(reference[:length].lower())[0]
+        assert hit["line"] == "Ref: " + reference[:expected]
+
+
 def test_search_does_not_replay_tools_or_read_noninteractive_transcripts(tmp_path, monkeypatch):
     other = conversation(tmp_path, "", interactive=False)
     append(other, {"kind": "user", "text": "hidden"})

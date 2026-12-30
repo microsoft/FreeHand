@@ -26,6 +26,8 @@ import re
 import secrets
 import select
 import socket
+import stat
+import string
 import subprocess
 import sys
 import tempfile
@@ -33,12 +35,13 @@ import threading
 import time
 import urllib.parse
 import zlib
-from collections import Counter
+from collections import Counter, OrderedDict
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Literal
 
-from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, session_search,
+from freehand import (__version__, attachments, connections, export, mcp, modelicons, safepath, session, session_search,
                       snapshots, ui, usercommands, workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
@@ -68,6 +71,7 @@ def themed(page: bytes) -> bytes:
     return page.replace(b'<html lang="en">', b'<html lang="en" data-theme="' + theme.encode() + b'">', 1)
 
 
+MAX_IDLE_CONTROLLERS = 8      # keep recently viewed histories warm without polling every chat ever opened
 PING_S = 15.0                  # a comment line this often keeps an idle event stream open through proxies and sleeps
 TICKET_TTL_S = 1800.0          # a short-lived, path-scoped ticket for URLs that cannot carry an Authorization header
 TICKET_ROUTES = frozenset({"images", "queued-images", "file", "pdf", "events"})
@@ -142,28 +146,71 @@ def linked_file(c: Controller, raw: str, *, purpose: Literal["access", "menu", "
     raw = urllib.parse.unquote(raw)
     if raw.startswith(("//", "\\")) or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
-    workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
-    roots = {workdir, c.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     try:
         path = session.local_path(raw)
         # Keep only explicitly named locations: an absolute path or a path under the current user's home.
         own_home = raw.startswith(("~/", "~" + os.sep))
         location = path if path.is_absolute() and (own_home or not raw.startswith("~")) else None
-        path = (path if path.is_absolute() else workdir / path).resolve()
-        if (not any(path == r or r in path.parents for r in roots)
-                and not workbench.in_related_worktree(workdir, path)):
-            # Never reveal a symlink target or return file metadata for an external menu.
-            if purpose != "reveal" or path != location:
-                extra = {"location": file_location(path)} if purpose == "menu" and path == location else {}
-                raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
-                               "and the session or temporary directories.", **extra)
-        if not path.is_file():
-            raise ApiError(404, "This file no longer exists, or is not a regular file.")
-        return path
+        return resolve_reply_file(c, path, purpose=purpose, location=location)
     except ValueError:
         raise ApiError(400, "That is not a local file path.") from None
     except (OSError, RuntimeError):
         raise ApiError(404, "This file could not be found or read.") from None
+
+
+def _checked_reply_file(root: Path, path: Path) -> Path | None:
+    # Recheck the canonical path from the authorized root, without following any further links.
+    try:
+        checked = safepath.check_within(root, path)
+        if checked != path:
+            return None
+        info = checked.lstat()
+    except (safepath.OutsideRoot, FileNotFoundError, NotADirectoryError):
+        return None
+    if stat.S_ISREG(info.st_mode) and not getattr(info, "st_reparse_tag", 0):
+        return checked
+    return None
+
+
+def resolve_reply_file(c: Controller, source: Path, *, purpose: Literal["access", "menu", "reveal"] = "access",
+                       location: Path | None = None) -> Path:
+    """Prefer the working directory, even when a reply image or document also exists in the session."""
+    workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
+    folder = c.dir.resolve()
+    roots = {workdir, folder, Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+    path = Path(os.path.realpath(workdir / source))
+    root = next((r for r in roots if path.is_relative_to(r)), None)
+    if root is None:
+        root = workbench.related_worktree_root(workdir, path)
+    if root is not None:
+        checked = _checked_reply_file(root, path)
+        if checked is not None:
+            return checked
+    if not source.anchor:
+        # Treat ../<this session>/ as a label, not as permission to walk up to the sessions directory.
+        parts = source.parts
+        if parts[:2] == ("..", folder.name):
+            parts = parts[2:]
+        if parts and all(part != ".." and not Path(part).anchor for part in parts):
+            candidate = Path(os.path.realpath(folder.joinpath(*parts)))
+            checked = _checked_reply_file(folder, candidate)
+            if checked is not None:
+                return checked
+    if root is None:
+        if purpose == "reveal" and location is not None and path == location:
+            # Verify every component of this exact local filename. Its parent is not an authorized root.
+            anchors = (f"{d}:\\" for d in string.ascii_uppercase) if os.name == "nt" else ("/",)
+            for anchor in anchors:
+                if location.anchor.upper() == anchor:
+                    exact = _checked_reply_file(Path(anchor), location)
+                    if exact is not None:
+                        return exact
+                    break
+        # Never reveal a symlink target or return file metadata for an external menu.
+        extra = {"location": file_location(path)} if purpose == "menu" and path == location else {}
+        raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
+                       "and the session or temporary directories.", **extra)
+    raise ApiError(404, "This file no longer exists, or is not a regular file.")
 
 
 def linked_file_info(path: Path) -> dict[str, Any]:
@@ -322,16 +369,24 @@ class Hub:
         self.cwd = cwd.resolve()
         self.token = secrets.token_urlsafe(24)
         self.tickets: dict[str, tuple[str, float]] = {}
-        self.controllers: dict[str, Controller] = {}
+        self.controllers: OrderedDict[str, Controller] = OrderedDict()
+        self._requests: dict[int, set[Controller]] = {}
+        self._seq_floor = 0
         self.sidebar_index = session.SidebarIndex()
         self.search_index = session_search.Index(lambda: self.listed_sessions(_interactive))
         self.lock = threading.Lock()
         self._signin_lock = threading.Lock()
-        self.signin: dict[str, Any] = {}             # the ChatGPT sign-in under way, if any: its address, how it ended
+        self.signin: dict[str, Any] = {}  # latest sign-in shown in Settings
+        self._chatgpt_signin: dict[str, Any] = {}
         self.build = ""                              # set by a background server (daemon.py), for its client
         self.active = time.time()                    # the last request: a background server ends once idle
         self.workbench = workbench.Workbench(self)
         self.html_previews = HTMLPreviews()
+        self.update_lock = threading.Condition()
+        self.pending_replies = 0
+        self.update_epoch = time.monotonic_ns()
+        self.update_users = 0
+        self.updating = False
         self.on_shutdown: Any = None                 # a background server: how /api/shutdown stops it
 
     def issue_ticket(self, scope: str, held: str = "") -> str:
@@ -364,6 +419,59 @@ class Hub:
     def busy(self) -> bool:
         with self.lock:
             return any(c.busy for c in self.controllers.values())
+
+    @contextmanager
+    def using_service(self, *, activity: bool = True):
+        # Admit a request or commit to the installer, never both. Do not serialize unrelated turns or I/O.
+        with self.update_lock:
+            if self.updating:
+                raise ApiError(409, "Freehand is restarting for an update.")
+            self.update_users += 1
+            if activity:
+                self.update_epoch += 1
+        try:
+            yield
+        finally:
+            with self.update_lock:
+                self.update_users -= 1
+
+    @contextmanager
+    def pending_reply(self):
+        # Reserve the reply before starting work so shutdown cannot slip between the two.
+        with self.update_lock:
+            self.pending_replies += 1
+        try:
+            yield
+        finally:
+            with self.update_lock:
+                self.pending_replies -= 1
+                if not self.pending_replies:
+                    self.update_lock.notify_all()
+
+    def update_status(self, stop: str | None = None) -> tuple[str | None, str]:
+        """Only work owned by this service can be interrupted by replacing it."""
+        with self.update_lock:
+            # The client may already have read a reply whose writer has not returned. Only shutdown
+            # needs to drain those writes. Waiting releases the lock, so recheck all work and the ticket.
+            if stop is not None and self.pending_replies and not self.update_users:
+                if not self.update_lock.wait_for(lambda: not self.pending_replies, timeout=1):
+                    return None, "work"
+            if self.updating or self.update_users:
+                return None, "work"
+            if self.workbench.terminals_running():
+                return None, "terminal"
+            for state in (self.signin, self._chatgpt_signin):
+                if state and not (state.get("done") or state.get("error")):
+                    return None, "work"
+            with self.lock:
+                if any(c.busy or c.queued or c.waiting for c in self.controllers.values()):
+                    return None, "work"
+            ticket = str(self.update_epoch)
+            if stop is not None:
+                if stop != ticket:
+                    return None, "work"
+                self.updating = True
+            return ticket, ""
 
     def idle_for(self) -> float:
         """How long nothing has run and no page has been open (0 while either)."""
@@ -404,11 +512,40 @@ class Hub:
                 d = session.sessions_dir() / sid
                 if "/" in sid or sid in (".", "..") or not (d / "session.json").is_file():
                     raise ApiError(404, "No such session.")
-                self.controllers[sid] = Controller(d, Path(session.info(d).get("cwd") or self.cwd), user_input=True)
-            return self.controllers[sid]
+                c = Controller(d, Path(session.info(d).get("cwd") or self.cwd), user_input=True)
+                c.seq = self._seq_floor
+                self.controllers[sid] = c
+            self.controllers.move_to_end(sid)
+            c = self.controllers[sid]
+            held = self._requests.get(threading.get_ident())
+            if held is not None:
+                held.add(c)
+            self._trim_idle()
+            return c
+
+    def _trim_idle(self) -> None:
+        """Called under the hub lock. Never block a request waiting on another session's turn."""
+        if len(self.controllers) <= MAX_IDLE_CONTROLLERS:
+            return
+        held = set().union(*self._requests.values())
+        kept = 0
+        for sid, c in reversed(list(self.controllers.items())):
+            if c in held or not c.lock.acquire(blocking=False):
+                continue
+            try:
+                if not c.can_evict():
+                    continue
+                kept += 1
+                if kept > MAX_IDLE_CONTROLLERS:
+                    # An EventSource reconnecting with an old Last-Event-ID must get a snapshot, not an empty replay.
+                    self._seq_floor = max(self._seq_floor, c.seq + 1)
+                    c.closed = True
+                    del self.controllers[sid]
+            finally:
+                c.lock.release()
 
     def listed_sessions(self, include: Callable[[dict[str, Any]], bool] | None = None) -> list[dict[str, Any]]:
-        # Activity and usage need all runs and their metadata. Sidebar lists need only matching summaries.
+        # Usage needs every run. Activity and the sidebar can skip headless histories before reading details.
         found = self.sidebar_index.read(include) if include else session.all_sessions()
         known = {s["id"] for s in found}
         with self.lock:                     # a first message being set up (snapshot, files) is not on disk yet
@@ -797,7 +934,14 @@ class Hub:
     def sign_in(self) -> dict[str, Any]:
         """Start the ChatGPT sign-in: the browser part happens at the address returned, and settings() says when
         it is done."""
-        state: dict[str, Any] = {"url": None, "error": None, "done": False}
+        with self._signin_lock:
+            # Closing Settings or switching to Copilot does not stop the ChatGPT callback listener.
+            pending = self._chatgpt_signin
+            if pending and not (pending["done"] or pending["error"]):
+                self.signin = pending
+                return dict(pending)
+            state: dict[str, Any] = {"url": None, "error": None, "done": False, "code": None, "service": "chatgpt"}
+            self._chatgpt_signin = self.signin = state
         ready = threading.Event()
 
         def opened(url: str) -> None:
@@ -812,10 +956,9 @@ class Hub:
                 state["error"] = str(exc) or exc.__class__.__name__
             ready.set()
 
-        self.signin = state
         threading.Thread(target=run, name="freehand-signin", daemon=True).start()
         ready.wait(20)
-        return {k: state.get(k) for k in ("url", "error", "done", "code", "service")}
+        return dict(state)
 
     def remove(self, sid: str) -> None:
         """Take a session out of the list. Its directory is moved to trash/ under Freehand's home, not deleted."""
@@ -905,7 +1048,7 @@ class Hub:
             found.append((str(name), path.read_bytes()))
         return found
 
-    def create(self, cwd: Path | None, worktree: Any = None) -> Controller:
+    def create(self, cwd: Path | None, worktree: Any = None, picker: Any = None) -> Controller:
         """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
         (code "needs_trust")."""
@@ -915,21 +1058,38 @@ class Hub:
         if cwd is not None and session.trust(cwd) is None:
             raise ApiError(409, "Do you trust the files in this folder?", "needs_trust",
                            project=session.project_key(cwd))
+        config = None
+        if picker is not None:
+            if not isinstance(picker, dict) or not isinstance(picker.get("connection"), str):
+                raise ApiError(400, "Invalid connection selection.")
+            # Another window can change the default between the last overview and Send. Resolve the
+            # displayed profile in memory only, and use the exact config checked here for the session.
+            settings = session.read_settings()
+            cid = picker["connection"]
+            if cid != (settings.get("active_connection") or "current"):
+                settings = connections.materialize(settings)
+                connections.activate(settings, cid)
+            if picker.get("model") is not None:
+                models = connections.clean_models([picker["model"]])
+                if not models:
+                    raise ApiError(400, "Choose a model.")
+                settings["model"] = models[0]
+            config = session.new_config(cwd or self.cwd, interactive=True, settings=settings)
+            if ui.models_scope(config) != picker.get("models_scope"):
+                raise ApiError(409, "The connection changed. Check the model picker and try again.")
         if worktree and cwd is not None:              # a branch and folder of its own, then the session in it
             if not isinstance(worktree, dict):
                 raise ApiError(400, "Invalid worktree.")
             from freehand import gitflow
             base = str(worktree.get("base") or "")
             target = gitflow.new_worktree(cwd, worktree.get("branch"), base)
-            d = session.create(target, interactive=True, worktree={"project": cwd, "branch": worktree["branch"],
-                                                                   "base": base}, web=True)
+            checkout = {"project": cwd, "branch": worktree["branch"], "base": base}
+            d = session.create(target, interactive=True, worktree=checkout, web=True, config=config)
         else:
-            d = session.create(cwd, interactive=True, web=True)
+            d = session.create(cwd, interactive=True, web=True, config=config)
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
-        with self.lock:
-            self.controllers[d.name] = Controller(d, Path(session.info(d)["cwd"]), user_input=True)
-            return self.controllers[d.name]
+        return self.controller(d.name)
 
 
 def unexpected(exc: Exception) -> dict[str, Any]:
@@ -944,6 +1104,18 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "freehand"
     protocol_version = "HTTP/1.1"
     hub: Hub
+
+    def handle_one_request(self) -> None:
+        # A handler can be between looking up a controller and subscribing or starting a turn on it.
+        ident = threading.get_ident()
+        with self.hub.lock:
+            self.hub._requests[ident] = set()
+        try:
+            super().handle_one_request()
+        finally:
+            with self.hub.lock:
+                if self.hub._requests.pop(ident):
+                    self.hub._trim_idle()
 
     def log_message(self, *args: Any) -> None:     # the terminal that started the server stays quiet
         pass
@@ -1091,8 +1263,11 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, body, "application/pdf", {"Content-Disposition": "inline",
                        "Content-Security-Policy": "sandbox; frame-ancestors 'self'"})
         elif parts == ["api", "ping"]:              # desktop heartbeat and build replacement safety
-            self.json({"build": hub.build, "version": __version__,
-                       "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid()})
+            status = {"build": hub.build, "version": __version__,
+                      "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid()}
+            if query.get("update") == "1":
+                status["update_ticket"], status["update_blocked"] = hub.update_status()
+            self.json(status)
         elif parts == ["api", "state"]:
             limit = int(query["projects"]) if str(query.get("projects") or "").isdigit() else MAX_LISTED
             every = [p for p in str(query.get("all") or "").split("\n") if p]
@@ -1333,7 +1508,20 @@ class Handler(BaseHTTPRequestHandler):
             self._discard_refused_body()
             return
         try:
-            self.json(self.post([p for p in urllib.parse.urlsplit(self.path).path.split("/") if p], self.body()))
+            parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+            data = self.body()
+            if parts == ["api", "shutdown"] and "update_ticket" in data:
+                if not self.hub.on_shutdown or not self.hub.update_status(stop=str(data["update_ticket"]))[0]:
+                    raise ApiError(409, "Freehand is in use.")
+                self.hub.on_shutdown()
+                self.json({"ok": True})
+                return
+            # Flushing the desktop's own drafts is necessary even as the last step of a restart.
+            passive = parts in (["api", "workbench", "state"], ["api", "model-icons"])
+            with self.hub.pending_reply():
+                with self.hub.using_service(activity=not passive):
+                    payload = self.post(parts, data)
+                self.json(payload)
         except ApiError as exc:
             if exc.status in (400, 413):              # perhaps refused before the body was read: as above
                 self.close_connection = True
@@ -1376,7 +1564,7 @@ class Handler(BaseHTTPRequestHandler):
                 snapshots.warm_async(hub.folder(data["cwd"]))
             return {"ok": True}
         if parts == ["api", "sessions"]:
-            return {"id": hub.create(hub.location(data), data.get("worktree")).dir.name}
+            return {"id": hub.create(hub.location(data), data.get("worktree"), data.get("picker")).dir.name}
         if parts == ["api", "projects", "rename"]:
             hub.rename_project(data.get("path"), data.get("name"))
             return {"ok": True}

@@ -23,7 +23,18 @@
   let selected = "files";
   // a commit message being written outlives the Git panel being drawn again (a stage, an unstage, a refresh), one per
   // repository; it is let go once committed
-  const commitDrafts = new Map();
+  const commitDrafts = new Map(Object.entries(recall("freehand.commitDrafts", {})));
+  function saveCommitDrafts() {
+    try {
+      localStorage.setItem("freehand.commitDrafts", JSON.stringify(Object.fromEntries(commitDrafts)));
+      return true;
+    } catch { return false; }
+  }
+  function setCommitDraft(root, text) {
+    if (text) commitDrafts.set(root, text);
+    else commitDrafts.delete(root);
+    saveCommitDrafts();
+  }
   const filesAt = new Map();                          // the Files list's folder and options, per conversation
   // pages of the settings window (the workbench draws them there) and the settings tab each is on
   const settingsTab = { workspaces: "workspaces", usage: "usage", trash: "trash",
@@ -226,9 +237,10 @@
   }
   // A gateway routes different brands of models. Its own mark stays the same when the model changes.
   const connectionService = (p, presets) => p.config?.gateway ? null
-    : presets.find((x) => x.id === p.preset || x.name === p.name)
+    : presets.find((x) => x.id === p.preset)
+      // Names are editable, including on unfinished connections that Add connection may reuse.
       || presets.find((x) => x.id !== "custom" && (x.config.api_base || "") === (p.config?.api_base || "")
-        && x.config.provider === p.config?.provider
+        && x.config.provider === (p.config?.provider || "openai-responses")
         && (x.config.auth === "chatgpt") === (p.config?.auth === "chatgpt"));
   const connectionMark = (p, presets) => {
     const name = p.name || "";
@@ -717,7 +729,7 @@
           for (const f of data.files) {
             const check = el("input"); check.type = "checkbox"; check.setAttribute("aria-label", `Select ${f.path}`);
             check.addEventListener("change", () => {
-              if (check.checked) chosen.add(f.path); else chosen.delete(f.path);
+              if (check.checked) chosen.add(f); else chosen.delete(f);
               selection.hidden = !chosen.size;
             });
             const name = button("", () => show(f, false), "file-name");
@@ -746,15 +758,21 @@
           message.wrap.classList.add("git-message");
           message.input.placeholder = "Commit message";
           message.input.value = commitDrafts.get(data.root) || "";
-          message.input.addEventListener("input", () => commitDrafts.set(data.root, message.input.value));
-          const selectedPaths = () => {
+          message.input.addEventListener("input", () => setCommitDraft(data.root, message.input.value));
+          const selectedPaths = (action) => {
             if (!chosen.size) throw new Error("Select files first.");
-            return [...chosen];
+            const paths = [];
+            for (const file of chosen) {
+              // Restoring just the destination leaves the old path's deletion staged.
+              if (action === "unstage" && file.index === "R") paths.push(file.from);
+              paths.push(file.path);
+            }
+            return paths;
           };
-          selection.append(button("Stage selected", () => op("stage", { paths: selectedPaths() })),
-            button("Unstage", () => op("unstage", { paths: selectedPaths() })),
+          selection.append(button("Stage selected", () => op("stage", { paths: selectedPaths("stage") })),
+            button("Unstage", () => op("unstage", { paths: selectedPaths("unstage") })),
             button("Discard unstaged…", async () => {
-              const paths = selectedPaths();
+              const paths = selectedPaths("discard");
               if (await danger("Discard unstaged changes?", paths.join("\n"), "Discard"))
                 await op("discard", { paths, confirm: true });
             }, "danger"));
@@ -764,9 +782,9 @@
               if (await confirmDialog("Commit staged files?", "Git hooks and signing run as configured. "
                 + "Only the index is committed.", "Commit")) {
                 const said = message.input.value;
-                commitDrafts.delete(data.root);             // before the panel is drawn again around the commit
+                setCommitDraft(data.root, "");
                 try { await op("commit", { message: said }); }
-                catch (err) { commitDrafts.set(data.root, said); throw err; }
+                catch (err) { setCommitDraft(data.root, said); throw err; }
               }
             });
             // the panel's one main action, once there is something for it to act on
@@ -901,11 +919,23 @@
       // Cards are kept by conversation and changed in place as the list is fetched again, so a clock keeps
       // running, a button pressed keeps its state, and a card that leaves the tab folds away instead of vanishing.
       let filter = "running", first = true, items = [];
+      const pageSize = 50;
+      let limit = pageSize;
       const cards = new Map(), list = el("div", "act-list"), tabs = el("div", "wb-tabs act-tabs");
       const bar = el("div", "act-bar"), all = el("button", "btn act-all", tr("Mark all reviewed"));
+      const more = button(tr("More…"), () => {
+        const matches = items.filter(tests[filter]);
+        for (const s of matches.slice(limit, limit + pageSize)) {
+          const card = make(s);
+          cards.set(s.id, card);
+          fill(card, s);
+          list.append(card);
+        }
+        limit += pageSize;
+        more.hidden = matches.length <= limit;
+      }, "act-more");
       all.type = "button";
       bar.append(tabs, all);
-      body.replaceChildren(bar, list);
       const reviewedAt = (s) => (s.id in seen ? seen[s.id] : s.seen || 0);
       const unread = (s) => !s.busy && s.updated > reviewedAt(s) + 1;
       const failed = (s) => !s.busy && ["error", "failed", "interrupted"].includes(s.status);
@@ -925,9 +955,8 @@
           : `${Math.floor(t / 3600)}:${pad(Math.floor(t / 60) % 60)}:${pad(t % 60)}`;
       };
       const doingText = (d) => !d ? tr("Working in another window")
-        : { thinking: tr("Working"), writing: tr("Writing a reply"),
-          retrying: tr("Retrying…"), compacting: tr("Compacting the context…"),
-          tool: tr("Using $1…", d.text) }[d.kind] || d.text || tr("Working…");
+        : { thinking: "Thinking", writing: tr("Writing"),
+          retrying: tr("Retrying…"), compacting: tr("Compacting the context…") }[d.kind] || tr("Working");
       const statusText = (s) => ({ replied: tr("Done"), error: tr("Failed"),
         failed: tr("Failed"), interrupted: tr("Interrupted") })[s.status]
         || (s.status ? s.status.replace(/_/g, " ") : tr("Idle"));
@@ -945,12 +974,12 @@
         for (const id of ids) if (cards.get(id) && !tests[filter](items.find((s) => s.id === id) || {})) {
           leave(cards.get(id)); cards.delete(id);
         }
-        drawTabs();
+        draw();
         toast(ids.length === 1 ? tr("Marked as reviewed")
           : tr("$1 marked as reviewed", ids.length), [tr("Undo"), () => {
           for (const [id, at] of before) unmarkSeen(id, at);
           drawSessions();
-          load().catch(() => {});
+          draw();
         }]);
       };
       const make = (s) => {
@@ -1017,13 +1046,10 @@
           const count = s.question_count === 1 ? tr("1 question") : tr("$1 questions", s.question_count);
           side.replaceChildren(count, icon("chev"));
         } else if (s.busy) {
-          // what the conversation's own live line says: its latest step's description, kept while the model
-          // thinks between steps; a command only when its step has none, as the conversation shows it
-          const d = s.doing, raw = d?.kind === "command" && !d.label;
-          now.className = "act-now" + (raw ? " cmd" : "");
-          now.replaceChildren(...(raw ? [icon("prompt"), el("code", "", d.text)]
-            : [el("span", "shimmer", d?.label || doingText(d))]));
-          now.title = raw ? d.text : d?.label || "";
+          const label = s.doing?.label;
+          now.className = "act-now";
+          now.replaceChildren(el("span", label ? "shimmer model-status" : "shimmer", label || doingText(s.doing)));
+          now.title = label || "";
           card.dataset.since = String(s.since || s.updated);
           side.replaceChildren(el("span", "act-clock", clock(Number(card.dataset.since))));
         } else {
@@ -1061,11 +1087,14 @@
         if (first || (filter === "answers" && !answers)) {
           filter = answers ? "answers" : !items.some(tests.running) && items.some(unread) ? "unread" : "running";
         }
+        if (first) body.replaceChildren(bar, list, more);
         first = false;
         draw();
       };
       const draw = () => {
-        const shown = items.filter(tests[filter]);
+        const matches = items.filter(tests[filter]);
+        const shown = matches.slice(0, limit);
+        more.hidden = matches.length <= limit;
         const ids = new Set(shown.map((s) => s.id));
         for (const [id, card] of cards) if (!ids.has(id)) { leave(card); cards.delete(id); }
         let at = null;                                  // in the order of the list, new ones in their place
@@ -1089,19 +1118,38 @@
         tab.addEventListener("click", () => {
           if (filter === key) return;
           filter = key;
+          limit = pageSize;
           for (const card of cards.values()) card.remove();
           cards.clear();
           list.replaceChildren();
-          load().catch(() => {});
+          draw();
         });
         tabs.append(tab);
       }
       all.addEventListener("click", () => review(items.filter(tests[filter]).map((s) => s.id)));
+      // The sidebar already knows about live work. Don't hold it back while other windows and history load.
+      const known = new Map();
+      for (const s of activityRows(view.overview)) {
+        const busy = rowBusy(s), question_count = liveRow(s) ? view.state.questions?.length : s.question_count;
+        if (busy || question_count) known.set(s.id, { ...s, busy, question_count });
+      }
+      if (known.size) {
+        const preview = el("div", "act-list");
+        const rows = [...known.values()];
+        filter = rows.some(tests.answers) ? "answers" : "running";
+        for (const s of rows.filter(tests[filter]).slice(0, pageSize)) {
+          const card = make(s);
+          fill(card, { ...s, since: s.asked, doing: { kind: "working" } });
+          preview.append(card);
+        }
+        body.prepend(preview);
+      }
       await load();
       if (!active(body)) return;
       // A sidebar review changes local state; don't wait for the next server poll to reflect it here.
       addEventListener("freehand-read-change", draw);
-      let tick = 0;
+      const problem = text("", "wb-error");
+      let tick = 0, refreshing = false;
       const timer = setInterval(() => {
         if (!active(body)) {
           removeEventListener("freehand-read-change", draw);
@@ -1112,7 +1160,14 @@
           const clockNode = card.querySelector(".act-clock");
           if (clockNode) clockNode.textContent = clock(Number(card.dataset.since));
         }
-        if (++tick % 3 === 0) load().catch(() => {});
+        if (++tick % 3 === 0 && !refreshing) {
+          refreshing = true;
+          load().then(() => problem.remove()).catch((error) => {
+            if (!active(body)) return;
+            problem.textContent = error.message;
+            bar.after(problem);
+          }).finally(() => { refreshing = false; });
+        }
       }, 1000);
     },
     async workspaces(body) {
@@ -1360,6 +1415,7 @@
       let data = await request("connections");
       if (!active(body)) return;
       body.classList.add("models-simple");
+      let signInVersion = 0;
       const ordered = [...data.presets.filter((p) => p.id === "chatgpt"),
         ...data.presets.filter((p) => !["chatgpt", "custom", "ollama", "lmstudio"].includes(p.id)),
         ...["ollama", "lmstudio", "custom"].map((id) => data.presets.find((p) => p.id === id)).filter(Boolean)];
@@ -1428,14 +1484,19 @@
       const state = (p) => p.credential?.ready ? ["ok", tr("Ready")]
         : signs(p) || p.config.auth === "google" ? ["warn", tr("Needs you to sign in")]
           : ["warn", tr("Needs an API key")];
-      const save = async (p, change, key = null) => {
-        await post("connection", { id: p.id, name: p.name, config: { ...p.config, ...change }, key });
+      const refreshConnections = async () => {
         await loadOverview();
         if (!view.session) { view.models = null; drawModel(); }
         data = await request("connections");
         if (active(body)) draw();
       };
+      const save = async (p, change, key = null) => {
+        await post("connection", { id: p.id, name: p.name, config: { ...p.config, ...change }, key });
+        await refreshConnections();
+      };
       const draw = () => {
+        // Cancel and Other services replace the form without closing the Settings panel.
+        signInVersion++;
         const current = data.items.find((p) => p.id === data.active);
         if (modelsView.open === undefined) {
           const first = current?.credential?.ready ? null : (current || null);
@@ -1527,14 +1588,12 @@
             return sub("GitHub Copilot", p.credential?.ready
               ? tr("Signed in with your Copilot subscription.")
               : tr("Requires the optional official SDK; uses your Copilot subscription."),
-            button(tr("Sign in with GitHub"), () => signIn(() => request("connections")
-              .then((d) => { data = d; if (active(body)) draw(); }), "copilot"), "ink"));
+            button(tr("Sign in with GitHub"), () => signIn(refreshConnections, "copilot"), "ink"));
           }
           if (signs(p)) {
             if (p.credential?.ready) return sub(tr("ChatGPT"), tr("Signed in with your ChatGPT plan."));
             return sub(tr("ChatGPT"), tr("Sign in with your ChatGPT plan to use it."),
-              button(tr("Sign in with ChatGPT"),
-              () => signIn(() => request("connections").then((d) => { data = d; if (active(body)) draw(); })), "ink"));
+              button(tr("Sign in with ChatGPT"), () => signIn(refreshConnections), "ink"));
           }
           // Vertex AI: Google's own tools keep the sign-in; there is no key to paste here
           if (p.config.auth === "google") return sub(tr("Google Cloud sign-in"),
@@ -1940,7 +1999,7 @@
           // made the default once a model is chosen from what it lists
           const later = asDefault && !config.model && ["ollama", "lmstudio", "custom"].includes(preset.id);
           const result = await post("connection", unfinished
-            ? { id: unfinished.id, name: unfinished.name, config: { ...unfinished.config, ...config },
+            ? { id: unfinished.id, name: unfinished.name, config: unfinished.config, preset: config,
               key: key.value.trim() || null, default: asDefault && !later }
             : { name: unique(named.value.trim() || name || "Custom"), config, key: key.value.trim() || null,
               default: asDefault && !later });
@@ -1968,17 +2027,24 @@
       };
       // SDK startup can take time on first use; keep polling until the device code is ready.
       const signIn = async (then, service = "chatgpt", agreed = false) => {
+        // The action may be at the bottom of a scrolled page. Reveal each new message without moving focus.
+        const reveal = (node) => { if (active(node)) node.scrollIntoView({ block: "nearest" }); };
         let signin;
+        const version = ++signInVersion;
+        const current = () => version === signInVersion && active(body);
         body.querySelector(".signin-notice")?.remove();       // one failure shown, however often it is tried
         try {
           ({ signin } = await api("/api/login", agreed ? { service, allow_plaintext: true } : { service }));
         } catch (error) {
+          if (!current()) return;
           const notice = el("div", "card signin-notice", "");
           notice.append(text(error.message, "wb-error"));
           notice.setAttribute("role", "alert");
-          if (active(body)) body.prepend(notice);
+          body.prepend(notice);
+          reveal(notice);
           return;
         }
+        if (!current()) return;
         if (signin?.consent) {
           // Copilot's runtime runs with its keychain off: the person agrees to a credential file before any device
           // code is issued, instead of authorizing on GitHub and being refused afterwards.
@@ -1986,18 +2052,25 @@
             tr("Freehand runs the official Copilot runtime with its system keychain turned off, so your "
                 + "GitHub sign-in is kept in a file under $1 instead of the keychain.", signin.consent));
           ask.setAttribute("role", "group");
-          ask.append(actions("", button(tr("Cancel"), () => ask.remove()),
-            button(tr("Continue"), () => { ask.remove(); return signIn(then, service, true); }, "ink")));
-          body.querySelector(".signin-consent")?.remove();
-          body.prepend(ask);
+          // Keep the original button busy through consent and the device flow. A second poller for the
+          // same SDK login would otherwise run the connection callback twice.
+          const accepted = await new Promise((resolve) => {
+            ask.append(actions("", button(tr("Cancel"), () => resolve(false)),
+              button(tr("Continue"), () => resolve(true), "ink")));
+            body.querySelector(".signin-consent")?.remove();
+            body.prepend(ask);
+          });
+          ask.remove();
+          if (accepted && active(body)) return signIn(then, service, true);
           return;
         }
         let opened = false;
         const notice = el("div", "card signin-notice", tr("Starting sign-in…"));
         notice.setAttribute("role", "status");
         body.prepend(notice);
+        reveal(notice);
         try {
-          for (let i = 0; i < 400 && active(body); i++) {
+          for (let i = 0; i < 400 && current(); i++) {
             if (signin?.error) throw new Error(signin.error);
             if (signin?.url && !opened) {
               opened = true;
@@ -2007,16 +2080,24 @@
               notice.replaceChildren(text(signin.code
                 ? tr("Enter code $1 on GitHub.", signin.code)
                 : tr("Finish signing in in your browser.")), link);
+              reveal(notice);
             }
             if (signin?.done) { await then(); notice.remove(); return; }
             await new Promise((r) => setTimeout(r, 1500));
+            if (!current()) return;
             const next = await api(withCwd("/api/settings")).catch(() => null);
+            // Settings reports the latest sign-in across services. An untagged result belongs to ChatGPT.
+            if (next?.signin && (next.signin.service ?? "chatgpt") !== service) {
+              notice.remove();
+              return;
+            }
             if (next?.signin) signin = next.signin;
           }
-          if (active(body)) throw new Error(tr("Sign-in timed out. Try again."));
+          if (current()) throw new Error(tr("Sign-in timed out. Try again."));
         } catch (error) {
-          if (active(body)) notice.replaceChildren(text(error.message, "wb-error"));
+          if (current()) notice.replaceChildren(text(error.message, "wb-error"));
           notice.setAttribute("role", "alert");
+          reveal(notice);
         }
       };
       draw();
@@ -2739,7 +2820,7 @@
           keepDraft(); saveDrafts(); await window.freehandStorage.flush(); await desktop.restartService();
         }
       })));
-      if (desktop?.automaticUpdates) {
+      if (desktop?.automaticUpdates && !desktop.updateSettings) {
         const enabled = await desktop.automaticUpdates();
         if (!active(body)) return;
         const title = tr("Automatic updates");
@@ -2756,7 +2837,8 @@
           : tr("Download in the background and install on quit when idle.");
         help.push(card(title, detail, control));
       }
-      if (desktop?.checkUpdates) help.push(card(tr("Updates"), "", button(tr("Check for updates"),
+      if (desktop?.checkUpdates && !desktop.updateSettings) help.push(card(tr("Updates"), "",
+        button(tr("Check for updates"),
         async () => { const result = await desktop.checkUpdates(); toast(result.message); })));
       if (desktop?.platform === "win32" && desktop.quitFreehand) {
         const quit = button(tr("Quit Freehand completely"), () => desktop.quitFreehand());
@@ -2836,13 +2918,159 @@
     if (adding === "advanced") modelsView.advanced = "active";     // the default connection's full editor
     else if (adding) modelsView.adding = adding;
   };
-  window.freehandWorkbench = { open, render, feedback, editor, resetModels, selected: () => selected,
+  // The header shortcut and About must describe and run the same action.
+  function updateAction(state, refresh) {
+    const ready = state.version;
+    const label = ready ? tr("Freehand $1 downloaded", ready) : state.available
+      ? tr("Freehand $1 is available", state.available) : tr("Updates");
+    const reasons = {
+      work: tr("Waiting for work to finish. Freehand will retry automatically."),
+      terminal: tr("Close integrated terminals to update without interrupting them."),
+      draft: tr("Finish editing or save your drafts before restarting."),
+      later: tr("Postponed for 6 hours. You can update now."),
+      install: tr("Could not install the update. Try again later."),
+    };
+    const reason = ready && reasons[state.held] || "";
+    if (ready && !state.native && state.restart) {
+      const run = async () => {
+        if (!await desktop.installUpdate()) {
+          const current = await refresh();
+          toast(reasons[current?.held] || reasons.work);
+        }
+      };
+      return { label, reason, caption: tr("Install and restart"), run };
+    }
+    if (ready && !state.native && desktop.platform === "linux") return {
+      label, reason: tr("Install on quit"), caption: tr("Quit Freehand completely"), run: () => desktop.installUpdate(),
+    };
+    const caption = state.native ? tr("Install") : ready ? tr("Show in Finder")
+      : state.available ? tr("Download") : tr("Check for updates");
+    return { label, reason, caption, run: async () => {
+      const result = await desktop.checkUpdates();
+      toast(result.message);
+      await refresh();
+    } };
+  }
+
+  let updateRequest = 0;
+  async function readUpdate(mode) {
+    const request = ++updateRequest;
+    const state = await desktop.updateSettings(mode);
+    if (state.intro && state.restart && state.mode === "auto") {
+      const notice = el("div", "update-intro");
+      notice.setAttribute("role", "status");
+      const message = el("span");
+      const settings = el("button");
+      settings.type = "button";
+      settings.onclick = () => { notice.remove(); openSettings("about"); };
+      const dismiss = el("button", "icon");
+      dismiss.type = "button";
+      dismiss.append(icon("close"));
+      dismiss.onclick = () => notice.remove();
+      notice.append(icon("upgrade"), message, settings, dismiss);
+      $("dock").prepend(notice);
+    }
+    const intro = document.querySelector(".update-intro");
+    if (intro && state.mode !== "auto") intro.remove();
+    else if (intro) {
+      intro.querySelector("span").textContent = tr(
+        "Automatic updates are on. Freehand may save your work and restart, even in the background.");
+      intro.querySelector("button").textContent = tr("Settings");
+      intro.lastChild.setAttribute("aria-label", tr("Dismiss"));
+    }
+    if (request !== updateRequest) return state;
+    let trigger = $("head-update");
+    if (!state.version && !state.available) {
+      trigger?.parentElement.remove();
+      return state;
+    }
+    const { label, caption, reason, run } = updateAction(state, refreshUpdate);
+    if (!trigger) {
+      const shortcut = el("div", "update-shortcut");
+      trigger = el("button");
+      trigger.type = "button";
+      trigger.id = "head-update";
+      const tip = el("div");
+      tip.id = "head-update-tip";
+      tip.setAttribute("role", "tooltip");
+      trigger.setAttribute("aria-describedby", tip.id);
+      shortcut.append(trigger, tip);
+      $("more").before(shortcut);
+    }
+    trigger.replaceChildren(icon("upgrade"), el("span", "", tr("Updates")));
+    trigger.setAttribute("aria-label", `${tr("Updates")}: ${caption}`);
+    const tip = $("head-update-tip");
+    tip.replaceChildren(el("strong", "", caption), el("div", "", label));
+    if (reason) tip.append(el("div", "", reason));
+    trigger.onclick = guard(async event => {
+      // The first click can turn Download into Install before the second click lands.
+      if (event.detail > 1) return;
+      trigger.disabled = true;
+      try { await run(); } finally { trigger.disabled = false; }
+    });
+    return state;
+  }
+  const refreshUpdate = () => desktop?.updateSettings && readUpdate().catch(() => {});
+
+  // The release is owned by the desktop process. Reopening About must work after a missed notification.
+  function updateControls() {
+    const host = el("div", "update-controls");
+    const mac = desktop.platform === "darwin";
+    const refresh = async (mode) => {
+      const state = await readUpdate(mode);
+      const choices = [["auto", tr("Automatic")], ["notify", tr("Notify only")], ["off", tr("Off")]];
+      const title = tr("Automatic updates");
+      const picker = select(choices, state.mode, async next => {
+        picker.disabled = true;
+        try {
+          await refresh(next);
+          host.querySelector("select").focus({ preventScroll: true });
+        } catch {
+          picker.value = state.mode;
+          picker.disabled = false;
+          toast(tr("Could not save update preference"));
+        }
+      });
+      // Preserve the old quit-only consent until the user chooses one of the three new policies.
+      if (state.mode === "quit") {
+        const current = el("option", "", tr("Install on quit"));
+        current.value = "quit";
+        current.disabled = current.hidden = current.selected = true;
+        picker.prepend(current);
+        picker.value = "quit";
+      }
+      picker.setAttribute("aria-label", title);
+      const quit = tr("Download in the background and install on quit when idle.");
+      const details = {
+        auto: mac ? tr("Download in the background. Install manually from Finder.") : state.restart
+          ? tr("Restarts after saving your work. In the foreground you have 30 seconds to postpone.") : quit,
+        quit,
+        notify: tr("Check for updates without downloading them."),
+        off: tr("Only check when I ask."),
+      };
+      const policy = card(title, details[state.mode], picker);
+      policy.querySelector(".what span").id = "update-policy-detail";
+      picker.setAttribute("aria-describedby", "update-policy-detail");
+      const { label, reason, caption, run } = updateAction(state, refresh);
+      const action = button(caption, run, state.version && state.restart ? "ink" : "");
+      host.replaceChildren(policy, card(label, reason, action));
+      return state;
+    };
+    host.refresh = () => refresh().catch(() => toast(tr("Could not save update preference")));
+    host.refresh();
+    return host;
+  }
+
+  window.freehandWorkbench = { open, render, updateControls, refreshUpdate, feedback, editor, resetModels,
+    selected: () => selected, saveCommitDrafts,
     actions: () => sections.map((s) => ({
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings") : tr("Side panel"),
       run: () => open(s[0]),
     })) };
   const ready = applyAppearance();
+  ready.then(refreshUpdate);
   addEventListener("freehand-language", () => {
+    refreshUpdate();
     // Refresh read-only views that format dates and costs. Don't restart settings editors or a sign-in.
     const readOnly = ["health", "usage", "limits", "workspaces", "trash", "shortcuts"];
     if (settingsHost && active(settingsHost) && readOnly.includes(settingsKey)) {

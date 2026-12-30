@@ -420,9 +420,12 @@ def test_rejected_edit_does_not_bring_back_a_rewound_message(tmp_path):
     assert texts == ["first", "kept", "again"]
 
 
-@pytest.mark.parametrize("rejection", ["http-400", "response.failed", "error"])
+@pytest.mark.parametrize("rejection,batch", [
+    ("http-400", None), ("response.failed", None), ("error", None),
+    ("http-400", "append"), ("http-400", "rewrite"),
+])
 @pytest.mark.parametrize("resume", [False, True], ids=["same-run", "resumed-edit"])
-def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, rejection, resume):
+def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, rejection, resume, batch):
     requests = []
     edit = "\n".join([
         "python3 - <<'PY'",
@@ -430,10 +433,15 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
         "from pathlib import Path",
         "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'",
         "t = json.loads(p.read_text())",
-        "t['items'] = t['items'][:1] + [{'type': 'function_call_output', 'call_id': 'orphan', 'output': 'invalid edit'}]",
+        "" if batch == "append" else "t['items'] = t['items'][:1]",
+        "t['items'].append({'type': 'function_call_output', 'call_id': 'orphan', 'output': 'invalid edit'})",
         "p.write_text(json.dumps(t))",
         "PY",
     ])
+
+    calls = [call("bash", 1, command=edit)]
+    if batch:
+        calls.append(call("bash", 2, command="printf done >> witness.txt"))
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -452,8 +460,7 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
                 else:
                     send_sse(self, [{"type": rejection, **error}])
             else:
-                output = ([call("bash", 1, command=edit)] if len(requests) == 1 else
-                          [say("recovered")])
+                output = calls if len(requests) == 1 else [say("recovered")]
                 reply(self, 200, {"id": f"resp{len(requests)}", "status": "completed", "output": output,
                                   "usage": {"input_tokens": 10, "output_tokens": 1}})
 
@@ -483,7 +490,15 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
     assert not any(i.get("call_id") == "orphan" for i in transcript(h))
     assert any("last accepted transcript was restored" in t for t in developer_texts(requests[2]["input"]))
     assert meta(h)["status"] == "done" and meta(h)["model_calls"] == 2
-    assert meta(h)["bash_calls"] == 1 and meta(h)["transcript_edit_pending"] is False
+    assert meta(h)["bash_calls"] == len(calls) and meta(h)["transcript_edit_pending"] is False
+    if batch:
+        assert (tmp_path / "work" / "witness.txt").read_text() == "done"
+        second = [i for i in requests[1]["input"] if i.get("call_id") == "call_bash_2"]
+        assert [i["type"] for i in second] == ["function_call", "function_call_output"]
+        assert "[exit 0" in second[1]["output"]
+        assert [i for i in requests[2]["input"] if i.get("call_id") == "call_bash_2"] == second
+        assert [i for i in transcript(h) if i.get("call_id") == "call_bash_2"] == [
+            {**second[0], "id": "fc_bash_2"}, second[1]]
     journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
     assert len([item for item in journal if item["kind"] == "transcript_revert"]) == 1
     assert "; retrying in " not in (h / "log" / "harness.log").read_text()
@@ -806,6 +821,87 @@ def test_a_tool_call_left_without_a_result_is_repaired_on_resume(tmp_path):
     out = [i for i in sent if i.get("type") == "function_call_output"]
     assert len(out) == 1 and out[0]["output"].startswith("[harness] this tool call has no result")
     assert any("1 tool call(s) had no result" in t for t in developer_texts(sent))
+
+
+def test_a_completed_tool_result_is_on_disk_before_the_next_step(tmp_path):
+    """After a normal turn, a process killed mid-batch leaves the finished call's result; the resume reads it."""
+    srv = FakeResponses([[say("ready")],
+                         [call("bash", 1, command="printf witness > effect.txt"), call("bash", 2, command="true")],
+                         [say("resumed")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        mod = load_runtime(h)
+        assert mod.Agent(h).run() == 0
+        agent = mod.Agent(h)
+
+        def die(kind, data):
+            if kind == "tool_end":
+                raise SystemExit(73)
+
+        agent.observer = die
+        with pytest.raises(SystemExit):
+            agent.run()
+        assert (tmp_path / "work" / "effect.txt").read_text() == "witness"
+        assert meta(h)["transcript_sha"] == mod.sha((h / "transcript.json").read_bytes())
+        assert mod.Agent(h).run() == 0
+    finally:
+        srv.close()
+    sent = srv.requests[-1]["input"]
+    results = {i["call_id"]: i["output"] for i in sent if i.get("type") == "function_call_output"}
+    assert "[exit 0" in results["call_bash_1"] and "[harness]" not in results["call_bash_1"]
+    assert results["call_bash_2"].startswith("[harness] this tool call has no result")
+
+
+def test_tool_calls_reach_the_transcript_before_any_of_them_runs(tmp_path):
+    srv = FakeResponses([[say("ready")], [call("bash", 1, command="printf witness > effect.txt")], [say("resumed")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        mod = load_runtime(h)
+        assert mod.Agent(h).run() == 0
+        agent = mod.Agent(h)
+
+        def die(kind, data):
+            if kind == "tool_start":
+                raise SystemExit(73)
+
+        agent.observer = die
+        with pytest.raises(SystemExit):
+            agent.run()
+        assert not (tmp_path / "work" / "effect.txt").exists()
+        assert "function_call" in [i.get("type") for i in transcript(h)]
+        assert mod.Agent(h).run() == 0
+    finally:
+        srv.close()
+    sent = srv.requests[-1]["input"]
+    results = [i for i in sent if i.get("type") == "function_call_output"]
+    assert len(results) == 1 and results[0]["output"].startswith("[harness] this tool call has no result")
+
+
+def test_opening_a_session_running_elsewhere_leaves_its_transcript_alone(tmp_path):
+    """A second window's start() must not repair open calls of the turn still running elsewhere."""
+    srv = FakeResponses([[say("ready")], [call("bash", 1, command="true"), call("bash", 2, command="true")],
+                         [say("resumed")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        mod = load_runtime(h)
+        assert mod.Agent(h).run() == 0
+        agent = mod.Agent(h)
+
+        def die(kind, data):
+            if kind == "tool_end":
+                raise SystemExit(73)
+
+        agent.observer = die
+        with pytest.raises(SystemExit):
+            agent.run()
+        before = transcript(h)
+        holder = mod.Agent(h)
+        with holder._session_lock():
+            mod.Agent(h).start()
+        assert transcript(h) == before
+        assert mod.Agent(h).run() == 0
+    finally:
+        srv.close()
 
 
 def test_a_reply_without_a_tool_call_ends_a_headless_run(tmp_path):

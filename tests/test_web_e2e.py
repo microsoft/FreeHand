@@ -299,8 +299,9 @@ def test_web_e2e_settings_inline_key_and_a_command_that_runs_without_a_question(
         # The added connection is the default; point back to FakeResponses for step 3.
         assert session.load_settings().get("provider") == providers.CHAT
         assert "deepseek" in (session.load_settings().get("api_base") or "")
-        session.set_default_provider(providers.RESPONSES)
-        session.save_setting("api_base", srv.url)
+        session.set_default_provider(providers.RESPONSES, {"api_base": srv.url, "auth": "none"})
+        chrome_page.eval("loadOverview()")  # Send uses the displayed connection, not a later server default.
+        assert chrome_page.eval("pickerConnection()") == session.read_settings()["active_connection"]
 
         # 2. The defaults have nothing about a sandbox, and the composer has no permissions chip
         chrome_page.eval("""(() => {

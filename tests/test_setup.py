@@ -38,6 +38,25 @@ def test_settings_must_be_a_json_object(isolated_home, capsys):
     assert "must hold a JSON object" in capsys.readouterr().err
 
 
+def test_settings_read_retries_a_windows_sharing_violation(isolated_home, monkeypatch):
+    session.write_settings({"theme": "dark"})
+    path = session.settings_path()
+    read = Path.read_text
+    blocked = True
+
+    def read_text(self, *args, **kwargs):
+        nonlocal blocked
+        if self == path and blocked:
+            blocked = False
+            raise PermissionError("sharing violation")
+        return read(self, *args, **kwargs)
+
+    monkeypatch.setattr(session.osutil, "WINDOWS", True)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert session.read_settings() == {"theme": "dark"}
+    assert not blocked
+
+
 def test_a_setting_is_saved_next_to_the_others(isolated_home):
     session.save_setting("model", "gpt-6-astra")
     session.save_setting("theme", "light")

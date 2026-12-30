@@ -333,6 +333,30 @@ def test_context_settings_are_opt_in_and_save_current_or_new_defaults(client, ch
     assert not chrome_page.exceptions
 
 
+def test_unstage_a_rename_restores_both_paths_and_keeps_other_files_staged(client, chrome_page):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "old.txt").write_text("original content\n")
+    git(cwd, "add", "old.txt")
+    git(cwd, "commit", "-m", "initial")
+    git(cwd, "mv", "old.txt", "new.txt")
+    (cwd / "other.txt").write_text("unrelated\n")
+    git(cwd, "add", "other.txt")
+
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+    rename = '.git-files [data-path="new.txt"]'
+    chrome_page.wait_for(f"Boolean(document.querySelector('{rename} .st-R'))")
+    chrome_page.eval(f"document.querySelector('{rename} input').click()")
+    chrome_page.eval("[...document.querySelectorAll('.git-selection button')].find(b => b.textContent === 'Unstage')"
+                     ".click()")
+    chrome_page.wait_for(f"Boolean(document.querySelector('{rename} .st-U'))")
+    assert git(cwd, "diff", "--cached", "--name-status").splitlines() == ["A\tother.txt"]
+    assert (cwd / "new.txt").read_text() == "original content\n"
+    assert not (cwd / "old.txt").exists()
+
+
 def test_a_commit_message_being_written_survives_staging_and_goes_once_committed(client, chrome_page):
     sid = create(client)
     cwd = client.hub.cwd
@@ -447,6 +471,86 @@ def test_activity_finds_questions_even_in_folded_and_pinned_conversations(client
         busy.busy = False
 
 
+def test_activity_waits_for_first_load_and_switches_tabs_without_another_request(client, chrome_page):
+    from test_no_project import record
+
+    sid = create(client)
+    record(client.hub.controller(sid).dir, "Check the documentation")
+    record(session.create(client.hub.cwd, interactive=False), "Automated report")
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("""const originalFetch = window.fetch;
+        window.taskRequests = 0;
+        window.fetch = (url, ...args) => {
+            if (!String(url).includes('/workbench/tasks')) return originalFetch(url, ...args);
+            taskRequests++;
+            return new Promise(resolve => {
+                window.releaseTasks = () => resolve(originalFetch(url, ...args));
+                window.failTasks = () => resolve(new Response('{"error":"Unavailable"}', {status: 503}));
+            });
+        };
+        void freehandWorkbench.open('tasks')""")
+    page.wait_for("Boolean(window.releaseTasks)")
+    assert page.eval("document.querySelector('.workbench').innerText.trim()") == "Loading…"
+    # Drive the one-second Activity clock without depending on browser scheduling.
+    page.eval("""const interval = window.setInterval;
+        window.setInterval = (fn, ms, ...args) => {
+            if (ms !== 1000) return interval(fn, ms, ...args);
+            window.tickActivity = () => { fn(); fn(); fn(); };
+            window.setInterval = interval;
+            return 0;
+        };
+        void releaseTasks()""")
+    page.wait_for("Boolean(document.querySelector('.act-tabs .on'))")
+    assert page.eval("""document.querySelector('.act-tabs [data-filter=all]').click();
+        [...document.querySelectorAll('.act-card')].map(c => c.dataset.id)""") == [sid]
+    assert page.eval("taskRequests") == 1
+    assert page.eval("tickActivity(); tickActivity(); taskRequests") == 2
+    page.eval("void failTasks()")
+    page.wait_for("document.querySelector('.workbench .wb-error')?.innerText === 'Unavailable'")
+    assert page.eval("document.querySelector('.act-card').dataset.id") == sid
+    page.eval("tickActivity(); void releaseTasks()")
+    page.wait_for("taskRequests === 3 && !document.querySelector('.workbench .wb-error')")
+
+
+def test_activity_shows_known_work_before_history_and_expands_long_lists(client, chrome_page):
+    from test_no_project import record
+
+    page = chrome_page
+    sid = create(client)
+    record(client.hub.controller(sid).dir, "Focus")
+    run = client.hub.controller(create(client))
+    record(run.dir, "Running now", 2)
+    run.busy = True
+    try:
+        start(page, client, sid)
+        page.wait_for("document.querySelector('#inbox .running').textContent === '1'")
+        page.eval("""const fetchOriginal = window.fetch;
+            const historyRows = Array.from({length: 5000}, (_, i) => ({id: `job-${i}`, updated: 1,
+                busy: false, title: `Job ${i}`, seen: 2, status: 'done'}));
+            window.fetch = (url, ...args) => {
+                if (!String(url).includes('/workbench/tasks')) return fetchOriginal(url, ...args);
+                return new Promise(resolve => window.finishHistory = () => resolve(new Response(
+                    JSON.stringify({items: historyRows}))))
+            };
+            void freehandWorkbench.open('tasks')""")
+        page.wait_for("Boolean(window.finishHistory)")
+        assert page.eval("document.querySelector('.act-card .act-title')?.textContent") == "Running now"
+        page.eval("void finishHistory()")
+        page.wait_for("Boolean(document.querySelector('.act-empty'))")
+        page.eval("document.querySelector('.act-tabs [data-filter=all]').click()")
+        count = "document.querySelectorAll('.act-card').length"
+        first = page.eval(count)
+        assert 0 < first <= 100
+        page.eval("document.querySelector('.act-more').click()")
+        assert first < page.eval(count) <= 2 * first
+        page.eval("document.querySelector('.act-tabs [data-filter=running]').click()")
+        assert page.eval(count) == 0
+        assert page.eval("document.querySelector('.act-more').hidden")
+    finally:
+        run.busy = False
+
+
 def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(client, chrome_page):
     import time
     from test_no_project import record
@@ -471,18 +575,22 @@ def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(clien
         page.wait_for("Boolean(document.querySelector('.act-card'))")
         # running: what it is doing now, and for how long
         assert page.eval("[...document.querySelectorAll('.act-card')].map(c => c.dataset.id)") == [run]
-        assert page.eval("document.querySelector('.act-now.cmd code').textContent") == "npm test -- --watch=false"
+        assert page.eval("document.querySelector('.act-now').textContent") == "Working"
+        assert not page.eval("document.querySelector('.act-now').title")
         assert page.eval("/^1:1\\d$/.test(document.querySelector('.act-clock').textContent)")
         assert page.eval("document.querySelector('.act-dot').classList.contains('working')")
         # stopping is a small square button named for a screen reader, there while the row is pointed at
         assert page.eval("document.querySelector('.act-stop').getAttribute('aria-label')") == "Stop"
         page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 1, "y": 1})
         page.wait_for("getComputedStyle(document.querySelector('.act-stop')).opacity === '0'")
-        # a described step says what the conversation says, and keeps saying it while the model thinks after it
+        # a described step says what the conversation says, until the command finishes
         c.emit({"type": "tool_start", "name": "bash", "args": {"command": "ls", "description": "List the brand icons"}})
+        page.wait_for("document.querySelector('.act-now').textContent === 'List the brand icons'")
         c.emit({"type": "tool_end", "name": "bash", "ok": True})
         c.emit({"type": "model_call"})
-        page.wait_for("document.querySelector('.act-now').textContent === 'List the brand icons'")
+        page.wait_for("document.querySelector('.act-now').textContent === 'Thinking'")
+        c.emit({"type": "text", "delta": "Done"})
+        page.wait_for("document.querySelector('.act-now').textContent === 'Writing'")
         assert not page.eval("document.querySelector('.act-now').classList.contains('cmd')")
         counts = "Object.fromEntries([...document.querySelectorAll('.act-tabs button')].map(b => " \
                  "[b.dataset.filter, b.querySelector('.count').textContent]))"
@@ -522,13 +630,12 @@ def test_a_turn_says_what_it_is_doing():
     assert doing({"type": "text", "delta": "."}, now) is now and now["kind"] == "writing"
     assert doing({"type": "tool_start", "name": "read_image", "args": {}}, now) == {"kind": "tool", "text": "read_image"}
     assert doing({"type": "turn_end", "status": "replied"}, now) is None
-    # a described step: its description is what Activity says, and it stays while the model thinks after it,
-    # as the conversation's own live line does
+    # A described step belongs only to the running command.
     step = {"type": "tool_start", "name": "bash", "args": {"command": "make", "description": "Build the site"}}
     now = doing(step, None)
     assert now == {"kind": "command", "text": "Build the site", "label": "Build the site"}
     now = doing({"type": "model_call"}, doing({"type": "tool_end"}, now))
-    assert now == {"kind": "thinking", "label": "Build the site"}
+    assert now == {"kind": "thinking"}
     assert doing({"type": "turn_end"}, now) is None
 
 

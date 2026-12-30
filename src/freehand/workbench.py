@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -147,8 +148,8 @@ def read_git(cwd: Path, *args: str, timeout: int = 20, names: list[str] | None =
     return run(cwd, [*GIT, *READ_ONLY, *no_filters(names), *args], timeout)
 
 
-def in_related_worktree(cwd: Path, path: Path) -> bool:
-    """Allow a resolved reply file only in another live, registered worktree of cwd's repository."""
+def related_worktree_root(cwd: Path, path: Path) -> Path | None:
+    """Return the live, registered sibling worktree containing a resolved reply file, if any."""
     def identity(folder: Path) -> tuple[Path, Path] | None:
         lines = git(folder, "rev-parse", "--show-toplevel", "--git-common-dir", timeout=2).splitlines()
         if len(lines) != 2 or not all(lines):
@@ -159,7 +160,7 @@ def in_related_worktree(cwd: Path, path: Path) -> bool:
         listing = git(cwd, "worktree", "list", "--porcelain", "-z", timeout=2)
         # NUL framing preserves spaces, quotes and Unicode; truncated output must not grant access.
         if not listing.endswith("\0\0"):
-            return False
+            return None
         for block in listing.split("\0\0"):
             fields = dict(field.split(" ", 1) if " " in field else (field, "") for field in block.split("\0"))
             raw = fields.get("worktree")
@@ -172,10 +173,10 @@ def in_related_worktree(cwd: Path, path: Path) -> bool:
             if not source or root == source[0]:
                 continue
             # A stale registration or a replaced/symlinked directory is not an authorization.
-            return identity(root) == (root, source[1])
+            return root if identity(root) == (root, source[1]) else None
     except (WorkbenchError, OSError, ValueError, RuntimeError):
-        return False
-    return False
+        return None
+    return None
 
 
 def git_root(cwd: Path) -> Path:
@@ -223,7 +224,9 @@ def status_rows(root: Path, names: list[str]) -> list[dict]:
 def push_target(root: Path, branch: str, names: list[str] | None = None) -> tuple[str, str] | None:
     """(remote, remote ref) a push of *branch* that has an upstream goes to: the remote Git pushes to
     (branch.<name>.pushRemote, remote.pushDefault, else its upstream's remote), and there the branch it tracks
-    when that is the upstream's remote, else the same name. Freehand pushes exactly this one refspec, so it is also
+    when that is the upstream's remote and has this branch's name (or push.default says to push to the upstream),
+    else the same name: a branch started from origin/main tracks main, and must not be pushed onto it. Freehand
+    pushes exactly this one refspec, so it is also
     what the person is shown before confirming. None without an upstream."""
     if not branch or branch.startswith("-"):
         return None
@@ -239,7 +242,9 @@ def push_target(root: Path, branch: str, names: list[str] | None = None) -> tupl
         return None
     remote = config(f"branch.{branch}.pushRemote") or config("remote.pushDefault") or upstream_remote
     merge = config(f"branch.{branch}.merge")
-    ref = merge if remote == upstream_remote and merge.startswith("refs/heads/") else f"refs/heads/{branch}"
+    own = f"refs/heads/{branch}"
+    tracked = remote == upstream_remote and merge.startswith("refs/heads/")
+    ref = merge if tracked and (merge == own or config("push.default") in ("upstream", "tracking")) else own
     return remote, ref
 
 
@@ -339,8 +344,12 @@ def validate_advanced(values: dict) -> None:
             endpoint(value)
         elif key == "gateway":
             require(isinstance(value, dict)
-                    and set(value) <= {"api_base", "api_key_env", "accounts", "anthropic_api_base"},
-                    "Gateway uses api_base, api_key_env, accounts and optional anthropic_api_base.")
+                    and set(value) <= {"api_base", "api_key_env", "accounts", "anthropic_api_base", "model_providers"},
+                    "Gateway uses api_base, api_key_env, accounts, anthropic_api_base and model_providers.")
+            try:
+                session.validate_model_providers(value.get("model_providers", {}))
+            except session.SettingsError as exc:
+                raise WorkbenchError(str(exc)) from None
             endpoint(value.get("api_base"))
             if "anthropic_api_base" in value:
                 endpoint(value["anthropic_api_base"])
@@ -377,8 +386,12 @@ def validate_advanced(values: dict) -> None:
                 validate_advanced(options)
         elif key in ("request_extra", "shell_environment_policy"):
             require(isinstance(value, dict), f"{key} must be a JSON object.")
-        elif key in ("bash_timeout_s", "retry_budget_s"):
+        elif key == "bash_timeout_s":
             require(type(value) in (int, float) and 1 <= value <= 86400, f"{key} must be 1–86400 seconds.")
+        elif key == "retry_budget_s":
+            # A wait cap, not a timeout: 0 and fractional seconds are meaningful, with no upper bound.
+            require(type(value) in (int, float) and math.isfinite(value) and value >= 0,
+                    f"{key} must be 0 or more seconds.")
         elif key in ("request_max_retries", "stream_max_retries"):
             require(type(value) is int and 0 <= value <= 100, f"{key} must be 0–100 retries.")
         elif key == "stream_idle_timeout_ms":
@@ -408,7 +421,19 @@ class Workbench:
         auth.home().mkdir(parents=True, exist_ok=True, mode=0o700)
         self.started = time.time()
         self.terminals: dict[str, Terminal] = {}
+        self._activity: dict[Path, tuple[tuple, dict]] = {}
         self.lock = threading.RLock()
+
+    def _activity_details(self, path: Path) -> tuple[tuple, dict]:
+        # Other windows can replace either file. Cache only the fields a card uses, never the config.
+        config, ended = path / "config.json", path / ".state" / "workbench.json"
+        stamp = (session._stamp(config), session._stamp(ended))
+        cached = self._activity.get(path)
+        if cached and cached[0] == stamp:
+            return cached
+        result = read_json(ended)
+        return stamp, {"model": read_json(config).get("model", ""), "outcome": result.get("outcome"),
+                       "summary": result.get("summary")}
 
     def context(self, data: dict) -> tuple[Any, Path]:
         sid = data.get("session")
@@ -474,24 +499,33 @@ class Workbench:
             from freehand import ui                 # here, not at the top: ui is heavy and imports half the package
             rows = []
             seen = json.loads(workbench_state.read().get("freehand.seen", "{}"))
-            for s in self.hub.listed_sessions():
+            # Filter before resolving missing titles: a headless job can have a large untitled transcript.
+            include = (lambda s: bool(s.get("interactive"))) if action == "tasks" else None
+            activity = {}
+            for s in self.hub.listed_sessions(include):
                 row = self.hub.row(s)
-                meta = s.get("meta") or {}
+                meta = s.get("meta") or s.get("progress") or {}
                 row["busy"] = row["busy"] or locked(s["path"])
-                ended = read_json(s["path"] / ".state" / "workbench.json")
+                if action == "tasks":
+                    entry = self._activity_details(s["path"])
+                    activity[s["path"]] = entry
+                    ended = entry[1]
+                    row["model"] = ended["model"]
+                else:
+                    ended = read_json(s["path"] / ".state" / "workbench.json")
                 outcome = ended.get("outcome")
                 state = outcome or meta.get("status", "")
                 if not row["busy"] and meta.get("status") == "running":
                     state = "interrupted"
-                config = read_json(s["path"] / "config.json")
-                service = ui.service_text(config, str(meta.get("auth") or ""))
-                row.update({"updated": s["updated"], "cost": meta.get("cost_usd", 0),
-                            "cost_known": meta.get("cost_known", True), "model": config.get("model", ""),
-                            # a plan is not billed by the token: its cost is what the same use would cost by key
-                            "service": service, "plan": service in ui.PLAN_SERVICES,
-                            "input": meta.get("input_tokens", 0), "output": meta.get("output_tokens", 0),
-                            "status": state, "seen": seen.get(s["id"], 0),
-                            "summary": str(ended.get("summary") or "") if outcome == state else ""})
+                if action == "usage":
+                    config = read_json(s["path"] / "config.json")
+                    service = ui.service_text(config, str(meta.get("auth") or ""))
+                    # A plan's cost is what the same use would cost by key, not a token bill.
+                    row.update(cost=meta.get("cost_usd", 0), cost_known=meta.get("cost_known", True),
+                               model=config.get("model", ""), service=service, plan=service in ui.PLAN_SERVICES,
+                               input=meta.get("input_tokens", 0), output=meta.get("output_tokens", 0))
+                row.update(status=state, seen=seen.get(s["id"], 0),
+                           summary=str(ended.get("summary") or "") if outcome == state else "")
                 c = self.hub.controllers.get(s["id"])
                 if row["busy"]:                         # for Activity: since when, and what it is at now
                     live = (c.agent.meta if c else None) or meta
@@ -499,6 +533,9 @@ class Workbench:
                                 "doing": c.doing if c and c.busy else None,
                                 "steps": live.get("model_calls", 0), "commands": live.get("bash_calls", 0)})
                 rows.append(row)
+            if action == "tasks":
+                self._activity = activity  # drop deleted conversations after each complete scan
+                return {"items": rows}
             return {"items": rows,
               "note": "Local session estimates, not a provider bill or remaining subscription quota."}
         if action == "limits":

@@ -23,7 +23,7 @@ def fake_auth(monkeypatch):
     srv.close()
 
 
-def browser(srv, *, client_id="oaiapp_test", state=None, seen=None):
+def browser(srv, *, client_id="oaiapp_test", state=None, seen=None, pages=None):
     """Plays the user's browser: records the authorize URL, then lands on the redirect URI."""
     def open_browser(url):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
@@ -35,7 +35,10 @@ def browser(srv, *, client_id="oaiapp_test", state=None, seen=None):
         if client_id:
             params["client_id"] = client_id
         try:
-            urllib.request.urlopen(f"{q['redirect_uri']}?{urllib.parse.urlencode(params)}").read()
+            with urllib.request.urlopen(f"{q['redirect_uri']}?{urllib.parse.urlencode(params)}") as response:
+                page = response.read()
+                if pages is not None:
+                    pages.append(page)
         except urllib.error.HTTPError:
             pass
     return open_browser
@@ -65,6 +68,28 @@ def test_first_sign_in_registers_and_stores_credentials_privately(fake_auth, iso
         assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
     saved = json.loads(store.path.read_text())
     assert saved["active"] == "user-1" and saved["accounts"]["user-1"]["refresh_token"] == "refresh-1"
+
+
+@pytest.mark.parametrize("failure", ["exchange", "save"])
+def test_callback_page_does_not_claim_success_before_login_is_saved(fake_auth, monkeypatch, failure):
+    store = auth.Store()
+    pages = []
+
+    def fail(*args):
+        raise OSError("offline test failure")
+
+    with monkeypatch.context() as patch:
+        if failure == "exchange":
+            patch.setattr(auth, "post_form", fail)
+        else:
+            patch.setattr(store, "save", fail)
+        with pytest.raises(OSError, match="offline test failure"):
+            auth.login(store, port=0, open_browser=browser(fake_auth, pages=pages))
+    assert len(pages) == 1 and b"Signed in" not in pages[0]
+    assert b"Return to Freehand" in pages[0] and not store.has_login()
+
+    auth.login(store, port=0, open_browser=browser(fake_auth, pages=pages))
+    assert store.has_login() and len(pages) == 2 and pages[1] == pages[0]
 
 
 def test_wrong_state_is_ignored_and_the_real_callback_still_completes(fake_auth):

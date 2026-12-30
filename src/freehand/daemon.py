@@ -87,7 +87,7 @@ def ensure(cwd: Path) -> dict[str, Any]:
             return {"url": state["url"], "version": answer.get("version"), "reused": True, "stale": True}
         # Older servers can exit before the shutdown response finishes arriving.
         try:                                              # idle and out of date: replaced
-            _call(state, "/api/shutdown", {})
+            _call(state, "/api/shutdown", {"only_if_idle": True})
         except urllib.error.HTTPError as exc:
             if exc.code != 409:
                 raise
@@ -161,6 +161,11 @@ def _remove_own_state(path: Path, tmp: Path) -> None:
 def serve(cwd: Path) -> int:
     """Run as the background server: say where in web.json (readable by this account only), end when idle."""
     from freehand import __version__, server
+    if os.name == "nt":
+        # CREATE_NEW_PROCESS_GROUP disables Ctrl+C for the daemon and its children. The daemon already has its
+        # own hidden console; restore Ctrl+C before starting interactive shells in their own pseudo consoles.
+        import ctypes
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
     httpd, hub = server.make_server(cwd, 0)
     build = build_id()
     hub.build = build

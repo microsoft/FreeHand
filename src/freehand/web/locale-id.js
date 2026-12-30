@@ -235,6 +235,27 @@ export default {
       + "authentication for a local server."]:
     "Mode otomatis mengutamakan ChatGPT untuk endpoint resmi OpenAI. Gunakan kunci API untuk "
       + "layanan yang kompatibel, atau pilih tanpa autentikasi untuk server lokal.",
+  "Notify only": "Hanya beri tahu",
+  "Install on quit": "Instal saat keluar",
+  "Check for updates without downloading them.": "Periksa pembaruan tanpa mengunduhnya.",
+  "Freehand $1 downloaded": "Freehand $1 diunduh",
+  "Freehand $1 is available": "Freehand $1 tersedia",
+  "Install and restart": "Instal dan mulai ulang",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "Pembaruan otomatis aktif. Freehand dapat menyimpan pekerjaan dan memulai ulang bahkan di latar belakang.",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "Dimulai ulang setelah pekerjaan disimpan. Di latar depan, Anda punya 30 detik untuk menunda.",
+  "Only check when I ask.": "Periksa hanya atas permintaan saya.",
+  "Freehand $1 will restart in $2 s": "Mulai ulang untuk Freehand $1 dalam $2 dtk",
+  "Later": "Nanti",
+  "Waiting for work to finish. Freehand will retry automatically.":
+    "Freehand akan mencoba lagi setelah pekerjaan selesai.",
+  "Close integrated terminals to update without interrupting them.":
+    "Tutup terminal terintegrasi agar tidak terganggu oleh pembaruan.",
+  "Finish editing or save your drafts before restarting.":
+    "Selesaikan pengeditan atau simpan draf sebelum memulai ulang.",
+  "Postponed for 6 hours. You can update now.": "Ditunda 6 jam. Anda dapat memperbarui sekarang.",
+  "Could not install the update. Try again later.": "Pembaruan gagal dipasang. Coba lagi nanti.",
   "Automatic updates": "Pembaruan otomatis",
   "Available": "Tersedia",
   "Available models": "Model yang tersedia",
@@ -381,6 +402,8 @@ export default {
   "Copy diagnostics": "Salin data diagnostik",
   "Copy image": "Salin gambar",
   "Copy its path": "Salin jalurnya",
+  "Link copied": "Tautan disalin",
+  "Copy link address": "Salin alamat tautan",
   "Copy path": "Salin jalur",
   "Copy reply": "Salin jawaban",
   "Copy saved": "Salinan disimpan",
@@ -1375,6 +1398,7 @@ export default {
     "Tema, fon, dan jarak. Tema berlaku untuk semua jendela.",
   "There is no session yet": "Belum ada sesi",
   "Thinking": "Berpikir",
+  "Thinking (status)": "Sedang berpikir",
   "This browser cannot show notifications.": "Browser ini tidak dapat menampilkan notifikasi.",
   "This connection lists no models.": "Tidak ada model yang tercantum untuk koneksi ini.",
   "This conversation and new ones": "Percakapan ini dan percakapan baru",
@@ -1557,6 +1581,7 @@ export default {
   "Wrap diff lines": "Bungkus baris diff",
   "Wrap long lines": "Bungkus baris panjang",
   "Write a skill": "Tulis keterampilan",
+  "Writing": "Sedang menulis",
   "Writing a reply": "Sedang menulis balasan",
   "Yes, I trust this folder": "Ya, saya memercayai folder ini",
   "Yesterday": "Kemarin",

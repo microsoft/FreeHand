@@ -203,6 +203,24 @@
     "Automatic compaction": "自动压缩",
     ["Automatic prefers ChatGPT on OpenAI's own endpoint. Use API key for compatible services, or no "
       + "authentication for a local server."]: "自动模式在 OpenAI 官方接口优先使用 ChatGPT 登录；兼容服务选择 API 密钥，本地服务可选择无需认证。",
+    "Notify only": "仅提醒",
+    "Install on quit": "退出时安装",
+    "Check for updates without downloading them.": "只检查更新，不自动下载。",
+    "Freehand $1 downloaded": "已下载 Freehand $1",
+    "Freehand $1 is available": "Freehand $1 可用",
+    "Install and restart": "安装并重启",
+    "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+      "已开启自动更新。即使在后台，Freehand 也可能保存工作后自动重启。",
+    "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+      "保存工作后自动重启。窗口在前台时，你有 30 秒可以选择稍后。",
+    "Only check when I ask.": "只在你手动检查时查询更新。",
+    "Freehand $1 will restart in $2 s": "Freehand 将在 $2 秒后重启并更新到 $1",
+    "Later": "稍后",
+    "Waiting for work to finish. Freehand will retry automatically.": "正在等待任务完成，完成后会自动重试。",
+    "Close integrated terminals to update without interrupting them.": "为避免中断命令，请先关闭集成终端。",
+    "Finish editing or save your drafts before restarting.": "请先完成编辑或保存草稿，再重启。",
+    "Postponed for 6 hours. You can update now.": "已推迟 6 小时，也可以立即更新。",
+    "Could not install the update. Try again later.": "安装失败，请稍后重试。",
     "Automatic updates": "自动更新",
     "Available": "可用",
     "Available models": "可用模型",
@@ -337,6 +355,8 @@
     "Copy diagnostics": "复制诊断信息",
     "Copy image": "复制图片",
     "Copy its path": "复制路径",
+    "Link copied": "链接已复制",
+    "Copy link address": "复制链接地址",
     "Copy path": "复制路径",
     "Copy reply": "复制回复",
     "Copy saved": "副本已保存",
@@ -1200,6 +1220,7 @@
     "Theme, type and spacing. The theme follows you to every window.": "主题、文字与间距。主题会同步到每个窗口。",
     "There is no session yet": "还没有会话",
     "Thinking": "思考强度",
+    "Thinking (status)": "思考中",
     "This browser cannot show notifications.": "这个浏览器无法显示通知。",
     "This connection lists no models.": "该连接没有提供模型列表。",
     "This conversation and new ones": "当前会话及新会话",
@@ -1344,6 +1365,7 @@
     "Wrap diff lines": "差异自动换行",
     "Wrap long lines": "长行换行",
     "Write a skill": "编写技能",
+    "Writing": "正在回复",
     "Writing a reply": "正在写回复",
     "Yes, I trust this folder": "是，我信任这个文件夹",
     "Yesterday": "昨天",
@@ -1780,7 +1802,9 @@
     const saved = originals.get(node);
     const previous = saved?.[key];
     const source = previous?.value === current ? previous.source : current;
-    const value = source === null ? null : translate(source);
+    // The settings label “Thinking” names an effort level; the same word in a live row names an action.
+    const value = messages && source === "Thinking" && node.parentElement?.classList.contains("shimmer")
+      ? messages["Thinking (status)"] : source === null ? null : translate(source);
     if (source !== value) {
       if (!saved) originals.set(node, {});
       originals.get(node)[key] = { source, value };
@@ -1794,7 +1818,7 @@
   const excluded = "#log .say,#log .you,#log .step:not(.asked),code,pre,.math,textarea:not(#input),"
     + ".file-name,.commit-row,.palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,"
     + "#next-question-text,.raw,.receipt .said:not(.builtin)";
-  const roots = ".code-tools,#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"
+  const roots = ".web-ref,.code-tools,#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"
     + "#log .welcome,#log details.work > summary,#log .turn > summary,#log .step.asked > summary,"
     + "#log .retry-status,"
     + "#log .note,#log .asked-skipped,"
@@ -1812,7 +1836,7 @@
         localize(node, "text", node.nodeValue);
       }
       for (const node of root.querySelectorAll("[placeholder],[aria-label],[title]")) {
-        if (node.closest(excluded) && !node.closest(".code-tools")) continue;
+        if (node.closest(excluded) && !node.closest(".code-tools,.web-copy")) continue;
         for (const key of ["placeholder", "aria-label", "title"]) {
           if (key === "title" && node.matches("#sessions .row, .proj-head")) continue;
           localize(node, key, node.getAttribute(key));

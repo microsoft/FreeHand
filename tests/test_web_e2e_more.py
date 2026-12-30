@@ -862,6 +862,37 @@ def test_a_sidebar_reload_does_not_undo_a_project_that_is_still_loading(tmp_path
         stop(httpd, srv)
 
 
+@pytest.mark.parametrize("late_reply", [False, True])
+def test_sent_preview_released_after_acceptance_and_navigation(tmp_path, isolated_home, page, late_reply):
+    srv = FakeResponses([[say("Got the screenshot.")]])
+    httpd, hub = serve(tmp_path, srv.url, page)
+    try:
+        data = base64.b64encode(PNG).decode()
+        page.eval(f"attach([new File([Uint8Array.from(atob('{data}'), c => c.charCodeAt(0))], "
+                  "'shot.png', {type: 'image/png'})])")
+        page.wait_for("view.images.length === 1 && !pendingAttachments().length")
+        page.eval("window.previewURL = view.images[0].url")
+        assert page.eval("previewURL.startsWith('blob:')")
+        if late_reply:
+            page.eval("window.originalApi = api; api = (path, body) => path.endsWith('/message') "
+                      "? new Promise(resolve => window.accept = resolve) : originalApi(path, body)")
+        send(page, "See attached")
+        page.wait_for("Boolean(window.accept)" if late_reply else
+                      "!view.sending && log.textContent.includes('Got the screenshot.')")
+        readable = ("(() => { const img = new Image(); img.src = previewURL; "
+                    "return img.decode().then(() => true, () => false); })()")
+        assert page.eval(readable)
+        page.eval("newConversation()")
+        page.wait_for("!view.session && !!document.querySelector('.welcome')")
+        if late_reply:
+            assert page.eval(readable)  # a failed request could still return it to the draft
+            page.eval("window.accept({result: 'started'})")
+            page.wait_for("!view.sending")
+        assert not page.eval(readable)
+    finally:
+        stop(httpd, srv)
+
+
 def test_an_image_queued_mid_turn_is_withdrawn_restored_and_delivered(tmp_path, isolated_home, page):
     entered, release = threading.Event(), threading.Event()
 

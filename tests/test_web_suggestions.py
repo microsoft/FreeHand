@@ -225,26 +225,34 @@ def test_description_drives_live_status_without_reasoning_and_stops_cleanly(page
     page.eval("setState({...view.state,stopping:false}); "
               "show({type:'tool_end',ok:true,status:'0.1s',output:'passed'})")
     page.eval("show({type:'model_call'}); setState({...view.state}); tick()")
-    assert "检查回归测试" in page.eval(f"{head}.textContent")
+    assert page.eval(f"{head}.textContent").startswith("Thinking")
+    assert not page.eval(f"{head}.title")
     for description in ("", 123, {"bad": "type"}, "  "):
         page.eval("show({type:'tool_start',name:'bash',args:{command:'printf test',description:"
                   + json.dumps(description) + "}})")
-        assert "检查回归测试" in page.eval(f"{head}.textContent")
+        assert page.eval(f"{head}.querySelector('.shimmer').textContent") == "Working"
+        assert "printf test" in page.eval("log.querySelector('.turn.live .body').textContent")
+        assert "检查回归测试" not in page.eval(f"{head}.textContent")
         page.eval("show({type:'tool_end',ok:true,status:'0.1s',output:'ok'})")
-    page.eval("show({type:'tool_start',name:'bash',args:{command:'git diff',description:'复查最终改动'}}); "
-              "show({type:'tool_end',ok:true,status:'0.01s',output:'ok'}); show({type:'model_call'}); tick()")
+    page.eval("show({type:'tool_start',name:'read_image',args:{}})")
+    assert page.eval(f"{head}.querySelector('.shimmer').textContent") == "Working"
+    page.eval("show({type:'tool_end',ok:true,status:'0.1s',output:'ok'})")
+    page.eval("show({type:'tool_start',name:'bash',args:{command:'git diff',description:'复查最终改动'}})")
     assert "复查最终改动" in page.eval(f"{head}.textContent")
     assert "检查回归测试" not in page.eval(f"{head}.textContent")
-    page.eval("new Promise(resolve => setTimeout(resolve, 1200))")
-    assert "复查最终改动" in page.eval(f"{head}.textContent")
+    page.eval("show({type:'tool_end',ok:true,status:'0.01s',output:'ok'})")
+    assert page.eval(f"{head}.textContent").startswith("Thinking")
+    page.eval("show({type:'model_call'}); new Promise(resolve => setTimeout(resolve, 1200))")
+    assert page.eval(f"{head}.textContent").startswith("Thinking")
+    assert "复查最终改动" in page.eval("log.querySelector('.turn.live').textContent")
     page.eval("show({type:'turn_end',status:'replied',summary:''}); setState({...view.state,busy:false})")
     page.wait_for("!document.querySelector('.turn.live')")
     assert "复查最终改动" not in page.eval("document.querySelector('.turn > summary').textContent")
     page.eval("setState({...view.state,busy:true}); show({type:'user',text:'next turn',n:1}); "
               "show({type:'model_call'}); tick()")
-    assert page.eval(f"{head}.textContent").startswith("Working")
+    assert page.eval(f"{head}.textContent").startswith("Thinking")
     page.eval("clearSession(); tick()")
-    assert page.eval("view.workDescription") == ""
+    assert not page.eval("view.tool || log.querySelector('.turn.live')")
 
 
 def test_model_generated_status_and_suggestion_are_not_translated_as_interface_labels(page):
@@ -307,16 +315,20 @@ def test_accepted_suggestion_does_not_return_after_a_turn_or_session_change_or_a
     assert not page.eval(GHOST)
 
 
-def test_reloading_running_history_retains_only_current_turn_description(page):
+def test_reloading_history_uses_only_a_still_running_tool_description(page):
     page.eval("drawHistory([{type:'user',text:'first',n:0}, "
               "{type:'tool',name:'bash',args:{command:'pytest',description:'检查回归测试'},done:true,ok:true}, "
               "{type:'turn_end',status:'done',summary:''}, {type:'user',text:'second',n:1}, "
               "{type:'tool',name:'bash',args:{command:'git diff',description:'复查最终改动'},done:true,ok:true}], true); "
               "setState({busy:true,model:'fake',project:null}); tick()")
     head = "document.querySelector('.turn.live > summary')"
+    assert page.eval(f"{head}.textContent").startswith("Thinking")
+    assert "复查最终改动" in page.eval("log.querySelector('.turn.live').textContent")
+    page.eval("drawHistory([{type:'user',text:'second',n:1}, {type:'tool',name:'bash',"
+              "args:{command:'git diff',description:'复查最终改动'},done:false}], true); tick()")
     assert "复查最终改动" in page.eval(f"{head}.textContent")
     page.eval("drawHistory([{type:'user',text:'different session',n:0}], true); tick()")
-    assert page.eval(f"{head}.textContent").startswith("Working")
+    assert page.eval(f"{head}.textContent").startswith("Thinking")
 
 
 def test_switching_away_preserves_ready_suggestion_but_still_cancels_pending_requests(page):
@@ -422,3 +434,21 @@ def test_a_suggestion_leaves_the_placeholder_in_the_language_of_the_page(page):
     page.wait_for(f"!({GHOST})")
     page.eval("setInput(''); setState({...view.state, next_question: false}); grow()")
     assert page.eval("$('input').placeholder") == "问个问题" and not page.eval(hidden)
+
+
+def test_live_phases_follow_language_and_keep_one_clock(page):
+    page.eval("setState({busy:true,model:'fake',project:null}); show({type:'user',text:'check',n:0}); "
+              "show({type:'model_call'}); freehandLanguage('zh')")
+    line = "log.querySelector('.turn.live .shimmer')"
+    clock = page.eval("view.turnStart")
+    page.wait_for(f"{line}.textContent === '思考中'")
+    assert page.eval("freehandI18n.tr('Thinking')") == "思考强度"
+    page.eval("show({type:'text',delta:'Checking'}); tick()")
+    page.wait_for(f"{line}.textContent === '正在回复'")
+    page.eval("show({type:'tool_start',name:'bash',args:{command:'true',description:'Thinking'}})")
+    page.wait_for(f"{line}.textContent === 'Thinking' && {line}.classList.contains('model-status')")
+    page.eval("show({type:'tool_end',ok:true,status:'0.1s',output:'ok'})")
+    page.wait_for(f"{line}.textContent === '思考中'")
+    page.eval("freehandLanguage('en')")
+    page.wait_for(f"{line}.textContent === 'Thinking'")
+    assert page.eval("view.turnStart") == clock and clock

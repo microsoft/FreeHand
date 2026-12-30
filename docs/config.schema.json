@@ -45,6 +45,18 @@
       "description": "Terminal input key bindings.", "enum": ["emacs", "vim"], "default": "emacs"
     },
     "mouse": { "description": "Enable mouse support in the terminal.", "type": "boolean", "default": true },
+    "keys": {
+      "description": "Terminal shortcuts that can be changed.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "description": "Leaves a pending question and returns to it: a function key other than F3, or Ctrl-letter.",
+          "type": "string", "default": "f2",
+          "pattern": "^([Ff]([124-9]|1[0-9]|2[0-4])|([Cc]trl|[Cc]ontrol|[Cc])[-+][ABE-GKLN-Zabe-gkln-z])$"
+        }
+      }
+    },
     "show_thinking": {
       "description": "Reasoning display in the terminal.", "enum": ["titles", "full", "off"], "default": "titles"
     },
@@ -148,7 +160,13 @@
         "api_base": { "$ref": "#/properties/api_base" },
         "api_key_env": { "$ref": "#/properties/api_key_env" },
         "anthropic_api_base": { "type": "string" },
-        "accounts": { "$ref": "#/definitions/stringMap" }
+        "accounts": { "$ref": "#/definitions/stringMap" },
+        "model_providers": {
+          "description": "API by exact model ID or longest matching prefix ending in *.",
+          "type": "object",
+          "propertyNames": { "minLength": 1, "maxLength": 1000, "pattern": "^(?!\\s)(?!.*\\s$)[^*]*\\*?$" },
+          "additionalProperties": { "enum": ["openai-responses", "openai-chat", "anthropic"] }
+        }
       }
     },
     "active_connection": { "description": "ID of the active saved connection.", "type": "string" },
@@ -253,7 +271,8 @@
       }
     },
     "bash_timeout_s": {
-      "description": "Default shell command timeout in seconds.", "type": "number", "minimum": 0, "default": 120
+      "description": "Default shell command timeout in seconds.", "type": "number",
+      "minimum": 1, "maximum": 86400, "default": 120
     },
     "shell_environment_policy": {
       "description": "Environment passed to subprocesses.", "type": "object",

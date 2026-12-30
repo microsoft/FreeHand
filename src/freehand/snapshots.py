@@ -5,7 +5,8 @@ work tree is the folder, and before every turn the current files are committed t
 checkpoint with the files now and restores what the turn changed. A session only keeps the list of its own
 checkpoints (snapshots.json), so a second session in a folder adds what changed, not another copy of everything.
 In a git repository the private one borrows the project's object store (objects/info/alternates): files the project
-has committed are already there and are not stored again. Nothing is ever written
+has committed are already there and are not stored again. The project may drop what it has not committed (a file that
+was staged and then unstaged), so the store keeps its own copy of that. Nothing is ever written
 to the project's own repository, index or branches. Files the project's .gitignore excludes are not snapshotted (and
 so not restored); a checkpoint lists them, so that undo does not take one for a new file once the rules change.
 Sessions from before this keep their own <session>/snapshots.git.
@@ -282,8 +283,10 @@ class _Store:
             raise SnapshotTimeout(SKIPPED)
 
     def _git(self, *args: str, check: bool = True, warm: bool = False, stdin: str | None = None,
-             staging: Path | None = None) -> str:
+             staging: Path | None = None, objects: Path | None = None) -> str:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        if objects:
+            env["GIT_OBJECT_DIRECTORY"] = str(objects)
         if warm:
             env["GIT_INDEX_FILE"] = str(self.git_dir.resolve() / "warm-index")
         with self._locked():
@@ -417,6 +420,7 @@ class _Store:
             if added:
                 self._git("add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul", warm=warm,
                           staging=root, stdin="".join(added))
+                self._keep_uncommitted({row[len(":(literal)"):-1] for row in added}, warm)
         if not warm and not policy.exists():
             policy.touch()
         self._worker.bytes_read = MAX_TURN_BYTES - remaining
@@ -461,13 +465,17 @@ class _Store:
         """Borrow unchanged contents for free. HEAD:./ is scoped to the opened subfolder, not its whole repo."""
         if not (self.git_dir / "objects" / "info" / "alternates").is_file():
             return
+        tree = self._project_tree()
+        if tree:
+            self._git("read-tree", tree, warm=warm)
+
+    def _project_tree(self) -> str:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         try:
-            tree = subprocess.run([*GIT, "rev-parse", "--verify", "-q", "HEAD:./"], cwd=self.workdir,
+            return subprocess.run([*GIT, "rev-parse", "--verify", "-q", "HEAD:./"], cwd=self.workdir,
                                   capture_output=True, timeout=TIMEOUT_S, env=env, text=True, check=True).stdout.strip()
         except (OSError, subprocess.SubprocessError):
-            return  # No commit yet, or this folder is new.
-        self._git("read-tree", tree, warm=warm)
+            return ""  # No commit yet, or this folder is new.
 
     def _borrow_objects(self) -> None:
         """In a git repository: read the project's objects instead of storing a copy (never written to)."""
@@ -484,6 +492,70 @@ class _Store:
             # Git reads this file as bytes: the "\r" a text file gets on Windows would be part of the path.
             (self.git_dir / "objects" / "info" / "alternates").write_text(str(objects) + "\n", encoding="utf-8",
                                                                           newline="\n")
+
+    def _project_objects(self) -> Path | None:
+        alternates = self.git_dir / "objects" / "info" / "alternates"
+        objects = Path(osutil.read_text(alternates).rstrip("\r\n")) if alternates.is_file() else None
+        return objects if objects and objects.is_dir() else None
+
+    def _borrowed(self, oids: set[str], objects: Path) -> set[str]:
+        """Which of *oids* the project's repository has. Git never stores those here by itself."""
+        return oids - self._missing(oids, objects) if oids else set()
+
+    def _missing(self, oids: set[str], objects: Path | None = None) -> set[str]:
+        rows = self._git("cat-file", "--batch-check", objects=objects, stdin="".join(f"{oid}\n" for oid in oids))
+        return {row.split()[0] for row in rows.splitlines() if row.endswith(" missing")}
+
+    def _keep_uncommitted(self, paths: set[str], warm: bool) -> None:
+        """Copy what *paths* borrow and the project has not committed: its next `git gc` may delete that. What is in
+        HEAD stays borrowed, as the reflog holds it for 30 days even when the commit is amended away."""
+        objects = self._project_objects()
+        if not objects:
+            return
+        rows = (row.partition("\t") for row in self._git("ls-files", "--stage", "-z", warm=warm).split("\0")[:-1])
+        borrowed = self._borrowed({meta.split()[1] for meta, _, path in rows if path in paths}, objects)
+        tree = self._project_tree() if borrowed else ""
+        if tree:
+            listed = self._git("ls-tree", "-r", "-z", "--full-tree", tree).split("\0")[:-1]
+            borrowed -= {row.split("\t", 1)[0].split()[2] for row in listed}
+        self._keep(borrowed)
+
+    def _keep(self, oids: set[str]) -> Path | None:
+        """Pack copies of *oids* here. `git gc` drops an object the project has too, unless its pack is marked."""
+        if not oids:
+            return None
+        packs = self.git_dir / "objects" / "pack"
+        name = self._git("pack-objects", "-q", str(packs.resolve() / "pack"),
+                         stdin="".join(f"{oid}\n" for oid in sorted(oids))).strip()
+        mark = packs / f"pack-{name}.keep"
+        mark.touch()
+        return mark
+
+    def keep_live(self, commits: set[str]) -> None:
+        """Before a `git gc` here: mark only the copies that *commits* need, so that it reclaims the others."""
+        objects, project = self.git_dir / "objects", self._project_objects()
+        kept = self._keep(self._borrowed(self._own(commits), project)) if project and commits else None
+        for mark in objects.glob("pack/pack-*.keep"):
+            if mark != kept:
+                mark.unlink()
+
+    def _own(self, commits: set[str]) -> set[str]:
+        """The objects of *commits* that are stored here, whether or not the project has them too."""
+        objects = self.git_dir / "objects"
+        own = {path.parent.name + path.name for path in objects.glob("[0-9a-f][0-9a-f]/*")}
+        for index in objects.glob("pack/pack-*.idx"):
+            with index.open("rb") as stream:
+                try:
+                    out = subprocess.run(self._command("show-index"), stdin=stream, capture_output=True,
+                                         text=True, timeout=TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    raise SnapshotTimeout("Reading the snapshot pack index timed out.") from None
+            if out.returncode != 0:
+                raise SnapshotError(out.stderr.strip()[:500])
+            own.update(row.split()[1] for row in out.stdout.splitlines())
+        walk = ["rev-list", "--objects", "--no-walk", "--missing=allow-any"]
+        return own & {row.split(" ", 1)[0] for args in self._batches(walk, sorted(commits))
+                      for row in self._git(*args).splitlines()}
 
     def _nested_head(self, path: str) -> str:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -947,6 +1019,7 @@ class Snapshots(_Store):
         for path, _, result, source in steps:
             if result is not None and not isinstance(result, bytes):
                 by_source.setdefault(source, []).append(path)
+        self._check_saved(by_source)
         plan = self._checkout_plan(by_source)
         for path, _, result, _ in steps:
             if result is None:
@@ -981,6 +1054,18 @@ class Snapshots(_Store):
         """Put back every file that changed since *commit*. Returns those changes."""
         with self._locked():
             return self._restore(commit)
+
+    def _check_saved(self, sources: dict[str, list[str]]) -> None:
+        """Git deletes the file in place before it finds that it cannot read the one to put there."""
+        lost = []
+        for commit, paths in sources.items():
+            saved = {path: oid for path, (mode, oid) in self._tree(commit, paths).items() if mode != "160000"}
+            missing = self._missing(set(saved.values())) if saved else set()
+            lost += [path for path, oid in saved.items() if oid in missing]
+        if lost:
+            shown = ", ".join(lost[:10]) + (f" and {len(lost) - 10} more" if len(lost) > 10 else "")
+            raise SnapshotError(f"Cannot restore {shown}: the saved content is gone, probably because Git cleaned up "
+                                "the project's repository. No files were changed; checkpoints were kept.")
 
     def _check_restore(self, changes: list[tuple[str, str]]) -> None:
         """Gitlinks save commit IDs, not the repositories that a directory replacement would erase."""
@@ -1058,7 +1143,9 @@ class Snapshots(_Store):
                     raise SnapshotError(f"Cannot restore {path}: a folder is in the way. No files were changed.")
                 if status == "D" and os.path.lexists(target):
                     raise SnapshotError(f"Cannot restore {path}: the current file is not in the snapshot.")
-        plan = self._checkout_plan({commit: [path for status, path in changes if status != "A"]})
+        sources = {commit: [path for status, path in changes if status != "A"]}
+        self._check_saved(sources)
+        plan = self._checkout_plan(sources)
         for status, path in changes:
             if status == "A":
                 self._remove(path)

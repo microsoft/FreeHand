@@ -34,6 +34,7 @@ def test_question_survives_reload_and_answer_does_not_send_the_draft(tmp_path, i
         e2e._press(page, "Enter", 13)
         ready = "view.state && view.state.busy && !$('questions').hidden"
         page.wait_for(ready)
+        assert page.eval("document.querySelector('.question-label').innerText") == "Still working. Answer when you can."
         hub = httpd.RequestHandlerClass.hub
         sid = page.eval("view.session")
         assert hub.row(session.info(hub.controller(sid).dir))["question_count"] == 2
@@ -48,6 +49,7 @@ def test_question_survives_reload_and_answer_does_not_send_the_draft(tmp_path, i
         for kind in ("mousePressed", "mouseReleased"):
             page.call("Input.dispatchMouseEvent", {"type": kind, "button": "left", "clickCount": 1, **point})
         finish.after_edit(page)
+        assert page.eval("document.querySelector('.question-label').innerText") == "Answer to continue from here."
         assert page.eval("document.querySelector('.question-title').innerText") == "Format?"
         # the question is a heading over its answers, not the label of a button; the fold mark is a small button
         assert page.eval("""(() => {
@@ -84,6 +86,39 @@ def test_question_survives_reload_and_answer_does_not_send_the_draft(tmp_path, i
         assert not page.exceptions
     finally:
         finish.release.set()
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
+
+
+def test_inline_questions_keep_choices_in_one_column_on_wide_screens(tmp_path, isolated_home, chrome_page):
+    page = chrome_page
+    page.set_viewport(1440, 900)
+    choices = ["CSV", "JSON", "XML", "YAML", "HTML", "PDF"]
+    questions = [{"title": "Format?", "options": choices[:4]}, {"title": "Fallback?", "options": choices}]
+    srv = FakeResponses([[call("request_user_input", 1, questions=questions, wait=True)], [say("Skipped.")]])
+    httpd = e2e._serve_page(tmp_path, srv, page)
+    try:
+        e2e._type(page, "Configure export")
+        e2e._press(page, "Enter", 13)
+        page.wait_for("!$('questions').hidden")
+        assert page.eval("$('questions').clientWidth >= 600")
+        for index, question in enumerate(questions):
+            if index:
+                page.eval("document.querySelector('.question-pager button:last-child').click()")
+            rows = page.eval("""[...document.querySelectorAll('.question-body:not([hidden]) .answer-choice')]
+                .map(row => {
+                    const {left, top, bottom} = row.getBoundingClientRect();
+                    return {left, top, bottom, text: row.querySelector('.answer-text')?.innerText};
+                })""")
+            assert [row["text"] for row in rows[:-1]] == question["options"]
+            assert all(a["left"] == b["left"] and a["bottom"] <= b["top"] for a, b in zip(rows, rows[1:]))
+        assert page.eval("document.querySelector('.question-head .question-label').innerText") == (
+            "Waiting for your answer."
+        )
+        page.eval("document.querySelector('.question-actions .quiet').click()")
+        page.wait_for("$('questions').hidden")
+    finally:
         httpd.shutdown()
         httpd.server_close()
         srv.close()
@@ -152,6 +187,7 @@ def test_phone_starts_with_one_line_and_keeps_long_options_readable(tmp_path, is
         page.wait_for("!$('questions').hidden && view.state.busy")
         assert page.eval("document.querySelector('.question-body').hidden")
         page.eval("document.querySelector('.question-toggle').click()")
+        assert page.eval("document.querySelector('.question-label').innerText") == "Still working. Answer when you can."
         assert page.eval("$('questions').scrollWidth === $('questions').clientWidth")
         page.eval("document.querySelector('.answer-choice').click()")
         finish.after_edit(page)
@@ -236,10 +272,14 @@ def test_new_wait_does_not_move_the_draft_and_each_group_sends_separately(tmp_pa
         assert page.eval("document.activeElement.value") == "draft.csv"
         assert page.eval("document.querySelector('.question-title').innerText") == "Name?"
         assert page.eval("document.querySelector('.question-pager span').innerText") == "2 / 3"
+        assert page.eval("document.querySelector('.question-label').innerText") == (
+            "Questions 1–2 · Waiting for your answer (3 / 3)"
+        )
         assert page.eval("document.querySelector('.question-actions .quiet').innerText") == "Skip group"
         assert page.eval("document.querySelector('.question-actions .btn').innerText") == "Send group"
         page.eval("document.querySelector('.question-pager button:last-child').click()")
         assert page.eval("document.querySelector('.question-title').innerText") == "Run tests?"
+        assert page.eval("document.querySelector('.question-label').innerText") == "Waiting for your answer."
         page.eval("document.querySelector('.question-body:not([hidden]) .answer-choice').click()")
         page.eval("document.querySelector('.question-pager button').click()")
         assert page.eval("document.querySelector('.question-body:not([hidden]) .custom-answer').value") == "draft.csv"
@@ -296,6 +336,7 @@ def test_phone_promotes_the_same_group_and_skips_only_that_group(tmp_path, isola
         page.eval("document.querySelector('.question-actions .quiet').click()")
         page.wait_for("view.state.questions.length === 1 && view.state.busy")
         assert page.eval("document.querySelector('.question-title').innerText") == "Next"
+        page.wait_for("document.querySelector('.question-label').innerText === '任务仍在进行，随时可以回答。'")
         assert page.eval("document.querySelector('.answer-text').innerText") == "Skip"
         assert page.eval("document.querySelector('.question-pager').hidden")
         assert "Unsent" not in str(srv.requests[-1]["input"])
@@ -335,6 +376,9 @@ def test_expiry_preserves_the_page_and_selection_in_another_window(tmp_path, iso
         for window in (other, page):
             window.eval("document.querySelector('.question-pager button:last-child').click()")
             window.eval("document.querySelector('.question-pager button:last-child').click()")
+            assert window.eval("document.querySelector('.question-label').innerText") == (
+                "Questions 2–3 · Still working. Answer when you can."
+            )
             window.eval("document.querySelector('.question-body:not([hidden]) .custom-answer').focus()")
             window.call("Input.insertText", {"text": "local.csv" if window is other else "temporary"})
         # The second window's draft must win even if the empty window replies first.

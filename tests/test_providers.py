@@ -723,6 +723,60 @@ def test_the_gateway_setting_picks_the_api_from_the_model_name(tmp_path):
     assert pinned["model"] == "gw-gpt-6-astra" and pinned["accounts"] == {"gw-": "team-a"}
 
 
+def test_gateway_prefixed_kimi_uses_chat_without_retrying_responses(tmp_path, monkeypatch):
+    monkeypatch.setenv("GW_KEY", "k")
+    srv = FakeChat([{"content": "ok"}])
+    try:
+        session.save_setting("gateway", {"api_base": srv.url + "/v1", "api_key_env": "GW_KEY",
+                                         "accounts": {"gw-": "team-a"}})
+        d = session.create(tmp_path, interactive=False, overrides={"model": "gw-prod-kimi-k3.1-pro"})
+        assert json.loads((d / "config.json").read_text())["provider"] == "openai-chat"
+        agent = session.Agent(d)
+        assert agent.run() == 0
+        assert agent.provider.name == "openai-chat"
+    finally:
+        srv.close()
+    assert srv.paths == ["/v1/chat/completions"]
+    assert srv.requests[0]["model"] == "gw/prod-kimi-k3.1-pro@team-a"
+
+
+@pytest.mark.parametrize("service", ["gemini", "deepseek", "kimi", "qwen", "zai", "minimax", "xai", "groq",
+                                     "mistral", "bedrock-openai"])
+def test_gateway_defaults_match_chat_service_presets(service):
+    preset = session.SERVICES[service]
+    assert session.gateway_provider("gw-prod-" + preset["model"], {}) == preset["provider"] == "openai-chat"
+
+
+@pytest.mark.parametrize("model", ["vendor/DeepSeek-R1", "gw-Qwen3-Coder", "team/GLM-5", "gw-MiniMax-M4",
+                                   "meta-llama/Llama-3.3-70B-Instruct", "llama3.2:latest", "google/gemma-3-27b-it",
+                                   "mistralai/Codestral-2501", "gw-devstral-2512", "mixtral-8x7b", "moonshot-v1-8k",
+                                   "qwq-32b", "microsoft/Phi-4", "openai/gpt-oss-20b"])
+def test_gateway_chat_families_allow_overrides(model):
+    assert session.gateway_provider(model, {}) == "openai-chat"
+    assert session.gateway_provider(model, {"model_providers": {model: "openai-responses"}}) == "openai-responses"
+
+
+@pytest.mark.parametrize("model", ["gw-gpt-6.3-astra", "openai/o3", "notqwen3", "gw-llamatic", "ophi-4",
+                                   "deepseek-team/gpt-6", "private@team-minimax", "gw-unlisted"])
+def test_gateway_keeps_responses_for_unknown_names_and_unrelated_substrings(model):
+    assert session.gateway_provider(model, {}) == "openai-responses"
+
+
+def test_gateway_model_providers_prefer_exact_ids_then_longest_prefix_then_defaults():
+    gw = {"api_base": "https://gateway.example/v1/", "anthropic_api_base": "https://messages.example",
+          "model_providers": {"gw-*": "openai-chat", "gw-private-*": "anthropic",
+                              "gw-private-kimi-k3": "openai-responses"}}
+    for model, provider in [("gw-claude-custom", "openai-chat"), ("gw-private-a", "anthropic"),
+                            ("gw-private-kimi-k3", "openai-responses"), ("unlisted", "openai-responses")]:
+        route = session.gateway_route(model, gw)
+        assert route["provider"] == provider
+        assert route["api_base"] == ("https://messages.example" if provider == "anthropic"
+                                     else "https://gateway.example/v1")
+    gw["model_providers"]["*"] = "openai-chat"
+    assert session.gateway_route("unlisted", gw)["provider"] == "openai-chat"
+    assert session.gateway_route("gw-private-a", gw)["provider"] == "anthropic"
+
+
 def test_model_switches_a_live_session_from_gpt_to_claude_and_back(tmp_path, monkeypatch):
     from fakes import FakeResponses, call, say
     from repl_driver import Driver, wait_until
@@ -1033,3 +1087,27 @@ def test_new_astra_sessions_need_no_instruction_setting(tmp_path, monkeypatch, i
     api = providers.Responses()
     agent = SimpleNamespace(cfg=cfg, prompt="fixed", tools=[], items=[], meta={"session_id": "same"})
     assert api.body(agent, plan=False)["input"] == [api.note("fixed")]
+
+
+@pytest.mark.parametrize("stop", ["max_tokens", "model_context_window_exceeded"])
+def test_anthropic_only_continues_an_output_limit(tmp_path, monkeypatch, stop):
+    first = [text("unfinished")]
+    if stop != "max_tokens":
+        first.append(tool_use("bash", 7, command="touch should-not-run"))
+    srv = FakeAnthropic([(first, stop), [text("continued")]])
+    try:
+        h = anthropic_session(tmp_path, srv.url, monkeypatch, context_window=200000)
+        a = load_runtime(h).Agent(h)
+        a.start()
+        status, answer = a.submit("start")
+    finally:
+        srv.close()
+    if stop == "max_tokens":
+        assert (status, answer) == ("replied", "continued")
+        assert len(srv.requests) == 2 and "unfinished" in str(srv.requests[-1]["messages"])
+    else:
+        assert not (tmp_path / "work" / "should-not-run").exists()
+        assert status == "context_full" and "200,000" in answer
+        assert len(srv.requests) == meta(h)["model_calls"] == 1
+        assert meta(h)["tool_calls"] == 0 and meta(h)["output_tokens"] > 0
+        assert transcript(h) == srv.requests[0]["messages"]

@@ -236,6 +236,26 @@ export default {
     "W trybie automatycznym dla oficjalnego punktu końcowego OpenAI preferowane jest logowanie "
       + "przez ChatGPT. W przypadku zgodnych usług użyj klucza API, a w przypadku serwera lokalnego "
       + "wybierz brak uwierzytelniania.",
+  "Notify only": "Tylko powiadom",
+  "Install on quit": "Zainstaluj przy wyjściu",
+  "Check for updates without downloading them.": "Sprawdzaj aktualizacje bez pobierania.",
+  "Freehand $1 downloaded": "Pobrano Freehand $1",
+  "Freehand $1 is available": "Dostępna jest wersja Freehand $1",
+  "Install and restart": "Zainstaluj i uruchom ponownie",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "Aktualizacje automatyczne są włączone. Freehand może zapisać pracę i uruchomić się ponownie także w tle.",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "Uruchamia się ponownie po zapisaniu pracy. Na pierwszym planie masz 30 sekund na odroczenie.",
+  "Only check when I ask.": "Sprawdzaj tylko na żądanie.",
+  "Freehand $1 will restart in $2 s": "Ponowne uruchomienie dla Freehand $1 za $2 s",
+  "Later": "Później",
+  "Waiting for work to finish. Freehand will retry automatically.": "Freehand spróbuje ponownie po zakończeniu pracy.",
+  "Close integrated terminals to update without interrupting them.":
+    "Zamknij terminale zintegrowane, aby aktualizacja ich nie przerwała.",
+  "Finish editing or save your drafts before restarting.":
+    "Zakończ edycję lub zapisz szkice przed ponownym uruchomieniem.",
+  "Postponed for 6 hours. You can update now.": "Odroczono o 6 godzin. Możesz zaktualizować teraz.",
+  "Could not install the update. Try again later.": "Instalacja nie powiodła się. Spróbuj później.",
   "Automatic updates": "Automatyczne aktualizacje",
   "Available": "Dostępne",
   "Available models": "Dostępne modele",
@@ -383,6 +403,8 @@ export default {
   "Copy diagnostics": "Kopiuj dane diagnostyczne",
   "Copy image": "Kopiuj obraz",
   "Copy its path": "Kopiuj ścieżkę",
+  "Link copied": "Skopiowano link",
+  "Copy link address": "Kopiuj adres linku",
   "Copy path": "Kopiuj ścieżkę",
   "Copy reply": "Kopiuj odpowiedź",
   "Copy saved": "Zapisano kopię",
@@ -1387,6 +1409,7 @@ export default {
     "Motyw, czcionka i odstępy. Motyw dotyczy wszystkich okien.",
   "There is no session yet": "Nie ma jeszcze żadnej sesji",
   "Thinking": "Rozumowanie",
+  "Thinking (status)": "Myśli",
   "This browser cannot show notifications.": "Ta przeglądarka nie może wyświetlać powiadomień.",
   "This connection lists no models.": "Lista modeli dla tego połączenia jest pusta.",
   "This conversation and new ones": "Ta rozmowa i nowe rozmowy",
@@ -1563,6 +1586,7 @@ export default {
   "Wrap diff lines": "Zawijaj wiersze w widoku różnic",
   "Wrap long lines": "Zawijaj długie wiersze",
   "Write a skill": "Napisz umiejętność",
+  "Writing": "Pisze",
   "Writing a reply": "Pisanie odpowiedzi",
   "Yes, I trust this folder": "Tak, ufam temu folderowi",
   "Yesterday": "Wczoraj",

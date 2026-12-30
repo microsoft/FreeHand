@@ -5,7 +5,11 @@ import json
 
 import pytest
 
-from freehand import ui
+from browser_ui import click, key
+from fakes import FakeResponses, say
+from freehand import session, ui
+from freehand.runtime import auth
+from repl_driver import wait_until
 import test_connections as connections
 import test_model_discovery as discovery
 import test_web_e2e as e2e
@@ -44,6 +48,38 @@ def choose(page, model):
     page.eval(f"[...document.querySelectorAll('.model-list button')]"
               f".find(b => b.title === {json.dumps(model)}).click()")
     page.wait_for(f"modelNow() === {json.dumps(model)} && Boolean(document.querySelector('.pop.models'))")
+
+
+@pytest.mark.parametrize("draft", ["", "Проба 東京 🌿" * 100])
+def test_existing_chatgpt_signin_refreshes_composer_before_showing_ready(client, chrome_page, monkeypatch, draft):
+    def sign_in():
+        monkeypatch.setattr(auth.Store, "has_login", lambda self: True)
+        return {"done": True}
+
+    monkeypatch.setattr(ui, "_fetch_models", lambda cfg: [])
+    connections.add(client, "Local", {"provider": "openai-chat", "auth": "none", "model": "local",
+                                      "api_base": "http://localhost:9000/v1"})
+    connections.add(client, "Work", {"provider": "openai-responses", "auth": "chatgpt", "model": "test"}, default=True)
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("void newConversation()")
+    page.wait_for("!view.session && !view.opening && view.overview?.ready === false")
+    monkeypatch.setattr(client.hub, "sign_in", sign_in)
+    if draft:
+        page.eval("input.focus()")
+        page.call("Input.insertText", {"text": draft})
+    page.eval("void openSettings('account')")
+    button = ".models-simple .conn-sub button.ink"
+    page.wait_for(f"Boolean(document.querySelector('{button}'))")
+    if draft:
+        page.eval(f"document.querySelector('{button}').focus()")
+        key(page, "Enter")
+    else:
+        click(page, button)
+    page.wait_for("Boolean(document.querySelector('.models-hero .status.ok'))")
+    assert page.eval("view.overview.ready && !view.session")
+    assert page.eval("input.value") == draft
+    assert not page.exceptions
 
 
 def test_settings_shows_the_conversations_connection_not_its_endpoint(client, chrome_page, monkeypatch):
@@ -279,6 +315,71 @@ def test_default_change_before_creation_cannot_apply_a_pick_from_the_old_connect
     page.eval("ensureSession()")  # another window changed the default; this page has not refreshed its overview
     cfg = client.hub.controller(page.eval("view.session")).agent.cfg
     assert cfg["connection_id"] == b and cfg["model"] == DEEPSEEK[0]
+
+
+@pytest.mark.parametrize("change", ["connection", "model", "during-trust"])
+def test_first_message_uses_the_picker_at_send_time(client, chrome_page, monkeypatch, change):
+    page = chrome_page
+    monkeypatch.setattr(ui, "models_now", lambda cfg: ["shared", "custom-model"])
+    first, second = FakeResponses([[say("A")]]), FakeResponses([[say("B")]])
+    try:
+        config = {"provider": "openai-responses", "model": "shared", "auth": "none"}
+        a = connections.add(client, "Desk A", dict(config, api_base=first.url), default=True)
+        b = connections.add(client, "Desk B", dict(config, api_base=second.url))
+        start(page, client, wb.create(client))
+        page.eval(f"openFolder({json.dumps(str(client.hub.cwd))})" if change == "during-trust" else "newConversation()")
+        page.eval("setInput('local test message')")
+        if change == "during-trust":
+            picker(page)
+            choose(page, "custom-model")
+            page.eval("closeMenus()")
+            session.save_setting("projects", {})
+            page.eval("window.sending = send(); void 0")
+            page.wait_for("!!document.querySelector('.trust-folder')")
+            activate(client, page, b)  # the overview refresh clears the pending model before the retry
+            page.eval("document.querySelector('.choices button:last-child').click(); sending")
+        else:
+            # A second window changes the default before this window's next overview refresh.
+            if change == "model":
+                session.save_setting("model", "new-default")
+            else:
+                assert connections.post(client, operation="activate", id=b)[0] == 200
+            assert "Desk A" in page.eval("$('model').textContent")
+            assert page.eval("modelNow()") == "shared"
+            page.eval("send()")
+        wait_until(lambda: first.requests or second.requests)
+        assert len(first.requests) == 1 and not second.requests
+        assert first.requests[0]["model"] == ("custom-model" if change == "during-trust" else "shared")
+        assert "local test message" in json.dumps(first.requests[0]["input"])
+        assert page.eval("view.state.connection") == a
+        saved = session.read_settings()
+        assert saved["active_connection"] == (a if change == "model" else b)
+        assert saved["model"] == ("new-default" if change == "model" else "shared")
+    finally:
+        first.close()
+        second.close()
+
+
+@pytest.mark.parametrize("deleted", [True, False])
+def test_first_send_keeps_draft_if_connection_is_deleted_or_edited(client, chrome_page, monkeypatch, deleted):
+    page = chrome_page
+    a, b = services(client, monkeypatch)
+    assert connections.post(client, operation="activate", id=b)[0] == 200
+    start(page, client, wb.create(client))
+    page.eval("newConversation()")
+    page.eval("window.realApi = api; window.sent = false; api = (path, body) => {"
+              "if (path.endsWith('/message')) { sent = true; return Promise.resolve({}); }"
+              "return realApi(path, body); }")
+    if deleted:
+        assert connections.post(client, operation="activate", id=a)[0] == 200
+        assert connections.post(client, operation="delete", id=b, confirm=True)[0] == 200
+    else:
+        cfg = {"provider": "openai-chat", "api_base": "https://edited.example/v1", "model": DEEPSEEK[0], "auth": "none"}
+        assert connections.post(client, id=b, name="Edited B", config=cfg)[0] == 200
+    assert page.eval("pickerConnection()") == b
+    page.eval("setInput('Keep this draft'); send()")
+    assert not page.eval("sent")
+    assert page.eval("!view.session && input.value === 'Keep this draft' && !!$('notice').textContent")
 
 
 def test_editing_a_connection_invalidates_its_cache_but_preserves_the_old_session(client, chrome_page, monkeypatch):

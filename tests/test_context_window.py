@@ -132,3 +132,17 @@ def test_every_claude_or_gpt_model_with_a_window_has_a_price():
     from freehand.runtime import agent
     missing = [m for m in session.CONTEXT_WINDOWS if m.startswith(("claude-", "gpt-")) and m not in agent.PRICING]
     assert not missing, missing
+
+
+@pytest.mark.parametrize("reason", ["context_window_exceeded", "context_length_exceeded",
+                                    "model_context_window_exceeded"])
+def test_gateway_context_stop_retains_mid_turn_user_input(tmp_path, reason):
+    h = make_session(tmp_path, "http://127.0.0.1:1", max_turns=2)
+    agent = load_runtime(h).Agent(h)
+    agent.start()
+    follow = agent.provider.user([{"type": "input_text", "text": "also this"}])
+    agent.call_model = lambda: {"status": "incomplete", "incomplete_details": {"reason": reason},
+                                "output": [follow, say("unfinished")], "_steered": ["also this"]}
+    assert agent.submit("first")[0] == "context_full"
+    assert agent.meta["model_calls"] == 1
+    assert transcript(h) == [agent.provider.user([{"type": "input_text", "text": "first"}]), follow]

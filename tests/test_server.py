@@ -691,6 +691,36 @@ def test_a_message_carries_images_and_thinking_comes_back_with_the_history(proje
         srv.close()
 
 
+@pytest.mark.parametrize("denied", [False, True])
+def test_chatgpt_reuses_pending_signin_but_not_a_finished_one(client, monkeypatch, denied):
+    finish = threading.Event()
+    started = []
+
+    def login(store, *, open_browser, notify):
+        started.append(len(started) + 1)
+        open_browser(f"https://example.test/sign-in/{started[-1]}")
+        assert finish.wait(10)
+        if denied:
+            raise server.auth.AuthError("declined")
+
+    monkeypatch.setattr(server.auth, "login", login)
+    try:
+        first = client.hub.sign_in()
+        assert client.hub.sign_in() == first
+        # Switching services changes the status shown by Settings, not the listener still waiting for ChatGPT.
+        client.hub.signin = {"service": "copilot", "done": False}
+        assert client.hub.sign_in() == first
+        assert client.hub.signin["url"] == first["url"]
+        assert started == [1]
+    finally:
+        finish.set()
+    field = "error" if denied else "done"
+    wait_until(lambda: client.hub.signin.get(field), what="first sign-in")
+    assert client.hub.sign_in()["url"] != first["url"]
+    wait_until(lambda: client.hub.signin.get(field), what="second sign-in")
+    assert started == [1, 2]
+
+
 def test_settings_are_changed_from_the_page_and_a_saved_key_is_never_sent_back(client):
     status, shown = client.request("/api/settings")
     assert status == 200
@@ -1790,6 +1820,11 @@ def test_queued_images_can_be_withdrawn_or_returned_on_stop(project, mode):
         assert end["not_sent"] == end["give_back"] == ["look"]
         assert end["returned_images"][0]["data"] == data
         assert not any(e["type"] == "returned" for e in seen)
+        assert end["return_id"]
+        assert project.request(at)[1]["returned"] == [
+            {"type": "returned", "texts": ["look"], "images": end["returned_images"],
+             "return_id": end["return_id"], "seq": end["seq"]}
+        ]
         assert not (project.hub.controller(sid).dir / "images").exists()
     finally:
         srv.close()
@@ -2132,3 +2167,165 @@ def test_opening_before_the_assistant_record_is_written_keeps_the_stream(project
     saved = project.request(path)[1]
     assert not saved["said"]
     assert [e["text"] for e in saved["history"] if e["type"] == "assistant"] == [answer]
+
+
+def test_browsing_idle_sessions_releases_old_histories_and_stops_their_watchers(client, monkeypatch):
+    hub = client.hub
+    monkeypatch.setattr(server, "MAX_IDLE_CONTROLLERS", 2)
+    first = hub.create(None)
+    before = set(threading.enumerate())
+    second = hub.create(None)
+    watcher, = [t for t in threading.enumerate() if t not in before and t.name == "freehand-watch"]
+    second.emit({"type": "changed"})
+    assert hub.controller(first.dir.name) is first  # keep the recently reopened chat
+    third = hub.create(None)
+    assert set(hub.controllers) == {first.dir.name, third.dir.name}
+    watcher.join(timeout=2)
+    assert second.closed and not watcher.is_alive()
+    reopened = hub.controller(second.dir.name)
+    assert reopened is not second and not reopened.closed
+    assert reopened.replay_after(second.seq) is None  # force a fresh snapshot on reconnect
+
+
+def test_cache_pressure_preserves_live_sessions_and_unacknowledged_returns(client, monkeypatch):
+    hub = client.hub
+    monkeypatch.setattr(server, "MAX_IDLE_CONTROLLERS", 1)
+    live = hub.create(None)
+    live.listeners.append(lambda event: None)
+    working = hub.create(None)
+    working.busy = True
+    pending = hub.create(None)
+    pending.pending_returns["unsaved"] = {"text": "follow-up"}
+    idle = hub.create(None)
+    hub.create(None)
+    assert idle.closed
+    for c in (live, working, pending):
+        assert hub.controller(c.dir.name) is c and not c.closed
+    working.busy = False
+
+
+def test_cache_pressure_during_a_request_does_not_replace_its_controller(client, monkeypatch):
+    monkeypatch.setattr(server, "MAX_IDLE_CONTROLLERS", 1)
+    hub = client.hub
+    reading = hub.create(None)
+    original = reading.opening_history
+    entered, resume = threading.Event(), threading.Event()
+
+    def delayed(recent):
+        entered.set()
+        assert resume.wait(10)
+        return original(recent)
+
+    monkeypatch.setattr(reading, "opening_history", delayed)
+    results = []
+    request = threading.Thread(target=lambda: results.append(client.request(f"/api/sessions/{reading.dir.name}")))
+    request.start()
+    try:
+        assert entered.wait(5)
+        hub.create(None)
+        assert hub.controller(reading.dir.name) is reading and not reading.closed
+    finally:
+        resume.set()
+        request.join(10)
+    assert results[0][0] == 200
+    hub.create(None)
+    wait_until(lambda: reading.closed, what="release after the handler returns")
+
+
+def test_desktop_update_rechecks_work_and_rejects_new_turns_after_shutdown(client, monkeypatch):
+    hub = client.hub
+    stopped = []
+    hub.on_shutdown = lambda: stopped.append(True)
+
+    def ticket():
+        return client.request("/api/ping?update=1")[1]["update_ticket"]
+
+    def stop(value):
+        return client.request("/api/shutdown", {"update_ticket": value})[0]
+
+    first = ticket()
+    assert first
+    with hub.using_service():
+        assert ticket() is None
+        assert stop(first) == 409
+    assert stop(first) == 409  # the short task has already finished
+    current = ticket()
+    with monkeypatch.context() as patch:
+        patch.setattr(hub.workbench, "terminals_running", lambda: True)
+        assert stop(current) == 409
+        assert client.request("/api/ping?update=1")[1]["update_blocked"] == "terminal"
+    assert ticket() == current  # No new work. A previous veto does not consume the ticket.
+    assert client.request("/api/workbench/state", {"changes": {}})[0] == 200
+    assert not stopped and stop(current) == 200
+    assert client.request("/api/sessions", {"no_project": True})[0] == 409
+    assert stop(current) == 409 and stopped == [True]
+
+
+def test_update_blocks_queued_work_but_not_browser_subscriptions_or_external_agents(client):
+    sid = client.request("/api/sessions", {"no_project": True})[1]["id"]
+    c = client.hub.controller(sid)
+    c.queued.append("waiting")
+    assert client.hub.update_status() == (None, "work")
+    c.queued.clear()
+    ticket, _ = client.hub.update_status()
+    assert ticket
+    client.events(sid, [])
+    c.elsewhere = True
+    assert client.hub.update_status() == (ticket, "")
+    c.busy = True
+    assert client.hub.update_status() == (None, "work")
+    c.busy = False
+
+
+def test_update_distinguishes_finished_work_from_a_pending_reply(client, monkeypatch):
+    # The client can receive the entire response before the handler returns from writing it.
+    hub = client.hub
+    sent = threading.Event()
+    release = threading.Event()
+    stopped = threading.Event()
+    hub.on_shutdown = stopped.set
+    respond = server.Handler.json
+
+    def slow_return(handler, *args, **kwargs):
+        respond(handler, *args, **kwargs)
+        if handler.path == "/api/sessions":
+            sent.set()
+            release.wait(10)
+
+    monkeypatch.setattr(server.Handler, "json", slow_return)
+    try:
+        assert client.request("/api/sessions", {"no_project": True})[0] == 200
+        assert sent.wait(5)
+        ticket = hub.update_status()[0]
+        assert ticket
+        # An unresponsive writer must not be cut off just because a ticket was issued.
+        assert client.request("/api/shutdown", {"update_ticket": ticket})[0] == 409
+        assert not stopped.is_set()
+    finally:
+        release.set()
+    assert client.request("/api/shutdown", {"update_ticket": ticket})[0] == 200
+    assert stopped.is_set()
+
+
+@pytest.mark.parametrize("new_work", [False, True])
+def test_update_rechecks_activity_when_the_last_reply_drains(client, monkeypatch, new_work):
+    hub = client.hub
+    ticket = hub.update_status()[0]
+    waiting = threading.Event()
+    wait = hub.update_lock.wait
+    result = []
+
+    def signal_wait(timeout):
+        waiting.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(hub.update_lock, "wait", signal_wait)
+    with hub.pending_reply():
+        shutdown = threading.Thread(target=lambda: result.append(hub.update_status(stop=ticket)))
+        shutdown.start()
+        assert waiting.wait(5)
+        if new_work:
+            with hub.using_service():  # A short turn can finish before the last writer returns.
+                pass
+    shutdown.join(5)
+    assert result == [(None, "work") if new_work else (ticket, "")]

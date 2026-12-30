@@ -94,6 +94,8 @@ def _lines(db: sqlite3.Connection, found: list[Session], needle: str, limit: int
     matches = {}
     query = "SELECT body FROM messages WHERE sid=? AND instr(folded, ?) ORDER BY rowid LIMIT 1"
     encoded = needle.encode()
+    # The UI needs the entire match in the preview to highlight it.
+    width = max(80, len(needle))
     for s in found:
         row = db.execute(query, (s["id"], encoded)).fetchone()
         if not row:
@@ -102,7 +104,7 @@ def _lines(db: sqlite3.Connection, found: list[Session], needle: str, limit: int
             line = line.strip()
             at = line.lower().find(needle)
             if at >= 0:
-                matches[s["id"]] = ("…" if at > 40 else "") + line[max(0, at - 40):at + 80]
+                matches[s["id"]] = ("…" if at > 40 else "") + line[max(0, at - 40):at + width]
                 break
         if len(matches) >= limit:
             break

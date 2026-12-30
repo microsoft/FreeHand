@@ -276,11 +276,11 @@ def test_pinned_conversations_activity_and_sticky_section_headings(tmp_path, chr
                   "setTimeout(done, 1500); })")
         page.eval("$('sessions').scrollTop = 0")
         page.wait_for("!document.querySelector('#pinned .side-head').classList.contains('stuck-top')")
-        page.eval("document.querySelector('#pinned .side-head').click()")
+        page.eval("document.querySelector('#pinned-heading button').click()")
         assert page.eval("$('pinned').classList.contains('folded') && !$('pinned-list').checkVisibility()")
-        assert page.eval("document.querySelector('#pinned .side-head').getAttribute('aria-expanded')") == "false"
+        assert page.eval("document.querySelector('#pinned-heading button').getAttribute('aria-expanded')") == "false"
         assert page.eval("JSON.parse(localStorage.getItem('sectionsFolded'))") == ["pinned"]
-        page.eval("document.querySelector('#pinned .side-head').click()")
+        page.eval("document.querySelector('#pinned-heading button').click()")
         assert page.eval("$('pinned-list').checkVisibility()")
         # Activity is quiet with nothing to look at, and counts what is working or unread
         assert page.eval("!document.querySelector('#inbox .badge:not([hidden])')")

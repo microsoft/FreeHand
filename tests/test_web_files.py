@@ -498,3 +498,19 @@ def test_reply_file_rejects_named_home_before_lookup(client):
     sid = client.request('/api/sessions', {})[1]['id']
     status, _ = client.request(f'/api/sessions/{sid}/file-info?path=~other/notes.md')
     assert status == 400
+
+
+@pytest.mark.parametrize("language", ["ru", "en"])
+def test_about_keeps_draft_actions_and_descriptions_inside_a_narrow_page(client, chrome_page, language):
+    page = chrome_page
+    page.set_viewport(420, 480)
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for("Boolean(view.overview)")
+    page.eval(f"freehandLanguage('{language}'); void openSettings('about')")
+    page.wait_for("document.querySelector('[data-section=health] .card button') !== null")
+    assert page.eval("""(() => {
+      const pane = document.querySelector('.settings-page');
+      const rows = [...pane.querySelectorAll('[data-section=health] .card:has(button)')];
+      return pane.scrollWidth <= pane.clientWidth && rows.some(r => r.querySelectorAll('button').length === 2)
+        && rows.every(r => r.querySelector('.what').clientWidth >= 120 && r.scrollWidth <= r.clientWidth);
+    })()""")

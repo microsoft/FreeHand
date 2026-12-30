@@ -241,6 +241,27 @@ export default {
       + "authentication for a local server."]:
     "Bei „Automatisch“ wird am offiziellen OpenAI-Endpunkt ChatGPT bevorzugt. Wähle für kompatible "
       + "Dienste „API-Schlüssel“ und für einen lokalen Server „Keine Authentifizierung“.",
+  "Notify only": "Nur benachrichtigen",
+  "Install on quit": "Beim Beenden installieren",
+  "Check for updates without downloading them.": "Nach Updates suchen, ohne sie herunterzuladen.",
+  "Freehand $1 downloaded": "Freehand $1 heruntergeladen",
+  "Freehand $1 is available": "Freehand $1 ist verfügbar",
+  "Install and restart": "Installieren und neu starten",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "Automatische Updates sind aktiv. Freehand kann auch im Hintergrund deine Arbeit speichern und neu starten.",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "Startet nach dem Speichern neu. Im Vordergrund bleiben 30 Sekunden zum Verschieben.",
+  "Only check when I ask.": "Nur auf Anfrage prüfen.",
+  "Freehand $1 will restart in $2 s": "Neustart für Freehand $1 in $2 s",
+  "Later": "Später",
+  "Waiting for work to finish. Freehand will retry automatically.":
+    "Nach Abschluss der Arbeit versucht Freehand es erneut.",
+  "Close integrated terminals to update without interrupting them.":
+    "Integrierte Terminals vor dem Update schließen, um sie nicht zu unterbrechen.",
+  "Finish editing or save your drafts before restarting.":
+    "Vor dem Neustart Bearbeitung abschließen oder Entwürfe speichern.",
+  "Postponed for 6 hours. You can update now.": "Um 6 Stunden verschoben. Ein Update ist jetzt möglich.",
+  "Could not install the update. Try again later.": "Installation fehlgeschlagen. Später erneut versuchen.",
   "Automatic updates": "Automatische Updates",
   "Available": "Verfügbar",
   "Available models": "Verfügbare Modelle",
@@ -393,6 +414,8 @@ export default {
   "Copy diagnostics": "Diagnosedaten kopieren",
   "Copy image": "Bild kopieren",
   "Copy its path": "Pfad kopieren",
+  "Link copied": "Link kopiert",
+  "Copy link address": "Link-Adresse kopieren",
   "Copy path": "Pfad kopieren",
   "Copy reply": "Antwort kopieren",
   "Copy saved": "Kopie gespeichert",
@@ -1404,6 +1427,7 @@ export default {
     "Design, Schrift und Abstände. Das Design gilt für alle Fenster.",
   "There is no session yet": "Noch keine Sitzung vorhanden",
   "Thinking": "Denkt nach",
+  "Thinking (status)": "Denkt nach",
   "This browser cannot show notifications.": "Dieser Browser kann keine Benachrichtigungen anzeigen.",
   "This connection lists no models.": "Diese Verbindung listet keine Modelle auf.",
   "This conversation and new ones": "Diese und neue Unterhaltungen",
@@ -1585,6 +1609,7 @@ export default {
   "Wrap diff lines": "Zeilen im Diff umbrechen",
   "Wrap long lines": "Lange Zeilen umbrechen",
   "Write a skill": "Skill schreiben",
+  "Writing": "Schreibt",
   "Writing a reply": "Antwort wird geschrieben",
   "Yes, I trust this folder": "Ja, ich vertraue diesem Ordner",
   "Yesterday": "Gestern",

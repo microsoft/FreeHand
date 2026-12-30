@@ -344,7 +344,8 @@ class _Callback:
                     self._page(400, "The callback did not contain an authorization code.")
                     q = {"error": "missing_code"}
                 else:
-                    self._page(200, "Signed in. You can close this window and return to the terminal.")
+                    # The code still has to be exchanged and the account saved after this callback.
+                    self._page(200, "You can close this window. Return to Freehand to check your sign-in status.")
                 cb.result = q
                 cb.done.set()
 
