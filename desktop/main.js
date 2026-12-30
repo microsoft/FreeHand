@@ -634,8 +634,10 @@ ipcMain.handle("file-thumbnail", async (event, file) => {
   try {
     const stat = await fs.promises.stat(file);
     if (!stat.isFile() || stat.size > 64_000_000) return "";
-    const image = await nativeImage.createThumbnailFromPath(file, { width: 320, height: 180 });
-    return image.isEmpty() ? "" : image.toDataURL();
+    // A square box gives portrait pages enough pixels for the card's width. macOS labels the thumbnail with the
+    // requested size whatever the page's shape, and toDataURL() stretches it to that; toPNG() keeps the real pixels.
+    const image = await nativeImage.createThumbnailFromPath(file, { width: 320, height: 320 });
+    return image.isEmpty() ? "" : "data:image/png;base64," + image.toPNG().toString("base64");
   } catch { return ""; }
 });
 ipcMain.handle("save-as", async (event, name) => {

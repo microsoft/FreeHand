@@ -7,7 +7,7 @@ const root = path.join(__dirname, "..", "desktop"), platform = process.argv[2];
 const nativePath = platform === "win32" ? path.win32 : path.posix;
 const filename = (name) => nativePath.join(platform === "win32" ? "C:\\data" : "/data", name);
 const handlers = new Map(), thumbnails = [], stats = [], files = new WeakMap();
-const png = "data:image/png;base64,preview";
+const pixels = Buffer.from("native page pixels"), png = "data:image/png;base64," + pixels.toString("base64");
 let window, bridge, mode = "ok", origin = "http://127.0.0.1:8123/";
 class FakeWindow extends EventEmitter {
   constructor() {
@@ -27,7 +27,9 @@ const context = vm.createContext({
       nativeImage: { async createThumbnailFromPath(file, size) {
         thumbnails.push({ file, size: JSON.parse(JSON.stringify(size)) });
         if (mode === "failed") throw Error("No thumbnail provider");
-        return { isEmpty: () => mode === "empty", toDataURL: () => png };
+        // Like macOS: the data URL is stretched to the requested box, the PNG keeps the page's own proportions.
+        return { isEmpty: () => mode === "empty", toDataURL: () => "data:image/png;base64,stretched",
+          toPNG: () => pixels };
       } },
     };
     if (name === "node:fs") return {
@@ -69,7 +71,7 @@ files.set(file, filename("考勤统计-1.xls"));
   assert.equal(bridge.pathFor(file), filename("考勤统计-1.xls"));
   assert.equal(await bridge.thumbnailFor(file), platform === "linux" ? "" : png);
   if (platform !== "linux") assert.deepEqual(thumbnails[0], {
-    file: filename("考勤统计-1.xls"), size: { width: 320, height: 180 },
+    file: filename("考勤统计-1.xls"), size: { width: 320, height: 320 },
   });
   for (const fail of ["missing", "directory", "large", "failed", "empty"]) {
     mode = fail;
