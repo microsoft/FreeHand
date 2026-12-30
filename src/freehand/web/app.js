@@ -2483,35 +2483,53 @@ function earlierButton(cursor, previews) {
   button.cursor = cursor;
   button.addEventListener("click", () => button.loadPage());
   let pending;
-  const load = sessionLoad;
+  const load = sessionLoad, goals = [];
   const current = () => load === sessionLoad && button.isConnected;
-  button.loadPage = () => current() && (pending ||= fetchPage());
-  async function fetchPage() {
+  const target = () => Math.min(...goals.filter((goal) => goal.wanted()).map((goal) => goal.through));
+  // Everyone who asks while a load is under way shares it, and it goes back as far as any of them still wants.
+  button.loadPage = (through = Infinity, wanted = () => true) => {
+    if (!current()) return false;
+    goals.push({ through, wanted });
+    return pending ||= fetchPages();
+  };
+  async function fetchPages() {
     button.disabled = true;
     button.textContent = "Loading…";
+    let history = [], older = cursor, failed = null;
     try {
-      const page = await api(`/api/sessions/${view.session}?history=recent&before=${encodeURIComponent(cursor)}`);
-      if (!current()) return false;
-      const fragment = olderFragment(page.history);
-      if (view.replayed) view.replayed = page.history.concat(view.replayed);
-      if (page.older) fragment.prepend(earlierButton(page.older, previews.slice(0, page.history[0].n)));
-      const anchor = button.nextElementSibling, top = anchor.getBoundingClientRect().top;
-      button.replaceWith(fragment);
-      const shift = anchor.getBoundingClientRect().top - top;
-      log.scrollTop += shift;
-      lastScrollTop = log.scrollTop;
-      view.stuck = fromBottom() < 8;
-      syncLatest();
-      return true;
-    } catch (err) {
-      if (current()) {
-        pending = null;
-        button.disabled = false;
-        button.textContent = "Load earlier messages";
-        toast(err.message);
+      for (let through = target(); older && (!history.length || through < history[0].n); through = target()) {
+        const page = await api(`/api/sessions/${view.session}?history=recent&before=${encodeURIComponent(older)}`);
+        if (!current()) return false;
+        history = page.history.concat(history);
+        older = page.older;
       }
-      return false;
+    } catch (err) {
+      if (!current()) return false;
+      failed = err;
+      toast(err.message);
     }
+    if (history.length || !failed) insert(history, older);   // what arrived before a failure is still worth showing
+    else {
+      pending = null;
+      goals.length = 0;
+      button.disabled = false;
+      button.textContent = "Load earlier messages";
+    }
+    return !failed;
+  }
+  // Every insertion restyles and lays out the whole conversation, so many pages go in as one: page by page, a search
+  // of a long conversation took longer with each page it loaded.
+  function insert(history, older) {
+    const fragment = olderFragment(history);
+    if (view.replayed) view.replayed = history.concat(view.replayed);
+    if (older) fragment.prepend(earlierButton(older, previews.slice(0, history[0].n)));
+    const anchor = button.nextElementSibling, top = anchor.getBoundingClientRect().top;
+    button.replaceWith(fragment);
+    const shift = anchor.getBoundingClientRect().top - top;
+    log.scrollTop += shift;
+    lastScrollTop = log.scrollTop;
+    view.stuck = fromBottom() < 8;
+    syncLatest();
   }
   return button;
 }
@@ -2538,7 +2556,7 @@ async function loadThrough(n, wanted = () => true) {
   while (load === sessionLoad && wanted()) {
     const earlier = log.querySelector(".earlier");
     if (!earlier || earlier.previews.length <= n) return true;
-    if (!await earlier.loadPage()) break;
+    if (!await earlier.loadPage(n, wanted)) break;
   }
   return false;
 }

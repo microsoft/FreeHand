@@ -433,6 +433,49 @@ def test_find_fetches_old_work_and_stale_pages_cannot_overwrite_a_session(page):
     assert page.eval("log.querySelectorAll('.you').length === 1 && !log.querySelector('.earlier')")
 
 
+def watch_pages(page, count=110):
+    """Open a session with three older pages; count the requests for them and the times they enter the page."""
+    page.eval(f'openSession("{long_session(count)}")')
+    page.eval("window.originalFetch = fetch; window.originalFragment = olderFragment; "
+              "window.requests = window.insertions = 0; window.onPage = () => {}; "
+              "fetch = async (...args) => { if (String(args[0]).includes('&before=')) { "
+              "requests++; await onPage(requests); } return originalFetch(...args); }; "
+              "olderFragment = (history) => { insertions++; return originalFragment(history); }; void 0")
+
+
+def test_find_loads_every_older_page_but_lays_the_conversation_out_once(page):
+    watch_pages(page)
+    page.eval("openFind(); $('findtext').value = 'Question'; findMatches()")
+    assert page.eval("[requests, insertions]") == [3, 1]
+    assert page.eval("$('findcount').textContent") == "1 of 110"
+    assert page.eval("[...log.querySelectorAll('.you')].map(n => Number(n.dataset.n))") == list(range(110))
+    assert page.eval("!log.querySelector('.earlier') && view.replayed.filter(e => e.type === 'user').length === 110")
+
+
+def test_typing_while_older_pages_load_shares_them_and_closing_find_stops_early(page):
+    watch_pages(page)
+    page.eval("openFind(); onPage = (n) => { if (n === 2) { $('findtext').value = 'Question 7'; "
+              "window.second = findMatches(); } }; $('findtext').value = 'Q'; findMatches()")
+    page.eval("second")
+    assert page.eval("[requests, insertions]") == [3, 1]
+    assert page.eval("$('findcount').textContent") == "1 of 11"
+    page.eval("closeFind(); requests = insertions = 0; onPage = async () => { await 0; closeFind(); }; void 0")
+    page.eval(f'openSession("{long_session(110)}")')
+    page.eval("openFind(); $('findtext').value = 'Question'; findMatches()")
+    assert page.eval("[requests, insertions]") == [1, 1]
+    assert page.eval("!!log.querySelector('.earlier') && !log.querySelector('.earlier').disabled")
+
+
+def test_a_failed_older_page_keeps_the_ones_before_it_and_can_be_retried(page):
+    watch_pages(page)
+    page.eval("onPage = (n) => { if (n === 2) throw new Error('offline'); }; "
+              "openFind(); $('findtext').value = 'Question'; findMatches()")
+    assert page.eval("[requests, insertions, log.querySelectorAll('.you').length]") == [2, 1, 64]
+    assert page.eval("$('findcount').textContent") == ""
+    page.eval("findMatches()")
+    assert page.eval("$('findcount').textContent") == "1 of 110"
+
+
 def test_up_recalls_unloaded_session_inputs_before_other_sessions_without_rendering_work(page):
     d = session.create(None, interactive=True)
     (d / 'log').mkdir(exist_ok=True)
