@@ -179,6 +179,14 @@ def read_settings() -> dict[str, Any]:
         validate(data.get("compaction"))
     except ValueError as exc:
         raise SettingsError(f"{path}: {exc}") from None
+    per_model = data.get("model_options")
+    if per_model is not None and not isinstance(per_model, dict):
+        raise SettingsError(f"{path}: model_options must be a JSON object ({{...}}) of model IDs, not "
+                            f"{type(per_model).__name__}. Fix it, or move the file away to start from the defaults.")
+    for model, options in (per_model or {}).items():
+        if not isinstance(options, dict):
+            raise SettingsError(f"{path}: model_options[{model!r}] must be a JSON object ({{...}}), not "
+                                f"{type(options).__name__}. Fix it, or move the file away to start from the defaults.")
     return data
 
 
