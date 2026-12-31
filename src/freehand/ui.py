@@ -753,6 +753,8 @@ class Renderer:
         self._tail: tuple[Any, list[str]] = (None, [])
         self.logc: Any = None                # the full screen's LogConsole: lets a retry take a cut reply back
         self.call_state: tuple[Any, ...] | None = None
+        self.steers_shown = 0                # queued messages already visible in this attempt's output
+        self.printed_steers: list[str] = []  # a plain terminal cannot roll these back on retry
         self.set_theme(style.detect(theme))
 
     def paint_spinner(self, frame: str, words: str) -> str:
@@ -931,6 +933,7 @@ class Renderer:
         """A model call is tried again. What the failed attempt had already streamed comes off the screen (the
         retry streams the whole reply again); on the full screen the activity line says why, elsewhere a line."""
         self.spinner.stop()
+        self.steers_shown = 0
         streamed = self.partial or self.md or self.open
         self.partial, self.open, self.md, self.fence = "", None, [], False
         self.summary, self.summary_shown, self.title = "", 0, None
@@ -938,6 +941,7 @@ class Renderer:
             mark, self.printed, self.last_kind, self.in_reply, self.stream_chars = self.call_state
             if self.logc is not None:
                 self.logc.drop_from(mark)
+                self.printed_steers.clear()
                 streamed = False
         reason = str(data.get("reason") or "")
         status = (f"HTTP {data['status']}" if data.get("status") else "connection cut" if "cut" in reason
@@ -968,6 +972,8 @@ class Renderer:
         if kind == "model_call":
             self.settle()
             self.in_reply = False
+            self.steers_shown = 0
+            self.printed_steers.clear()
             self.retrying, self.heard = None, False
             self.phase, self.phase_t0 = "thinking", time.time()
             self.call_state = (self.logc.mark() if self.logc is not None else 0, self.printed, self.last_kind,
@@ -1011,8 +1017,24 @@ class Renderer:
             self.spinner.start("thinking")
         elif kind == "transcript_edit":
             self.images_viewed(data) if data.get("viewed") else self.context_edit(data)
+        elif kind == "steering":
+            self.steers_shown += 1
+            self.printed_steers.append(data["text"])
+            self.user(data["text"])
         elif kind == "delivered":
-            self.user(str(data.get("text", "")))
+            if data.get("steered") and self.steers_shown:
+                self.steers_shown -= 1
+            self.show_queued([str(data.get("text", ""))])
+
+    def show_queued(self, messages: list[str]) -> None:
+        unseen = []
+        for text in messages:
+            if text in self.printed_steers:
+                self.printed_steers.remove(text)
+            else:
+                unseen.append(text)
+        if unseen:
+            self.user("\n\n".join(unseen))
 
     def find_title(self, final: bool) -> None:
         """Reasoning summaries arrive as "**Title**" followed by a paragraph. While the step is under way its title is
@@ -1638,6 +1660,8 @@ class Interactive:
                 out += [("class:rule", "\n" + PIPE + "    "),
                         ("class:dim", tui.fit(plain_line(line), max(width - 8, 12)))]
         for n, text in enumerate(self.queued):
+            if n < r.steers_shown:
+                continue
             first = text.splitlines()[0] if text else ""
             reply = reply_pairs(text, r.asked)
             if reply:                  # answers to the model's questions read as what was said, not as the form sent
@@ -2186,7 +2210,7 @@ class Interactive:
                             return
                         self.queued.clear()
                     message = "\n\n".join(leftovers)
-                    self.renderer.user(message)
+                    self.renderer.show_queued(leftovers)
             finally:
                 if not finished:
                     with self.queue_lock:
