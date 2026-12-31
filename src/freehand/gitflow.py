@@ -152,6 +152,12 @@ def quick_action(s: dict[str, Any]) -> dict[str, Any]:
 
 def commit_all(root: Path, message: str) -> str:
     require(isinstance(message, str) and message.strip(), "Write a commit message.")
+    # `git add --all` would mark every conflict as resolved, and the commit would take the conflict markers.
+    rows = read_git(root, "ls-files", "--unmerged", "-z", names=[]).split("\0")
+    unmerged = list(dict.fromkeys(row.partition("\t")[2] for row in rows if row))
+    shown = ", ".join(unmerged[:10]) + (f" and {len(unmerged) - 10} more" if len(unmerged) > 10 else "")
+    require(not unmerged, f"Nothing was committed: there are unresolved conflicts in {shown}. "
+                          "Resolve them, stage the files in the Git panel, then commit again.", 409)
     git(root, "add", "--all")
     return git(root, "commit", "-m", message[:10000], timeout=120)
 

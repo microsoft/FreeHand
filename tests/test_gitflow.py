@@ -113,6 +113,65 @@ def test_commit_and_push_from_the_header_and_the_pr_page_without_gh(client, tmp_
     assert "feature" in git(tmp_path / "remote.git", "branch")
 
 
+def conflict(cwd: Path, how: str) -> None:
+    """Leave a.txt in conflict; "delete" has it changed on this side and deleted on the other."""
+    if how == "stash":
+        (cwd / "a.txt").write_text("theirs\n")
+        git(cwd, "stash")
+    else:
+        git(cwd, "switch", "-c", "other")
+        if how == "delete":
+            git(cwd, "rm", "a.txt")
+        else:
+            (cwd / "a.txt").write_text("theirs\n")
+        git(cwd, "commit", "-am", "theirs")
+        git(cwd, "switch", "main")
+    (cwd / "a.txt").write_text("ours\n")
+    git(cwd, "commit", "-am", "ours")
+    command = ["stash", "pop"] if how == "stash" else ["merge", "other"]
+    assert subprocess.run(["git", *command], cwd=cwd, capture_output=True).returncode != 0
+    assert git(cwd, "ls-files", "--unmerged")
+
+
+@pytest.mark.parametrize("how", ["merge", "stash", "delete"])
+@pytest.mark.parametrize("action", ["commit-all", "commit-push", "create-pr"])
+def test_unresolved_conflicts_are_not_committed_or_pushed(client, tmp_path, how, action):
+    cwd, remote = client.hub.cwd, tmp_path / "remote.git"
+    repo(cwd, remote)
+    conflict(cwd, how)
+    (cwd / "b.txt").write_text("new\n")
+    before = git(cwd, "rev-parse", "HEAD"), git(cwd, "status", "--porcelain"), git(remote, "rev-parse", "main")
+    status, refused = post(client, "git", create(client), action=action, message="mine", confirm=True)
+    assert status == 409 and "unresolved conflicts in a.txt." in refused["error"], refused
+    assert before == (git(cwd, "rev-parse", "HEAD"), git(cwd, "status", "--porcelain"),
+                      git(remote, "rev-parse", "main"))
+
+
+def test_a_merge_is_committed_and_pushed_once_its_conflicts_are_staged(client, tmp_path):
+    cwd, remote = client.hub.cwd, tmp_path / "remote.git"
+    repo(cwd, remote)
+    conflict(cwd, "merge")
+    sid = create(client)
+    (cwd / "a.txt").write_text("both\n")
+    assert post(client, "git", sid, action="commit-push", message="merged", confirm=True)[0] == 409
+    assert post(client, "git", sid, action="stage", paths=["a.txt"])[0] == 200
+    status, done = post(client, "git", sid, action="commit-push", message="merged", confirm=True)
+    assert status == 200, done
+    assert git(remote, "show", "main:a.txt") == "both\n"
+    assert len(git(remote, "show", "-s", "--format=%P", "main").split()) == 2       # still a merge commit
+
+
+def test_a_long_list_of_conflicts_is_cut_and_keeps_unusual_names(tmp_path):
+    repo(tmp_path)
+    names = [f"说明 {i:02d}.txt" for i in range(12)]
+    blob = git(tmp_path, "rev-parse", "HEAD:a.txt").strip()
+    subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=tmp_path, check=True,
+                   input="".join(f"100644 {blob} {stage}\t{n}\0" for n in names for stage in (2, 3)).encode())
+    with pytest.raises(gitflow.WorkbenchError) as error:
+        gitflow.commit_all(tmp_path, "mine")
+    assert f"in {', '.join(names[:10])} and 2 more." in str(error.value)
+
+
 def test_a_conversation_in_a_new_worktree_is_listed_under_its_project_and_merges_back(client):
     cwd = client.hub.cwd
     repo(cwd)
