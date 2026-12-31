@@ -1434,10 +1434,11 @@ class Agent:
             self.meta["auth"] = kind
             try:
                 return self._send_request(token, kind)
-            except json.JSONDecodeError as exc:
+            except (json.JSONDecodeError, _providers.UnreadableReply) as exc:
                 self._check_cancel()
                 unreadable += 1
-                last = ModelError(200, f"the API returned a response that could not be parsed ({exc})")
+                last = ModelError(200, str(exc) if isinstance(exc, _providers.UnreadableReply)
+                                  else f"the API returned a response that could not be parsed ({exc})")
                 if unreadable > 1:
                     raise last from None
                 reason, status = "the response could not be read", 200
@@ -1526,12 +1527,13 @@ class Agent:
         return pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
 
     def account(self, resp: dict[str, Any], *, keepalive: bool = False) -> None:
-        u = resp.get("usage") or {}
-        inp = int(u.get("input_tokens") or 0)
-        cached = int(((u.get("input_tokens_details") or {}).get("cached_tokens")) or 0)
-        written = int(((u.get("input_tokens_details") or {}).get("cache_write_tokens")) or 0)
-        out = int(u.get("output_tokens") or 0)
-        reasoning = int(((u.get("output_tokens_details") or {}).get("reasoning_tokens")) or 0)
+        u, count = _providers.as_dict(resp.get("usage")), _providers.count
+        details = _providers.as_dict(u.get("input_tokens_details"))
+        inp = count(u.get("input_tokens"))
+        cached = count(details.get("cached_tokens"))
+        written = count(details.get("cache_write_tokens"))
+        out = count(u.get("output_tokens"))
+        reasoning = count(_providers.as_dict(u.get("output_tokens_details")).get("reasoning_tokens"))
         priced = str(self.cfg.get("model"))
         byok = "byok_cost_usd" in u
         reported_cost = u.get("byok_cost_usd" if byok else "cost_usd")

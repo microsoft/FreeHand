@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from fake_providers import FakeAnthropic, _Server, _sse, text, thinking, tool_use
 from fakes import load_runtime, make_session, meta, send_json, transcript
 
@@ -162,3 +164,103 @@ def test_chat_requests_leave_out_empty_assistant_messages(tmp_path, monkeypatch)
     sent = agent.provider.body(agent)["messages"]
     assert [m["role"] for m in sent] == ["system", "user", "assistant", "user"]
     assert sent[2]["content"] == "ok"
+
+
+# ---- replies whose JSON has another shape than the protocol gives it (issue #1434) ---- #
+HI = {"model": "m", "choices": [{"index": 0, "delta": {"content": "hi"}}]}
+CHAT_STOP = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+CHAT_USAGE = {"prompt_tokens": 7, "completion_tokens": 2}
+
+
+def ask(tmp_path, monkeypatch, provider, answer):
+    """One interactive message to a service that sends *answer* (SSE events, or a dict as one JSON body) every time.
+    Returns the outcome, the agent and the number of requests."""
+    monkeypatch.setenv("FH_ODD_KEY", "sk-test")
+    srv = _Server(lambda handler, k, body: send_json(handler, 200, answer) if isinstance(answer, dict)
+                  else _sse(handler, answer))
+    try:
+        h = make_session(tmp_path, srv.url, provider=provider, api_key_env="FH_ODD_KEY", pricing_per_token=None)
+        agent = fast(h).Agent(h)
+        agent.start()
+        return agent.submit("hello"), agent, len(srv.requests)
+    finally:
+        srv.close()
+
+
+def chat_events(*chunks):
+    return [(None, c) for c in chunks] + [(None, "[DONE]")]
+
+
+def claude_events(start=None, delta=None, block=None, **message):
+    usage = {} if start is None else {"usage": start}
+    return [(e["type"], e) for e in (
+        {"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant", "model": "m",
+                                              "content": [], "stop_reason": None, "stop_sequence": None, **usage,
+                                              **message}},
+        {"type": "content_block_start", "index": 0, "content_block": block or {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "hi"}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+         **({} if delta is None else {"usage": delta})},
+        {"type": "message_stop"})]
+
+
+def responses_events(usage=None, content=None, before=()):
+    item = {"type": "message", "role": "assistant", "content": content or [{"type": "output_text", "text": "hi"}]}
+    return [*before,
+            ("response.output_item.done", {"type": "response.output_item.done", "output_index": 0, "item": item}),
+            ("response.completed", {"type": "response.completed",
+                                    "response": {"id": "r", "status": "completed", "usage": usage}})]
+
+
+@pytest.mark.parametrize("provider, answer, tokens", [
+    *[("openai-chat", chat_events(odd, HI, {**CHAT_STOP, "usage": CHAT_USAGE}), (7, 2))
+      for odd in ("null", "[]", '"ping"', "1", {"choices": [None]}, {"choices": None}, {"choices": [{"delta": None}]})],
+    *[("openai-chat", chat_events(HI, {**CHAT_STOP, "usage": usage}), (0, 0)) for usage in ("none", [1], 5)],
+    ("openai-chat", chat_events(HI, {**CHAT_STOP, "usage": {**CHAT_USAGE, "prompt_tokens_details": 5,
+                                                            "completion_tokens_details": "x"}}), (7, 2)),
+    ("openai-chat", chat_events(HI, {**CHAT_STOP, "usage": {"prompt_tokens": "n/a", "completion_tokens": 2}}), (0, 2)),
+    ("openai-chat", chat_events(HI, {**CHAT_STOP, "usage": CHAT_USAGE}, {"choices": [], "usage": "none"}), (7, 2)),
+    ("openai-chat", {"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}], "usage": "none"}, (0, 0)),
+    ("anthropic", claude_events(None, {"output_tokens": 2}), (0, 2)),
+    ("anthropic", claude_events({"input_tokens": 7, "output_tokens": 1}, None), (7, 1)),
+    ("anthropic", claude_events(None, None), (0, 0)),
+    ("anthropic", claude_events("none", "none"), (0, 0)),
+    ("openai-responses", responses_events(before=[(None, "null"), (None, "[]")]), (0, 0)),
+    ("openai-responses", responses_events("none"), (0, 0)),
+    ("openai-responses", responses_events({"input_tokens": 7, "output_tokens": 2, "input_tokens_details": 3}), (7, 2)),
+])
+def test_an_answer_with_empty_events_or_odd_usage_is_kept(tmp_path, monkeypatch, provider, answer, tokens):
+    (status, summary), agent, requests = ask(tmp_path, monkeypatch, provider, answer)
+    assert (status, summary, requests) == ("replied", "hi", 1)
+    assert (agent.meta["input_tokens"], agent.meta["output_tokens"]) == tokens
+
+
+@pytest.mark.parametrize("provider, answer", [
+    ("openai-chat", chat_events({"choices": {"delta": {"content": "hi"}}}, CHAT_STOP)),
+    ("openai-chat", chat_events({"choices": ["hi"]}, CHAT_STOP)),
+    ("openai-chat", chat_events({"choices": [{"delta": "hi"}]}, CHAT_STOP)),
+    ("openai-chat", {"choices": ["hi"]}),
+    ("anthropic", [("message_start", {"type": "message_start"})]),
+    ("anthropic", claude_events({"input_tokens": 1}, {"output_tokens": 1}, content=None)),
+    ("anthropic", [("message", HI), ("message", CHAT_STOP)]),
+    ("openai-responses", responses_events(content="hi")),
+    ("openai-responses", responses_events(content=["hi"])),
+    ("openai-responses", [("response.completed", {"type": "response.completed", "response": "hi"})]),
+    ("openai-responses", {"status": "completed", "output": ["hi"]}),
+])
+def test_a_reply_in_another_format_says_so_after_one_retry(tmp_path, monkeypatch, provider, answer):
+    (status, summary), agent, requests = ask(tmp_path, monkeypatch, provider, answer)
+    assert status == "error" and requests == 2
+    assert summary.startswith("127.0.0.1 sent a reply that could not be read") and provider in summary
+    assert not any(i.get("role") == "assistant" for i in agent.items)
+
+
+@pytest.mark.parametrize("event", [
+    {"type": "error", "error": "model is overloaded"},
+    {"type": "response.failed", "response": {"error": "model is overloaded"}},
+])
+def test_a_responses_failure_given_as_text_reaches_the_person(tmp_path, monkeypatch, event):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    (status, summary), _, _ = ask(tmp_path, monkeypatch, "openai-responses", [(event["type"], event)])
+    assert status == "error" and "model is overloaded" in summary
