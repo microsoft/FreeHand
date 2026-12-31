@@ -18,12 +18,14 @@ const DEVELOPMENT = !app.isPackaged || Boolean(require("./package.json").freehan
 const SMOKE = process.env.FREEHAND_DESKTOP_SMOKE === "1";   // load the page, report, quit: for checking a build
 const recovery = require("./recovery");
 const { createNotices } = require("./notice");
+const { loginShellEnvironment, mergeShellEnvironment } = require("./shellenv");
 const SCRIPTS = "https://raw.githubusercontent.com/microsoft/FreeHand/main";
 const INSTALL = process.platform === "win32" ? ".\\install.ps1 (in the Windows Beta source folder)"
   : `curl -LsSf ${SCRIPTS}/install.sh | sh`;
 let win = null, tray = null, quittingFully = false;
 let unseenTurns = 0, taskbarArt;
 let serviceBin = null, restarting = null, serviceStale = false;
+let serviceEnv = process.env;                        // the child service gets the login shell's missing exports
 let address = null;                                   // the page's address, token included
 let allowedOrigin = null;                             // updated whenever keepServer starts a server on a new port
 
@@ -95,7 +97,7 @@ function startServer(bin) {
     let out = "", err = "";
     // windowsHide: the CLI is a console program, and Windows would otherwise open a console window for it.
     const run = spawn(bin, ["web", "--background"],
-      { cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      { cwd: lastFolder(), env: serviceEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     const timer = setTimeout(() => { run.kill();
       reject(new Error("Local service startup timed out (45 seconds).")); }, 45000);
     run.on("error", (error) => { clearTimeout(timer); reject(error); });
@@ -593,8 +595,20 @@ async function restartService(stop = true, bin = serviceBin) {
     if (win) win.webContents.executeJavaScript("document.body.inert = false").catch(() => {});
   }
 }
+// An installed app opened from the Finder or Dock has launchd's environment, not the shell startup files'. Read
+// them once before asking the CLI for the service. The app itself keeps its environment; only the child gets it.
+let preparedEnvironment = null;
+function prepareServiceEnvironment() {
+  if (!preparedEnvironment) preparedEnvironment = (async () => {
+    if (process.platform === "win32" || !app.isPackaged || SMOKE) return;
+    serviceEnv = mergeShellEnvironment(process.env, await loginShellEnvironment({ env: process.env }));
+  })();
+  return preparedEnvironment;
+}
+
 async function launchWithRecovery() {
   initializeUpdates();
+  await prepareServiceEnvironment();
   let error = "";
   while (true) {
     serviceBin = findFreehand();

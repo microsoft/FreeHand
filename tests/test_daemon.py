@@ -85,6 +85,20 @@ def test_background_server_terminal_interrupts_powershell(tmp_path, monkeypatch)
         stop(state)
 
 
+def test_service_identity_changes_with_credentials_but_not_other_environment(monkeypatch):
+    monkeypatch.delenv("FREEHAND_WEB_BUILD", raising=False)
+    monkeypatch.setattr(daemon, "build_id", lambda: "code")
+    monkeypatch.setenv("MYPROXY_API_KEY", "first")
+    monkeypatch.setenv("UNRELATED_SETTING", "a")
+    first = daemon.service_id()
+    monkeypatch.setenv("MYPROXY_API_KEY", "second")
+    second = daemon.service_id()
+    monkeypatch.setenv("UNRELATED_SETTING", "b")
+    assert first != second
+    assert daemon.service_id() == second
+    assert first.startswith("code:") and "first" not in first and "second" not in second
+
+
 def test_an_out_of_date_server_that_is_working_is_kept(monkeypatch):
     state = {"url": "http://127.0.0.1:1/?token=t", "token": "t"}
     monkeypatch.setattr(daemon, "read_state", lambda: state)

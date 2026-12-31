@@ -1382,6 +1382,10 @@ class Agent:
                 # nothing was sent to refuse: the provider's own key stays with the provider's own address
                 return (f"{host} asked for an API key and none was sent (HTTP 401): {detail} Name the variable that "
                         'holds the key for this address with --api-key-env (or "api_key_env" in config.json).')
+            if not chatgpt and not _providers.api_key(env):
+                return (f"{host} asked for an API key and none was available (HTTP 401): {detail} "
+                        f"${env} is not set in Freehand's environment. Set it where Freehand starts, or save a key "
+                        f"with {self.login_hint}.")
             fix = (f"Run {self.login_hint} to sign in again." if chatgpt else
                    f"Check the key in ${env}, or save a new one with {self.login_hint}.")
             return f"{host} did not accept the {'ChatGPT sign-in' if chatgpt else 'API key'} (HTTP 401): {detail} {fix}"

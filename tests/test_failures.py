@@ -62,7 +62,8 @@ def run_against(tmp_path, handler, **config):
                                 "'gw/gpt@x' failed with the error above. No fallback was attempted."}},
      ["no credit or quota left (HTTP 402): You have exceeded your monthly quota."]),
 ])
-def test_a_rejected_call_is_told_in_words_with_the_services_own_message(tmp_path, status, body, expected):
+def test_a_rejected_call_is_told_in_words_with_the_services_own_message(tmp_path, monkeypatch, status, body, expected):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     hits = []
     rc, summary = run_against(tmp_path, failing(status, body, hits), api_key_env="OPENAI_API_KEY")
     assert rc == 1 and len(hits) == 1
@@ -70,6 +71,16 @@ def test_a_rejected_call_is_told_in_words_with_the_services_own_message(tmp_path
     for words in expected:
         assert words in summary
     assert "{" not in summary                                   # the body itself stays in the trace
+
+
+def test_a_missing_configured_key_is_not_called_invalid(tmp_path, monkeypatch):
+    monkeypatch.delenv("FH_MISSING_KEY", raising=False)
+    rc, summary = run_against(tmp_path, failing(401, {"error": {"message": "Invalid API Key."}}, []),
+                              api_key_env="FH_MISSING_KEY")
+    assert rc == 1
+    assert "asked for an API key and none was available (HTTP 401): Invalid API Key." in summary
+    assert "$FH_MISSING_KEY is not set in Freehand's environment" in summary
+    assert "did not accept" not in summary
 
 
 def test_a_failing_service_is_reported_once_the_retry_budget_is_spent(tmp_path):
