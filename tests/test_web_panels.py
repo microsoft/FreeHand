@@ -137,6 +137,21 @@ def test_a_cursor_saved_before_the_screen_shrank_comes_back_on_the_screen():
         assert screen("\r\n\r\n\x1b[20G" + save, then=then) == ["\n         x", 9, 1]
 
 
+def test_shell_output_survives_resizing_the_screen_under_a_full_screen_program():
+    shell = "\r\n".join(f"out{i}" for i in range(1, 8)) + "\r\n$ "
+    whole = shell.replace("\r", "") + "x"
+    leave = json.dumps("\x1b[?1049lx")
+    # less may save a cursor of its own, which is not the shell's
+    for program in ("\x1b[?1049h", "\x1b[?1049h\x1b[2;5H\x1b7"):
+        then = f"(s.resize(4, 20), s.write({leave}), [s.text(true), s.text(), s.x, s.y])"
+        assert screen(shell + program, rows=8, then=then) == [whole, "out5\nout6\nout7\n$ x", 3, 3]
+        then = f"(s.resize(4, 20), s.resize(8, 20), s.write({leave}), [s.text(), s.x, s.y])"
+        assert screen(shell + program, rows=8, then=then) == [whole, 3, 7]
+    # empty rows below the prompt go before any output does
+    then = f"(s.resize(4, 20), s.write({leave}), [s.scrollback.length, s.text(), s.x, s.y])"
+    assert screen("out1\r\n$ \x1b[?1049h", rows=8, then=then) == [0, "out1\n$ x", 3, 1]
+
+
 def test_widening_restores_clipped_cells_in_scrollback_and_on_screen():
     text = "0123456789-HISTORY\r\n0123456789-LIVE\r\nshort"
     then = "(s.resize(2, 10), [s.text(true), (s.resize(2, 14), s.text(true)), (s.resize(2, 20), s.text(true))])"

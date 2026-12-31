@@ -43,6 +43,7 @@
       this.x = 0; this.y = 0; this.pendingWrap = false;
       this.top = 0; this.bottom = this.rows - 1;
       this.saved = { x: 0, y: 0, attr: PLAIN };
+      this.mainSaved = null;                  // the main screen's saved cursor while the alternate screen is shown
       this.cursorVisible = true; this.appCursor = false; this.bracketedPaste = false;
       this.state = "text"; this.params = ""; this.osc = "";
       this.title = "";
@@ -61,26 +62,30 @@
       };
       this.cols = cols;
       fit(this.main); fit(this.scrollback); if (this.alt) fit(this.alt);
-      const adjust = (lines, isMain) => {
+      const adjust = (lines, cursor) => {
+        const isMain = lines === this.main;
         while (lines.length > rows) {
+          // nothing redraws a main screen hidden by the alternate one, so it gives up empty rows before output
+          const spare = isMain && this.alt && cursor.y < lines.length - 1 && lines.at(-1).every((c) => c.ch === " ");
           // keep the cursor's line in sight: the lines above it go to the scrollback first
-          if (this.lines === lines && this.y > 0) {
+          if (cursor.y > 0 && !spare) {
             const gone = lines.shift();
             if (isMain) this.scrollback.push(gone);
-            this.y -= 1;
+            cursor.y -= 1;
           } else lines.pop();
         }
         while (lines.length < rows) {
-          if (isMain && this.lines === lines &&
-            this.scrollback.length) { lines.unshift(this.scrollback.pop()); this.y++; }
+          if (isMain && this.scrollback.length) { lines.unshift(this.scrollback.pop()); cursor.y++; }
           else lines.push(this.row());
         }
       };
-      adjust(this.main, true); if (this.alt) adjust(this.alt, false);
+      adjust(this.main, this.alt ? this.mainSaved : this); if (this.alt) adjust(this.alt, this);
       this.rows = rows; this.top = 0; this.bottom = rows - 1;
       this.x = Math.min(this.x, cols - 1); this.y = Math.min(this.y, rows - 1); this.pendingWrap = false;
       // a cursor saved before the resize (ESC 7, CSI s, the alternate screen) is restored onto this screen
-      this.saved = { ...this.saved, x: Math.min(this.saved.x, cols - 1), y: Math.min(this.saved.y, rows - 1) };
+      for (const saved of [this.saved, this.mainSaved]) {
+        if (saved) { saved.x = Math.min(saved.x, cols - 1); saved.y = Math.min(saved.y, rows - 1); }
+      }
       this.version++;
     }
     scrollUp(n = 1, top = this.top, bottom = this.bottom) {
@@ -270,10 +275,13 @@
         else if (m === 1049 || m === 1047 || m === 47) {
           if (on && !this.alt) {
             if (m === 1049) this.saved = { x: this.x, y: this.y, attr: this.attr };
+            // each screen has its own saved cursor: what the program saves must not replace the shell's
+            this.mainSaved = this.saved; this.saved = { x: 0, y: 0, attr: PLAIN };
             this.alt = this.grid(this.rows); this.lines = this.alt;
             this.top = 0; this.bottom = this.rows - 1;
           } else if (!on && this.alt) {
             this.alt = null; this.lines = this.main;
+            this.saved = this.mainSaved; this.mainSaved = null;
             this.top = 0; this.bottom = this.rows - 1;
             if (m === 1049) ({ x: this.x, y: this.y, attr: this.attr } = this.saved);
           }
