@@ -93,7 +93,10 @@ COMMANDS = {name: about for _, group in COMMAND_GROUPS for name, about in group.
 NEEDS_ARG = {"/rename"}
 SCROLLBACK_LINES = 5000                   # of the conversation, written to the terminal on leaving the full screen
 # the words other coding agents use for these, so that habit does not end in "no command"; not in the menu
-ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork"}
+RESERVED_ALIASES = {"/models": "/model"}
+ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork", **RESERVED_ALIASES}
+# The older aliases can still name command files and inline skills.
+TAKEN = COMMANDS.keys() | RESERVED_ALIASES.keys()
 GATEWAY_DOC = "https://github.com/microsoft/FreeHand/blob/main/docs/gateway.md"
 # the thread: a turn hangs off one vertical line; each step is a branch, the turn's receipt closes it
 DOT, PIPE, BRANCH, CLOSE = "●", " │", " ├─ ", " ╰─ "
@@ -1796,6 +1799,7 @@ class Interactive:
                              history=inputs.ProjectHistory(str(auth.home() / "history"), self.cwd), style=self.style,
                              needs_arg=NEEDS_ARG, input=self.pt_input, output=self.pt_output, log=self.log,
                              vim=settings.get("editor_mode") == "vim", answer_key=answer_key or tui.ANSWER_KEY)
+        area.hidden_commands = set(RESERVED_ALIASES)
         if answer_key is None:
             area.flash('"keys": {"answer": …} in the config is not a function key or Ctrl with a letter: F2 answers',
                        10.0)
@@ -2055,7 +2059,7 @@ class Interactive:
         model_text: str | None = None
         if re.fullmatch(r"/[a-z0-9][a-z0-9_-]*", cmd):
             # a command of your own, a skill by name, /init or /review: its text is the message
-            model_text = usercommands.expand(self.cwd, stripped, project=self.trusted(), taken=COMMANDS)
+            model_text = usercommands.expand(self.cwd, stripped, project=self.trusted(), taken=TAKEN)
         if model_text is None and re.fullmatch(r"/[a-z0-9_-]+", cmd):
             near = difflib.get_close_matches(cmd, list(self.menu_commands()), n=1)
             self.renderer.command(stripped)
@@ -2069,7 +2073,7 @@ class Interactive:
                 self.say("Your message is back in the input: Enter sends it.", "dim")
             return None
         if model_text is None and not stripped.startswith("/"):    # a skill named in the middle of the message
-            inline = usercommands.expand_inline(self.cwd, text, project=self.trusted(), taken=COMMANDS)
+            inline = usercommands.expand_inline(self.cwd, text, project=self.trusted(), taken=TAKEN)
             model_text = inline if inline != text else None
         model_text, images, labels, problems = self.compose(model_text or text)
         with self.queue_lock:
@@ -2140,7 +2144,7 @@ class Interactive:
     def menu_commands(self, skills: list[str] | None = None) -> dict[str, str]:
         """The `/` menu: Freehand's commands, then the ones that are messages (yours, the project's when it is
         trusted, the skills by name, /init and /review)."""
-        commands = usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)
+        commands = usercommands.available(self.cwd, project=self.trusted(), taken=TAKEN)
         if skills is not None:
             skills.extend("/" + c["name"] for c in commands if c["kind"] == "skill")
         mine = {"/" + c["name"]: c["description"] + (" (skill)" if c["kind"] == "skill" else "")
@@ -2800,8 +2804,10 @@ class Interactive:
                                  "was converted and earlier reasoning left out.", "dim")
             if arg:
                 effort = self.agent.cfg.get("reasoning_effort")
+                # model_changes needs the old name to distinguish a switch from reopening the same model.
+                changes = session.model_changes(self.agent.cfg, arg)
                 self.set_config("model", arg)
-                for key, value in session.model_changes(self.agent.cfg, arg).items():
+                for key, value in changes.items():
                     self.set_session_config(key, value)
                 self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
                 self.set_session_config("context_window", self.agent.cfg["context_window"])
@@ -3885,7 +3891,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                 return startup_error(problem, "credentials")
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
-            message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
+            message = usercommands.expand(workdir, message, project=trusted, taken=TAKEN) or message
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0

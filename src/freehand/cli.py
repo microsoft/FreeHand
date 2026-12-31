@@ -668,7 +668,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
             return startup_error(problem, "credentials", as_json)
         # a slash command that is a message (yours, a trusted project's, a skill, /init, /review) is sent as the
         # text it stands for, as the terminal sends it
-        task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.COMMANDS) or task.strip()
+        task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.TAKEN) or task.strip()
         (d / "task.md").write_text(session.context_block(cwd, project=trusted)
                                    + task + "\n", encoding="utf-8")
         rc, summary = ui.run_headless(d, console=console, json_out=json_out)

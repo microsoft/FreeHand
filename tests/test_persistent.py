@@ -158,6 +158,10 @@ def test_terminal_effort_selection(tmp_path, monkeypatch):
         terminal.send("/effort persistent\r")
         wait_until(lambda: "Reasoning effort: persistent" in terminal.out)
         assert terminal.app.agent.cfg["reasoning_effort"] == "persistent"
+        terminal.app.models = lambda: [MODEL, "gpt-6.2-astra"]
+        terminal.send("/models gpt-6.2-astra\r")
+        wait_until(lambda: "Model: gpt-6.2-astra" in terminal.out)
+        assert terminal.app.agent.cfg["reasoning_effort"] == "high"
         assert terminal.app.agent.meta["model_calls"] == 0
     finally:
         terminal.quit()

@@ -468,6 +468,11 @@ def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
             from freehand.connections import identity
             if identity(config) != identity(data):
                 return
+        if key == "model" and value != data.get("model") and data.get("reasoning_effort"):
+            # Fit the saved default, not a one-off --effort or a model's own override.
+            options = (data.get("model_options") or {}).get(value) or {}
+            if not options.get("reasoning_effort"):
+                data["reasoning_effort"] = fit_effort(data["reasoning_effort"], model_efforts(config, value))
         data[key] = value
         sync_connection(data)
         write_settings(data)

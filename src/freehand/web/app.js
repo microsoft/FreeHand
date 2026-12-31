@@ -5776,9 +5776,7 @@ async function send(mode = "steer") {
   hidePopup();
   if (text.startsWith("!")) return runShell(text);
   if (input.value.startsWith("/")) {                 // " /like this" goes to the model as it is
-    const ran = runCommand(text);
-    if (ran === "ran") { setInput(""); grow(); return; }
-    if (ran === "unknown") return;
+    if (runCommand(text, { fromComposer: true }) !== "message") return;
   }
   // nothing to send it with yet: the way to connect comes first, before any question about the folder, and what
   // was written stays where it is
@@ -5967,7 +5965,7 @@ const runShell = async (text) => {
 // What typing "/" offers. Each does its thing here, in the page; nothing of it goes to the model.
 const COMMANDS = [
   ["/new", "start a new session in this folder", () => clearSession()],
-  ["/model", "switch the model", () => pickModelAndEffort()],
+  ["/model", "switch the model", guard((arg) => arg ? chooseModel(arg) : pickModelAndEffort())],
   ["/effort", "reasoning effort", () => pickEffort($("model"))],
   ["/diff", "what the files changed since your last message", () => showChanges()],
   ["/undo", "put the files back as they were before your last message", () => undo()],
@@ -5992,12 +5990,20 @@ const COMMANDS = [
   ["/help", "keys and commands", () => help()],
 ];
 
+const COMMAND_ALIASES = new Map([["/models", "/model"]]);
+
 // "ran", "unknown" (said so, the text stays in the input), or "message": a command that is a message (the server
 // puts in its text), or a path such as /usr/local/bin, sent as it is.
-function runCommand(text) {
-  const name = text.split(/\s/)[0];
+function runCommand(text, { fromComposer = false } = {}) {
+  const word = text.split(/\s/)[0];
+  const name = COMMAND_ALIASES.get(word) || word;
   const found = COMMANDS.find((c) => c[0] === name);
-  if (found) { found[2](text.slice(name.length).trim()); return "ran"; }
+  if (found) {
+    // Clearing the input focuses it, which would dismiss a picker the command just opened.
+    if (fromComposer) { setInput(""); grow(); }
+    found[2](text.slice(word.length).trim());
+    return "ran";
+  }
   if (view.commands.some((c) => `/${c.name}` === name.toLowerCase())) return "message";
   if (name.slice(1).includes("/") || name === "/") return "message";
   const near = [...COMMANDS.map((c) => c[0]), ...view.commands.map((c) => `/${c.name}`)]
@@ -6057,6 +6063,7 @@ async function suggest() {
   fileSuggestPending = false;
   const before = input.value.slice(0, input.selectionStart);
   if (/^\/[\w-]*$/.test(before)) {
+    if (COMMAND_ALIASES.has(before)) return hidePopup();  // Enter runs the alias, not a longer command.
     const word = before.toLowerCase();
     const items = [...COMMANDS.filter((c) => c[0].startsWith(word)).map(([key, detail, run]) => ({ key, detail, run })),
                    ...view.commands.filter((c) => `/${c.name}`.startsWith(word))

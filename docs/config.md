@@ -239,9 +239,13 @@ results. It does not rewind the conversation or files, resend your message, or a
 
 ### Reasoning effort
 
-For providers with an effort field, Freehand sends the selected `reasoning_effort` unchanged. It does not
-upgrade or downgrade levels to fit a model. An unsupported level can return a provider error; choose a supported
-level explicitly. Provider-specific field names still differ. Models with only a thinking on/off switch do not
+If you switch models with `/model` or `/models` and the new model does not support your current effort,
+Freehand picks the nearest level it offers. If the model becomes the default, Freehand adjusts the saved
+effort too, unless that model has its own effort in `model_options`.
+
+For providers with an effort field, Freehand sends the selected `reasoning_effort` unchanged. If the service
+does not list its levels, an unsupported level can return a provider error; choose a supported level
+explicitly. Provider-specific field names still differ. Models with only a thinking on/off switch do not
 have a numeric or named effort control. For Chat Completions, `request_extra` remains an explicit wire override.
 
 ### Persistent

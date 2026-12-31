@@ -909,6 +909,7 @@ class InputArea:
                  answer_key: tuple[str, ...] = ANSWER_KEY) -> None:
         self.host, self.commands, self.files, self.needs_arg = host, commands, files, needs_arg
         self.answer_key = answer_key
+        self.hidden_commands: set[str] = set()
         self.skills: list[str] = []            # "/name" of each skill, offered in the middle of a message
         self.buffer = InputBuffer(history=history, multiline=True, on_text_changed=lambda _: self._text_changed())
         self.answer = Buffer(multiline=False, on_text_changed=lambda _: self._answer_changed())
@@ -1115,7 +1116,8 @@ class InputArea:
 
     def _text_changed(self) -> None:
         self.typed_at = time.monotonic() if self.buffer.text else 0.0    # a sent or emptied draft is not typing
-        self.menu_closed = False
+        # Enter on a complete alias must not accept a longer match such as /models-local.
+        self.menu_closed = self.buffer.text in self.hidden_commands
         self.help = False
         self.menu, self.menu_at = self._suggest(self.buffer.document.text_before_cursor), 0
 

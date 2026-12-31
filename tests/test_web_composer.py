@@ -380,8 +380,7 @@ def test_composer_sends_explicit_intent_and_keeps_old_backend_steering(page, mod
         page.eval("api=composerApi")
 
 
-@pytest.fixture()
-def queued_session(page, tmp_path, monkeypatch):
+def open_conversation(page, tmp_path, monkeypatch, *, busy=False):
     from freehand.control import Controller
 
     session.set_trust(tmp_path, True)
@@ -398,8 +397,14 @@ def queued_session(page, tmp_path, monkeypatch):
     controller.agent.journal("user", text="Initial request")
     controller.agent.journal("assistant", text="Working on the initial request.")
     controller.mine()  # Fixture setup is not an external edit that should redraw the page during a click.
-    controller.busy = True
+    controller.busy = busy
     page.eval(f"openSession({json.dumps(sid)}).then(() => true)")
+    return controller
+
+
+@pytest.fixture()
+def queued_session(page, tmp_path, monkeypatch):
+    controller = open_conversation(page, tmp_path, monkeypatch, busy=True)
     try:
         yield controller
     finally:
@@ -408,6 +413,76 @@ def queued_session(page, tmp_path, monkeypatch):
 
 def say(controller, text):
     controller.observe("stream", {"event": "response.output_text.delta", "data": {"delta": text}})
+
+
+def submit_command(page, text):
+    page.eval("input.focus()")
+    page.call("Input.insertText", {"text": text})
+    ui.key(page, "Enter")
+
+
+def test_model_commands_run_on_enter_and_report_errors_without_starting_a_session(page):
+    page.eval("view.commands.push({name: 'models-local'})")
+    for command in ("/model", "/models"):
+        submit_command(page, command)
+        page.wait_for("Boolean(document.querySelector('.pop.models'))")
+        assert page.eval("input.value") == ""
+        page.eval("closeMenus()")
+
+    submit_command(page, "/model unlisted")
+    assert page.eval("!input.value && !view.session && view.next.model === 'unlisted'")
+    page.eval("chooseModel = name => { if (name === 'bad') throw new Error('Invalid model'); "
+              "return Promise.reject(new Error('Not saved')); }")
+    for command, error in [("/models bad", "Invalid model"), ("/model other", "Not saved")]:
+        submit_command(page, command)
+        page.wait_for(f"!$('notice').hidden && $('notice').textContent.includes('{error}')")
+        assert page.eval("!input.value && !view.session && !view.sending")
+
+
+@pytest.mark.parametrize("command", ["/model", "/models"])
+def test_model_commands_refit_the_saved_effort(page, tmp_path, monkeypatch, isolated_home, command):
+    session.save_setting("model", "wide")
+    session.save_setting("reasoning_effort", "xhigh")
+    efforts = {"api.openai.com": {"wide": "low high xhigh", "limited": "low high"}}
+    (isolated_home / "models.json").write_text(json.dumps({"efforts": efforts}))
+    controller = open_conversation(page, tmp_path, monkeypatch)
+    assert controller.agent.cfg["reasoning_effort"] == session.load_settings()["reasoning_effort"] == "xhigh"
+    submit_command(page, command + " limited")
+    page.wait_for("view.state.model === 'limited' && effortNow() === 'high'")
+    saved = session.load_settings()
+    assert controller.agent.cfg["model"] == saved["model"] == "limited"
+    assert controller.agent.cfg["reasoning_effort"] == saved["reasoning_effort"] == "high"
+
+
+@pytest.mark.parametrize("command", ["/model", "/models"])
+def test_model_commands_report_a_refused_switch_without_sending(page, tmp_path, monkeypatch, command):
+    session.save_setting("model", "original")
+    controller = open_conversation(page, tmp_path, monkeypatch)
+    controller.agent.cfg["gateway"] = {"api_base": "https://gateway.example", "model_providers": {"bad": "unknown"}}
+    before = session.load_settings()
+    config = (controller.dir / "config.json").read_bytes()
+    submit_command(page, command + " bad")
+    page.wait_for("!$('notice').hidden && $('notice').textContent.includes('gateway.model_providers')")
+    assert page.eval("!input.value && !view.sending && modelNow() === 'original'")
+    assert page.eval("view.session") == controller.dir.name
+    assert controller.agent.cfg["model"] == "original" and session.load_settings() == before
+    assert (controller.dir / "config.json").read_bytes() == config
+    assert list(session.sessions_dir().iterdir()) == [controller.dir]
+    assert not page.eval("performance.getEntriesByType('resource').some(r => r.name.endsWith('/message'))")
+
+
+@pytest.mark.parametrize("command", ["/model", "/models"])
+def test_model_command_keeps_an_unlisted_name_pending_until_the_turn_ends(page, queued_session, command):
+    before = queued_session.agent.cfg["model"]
+    saved = session.load_settings()
+    submit_command(page, command + "  custom  model ")
+    page.wait_for("view.state.pending?.model === 'custom  model'")
+    assert queued_session.agent.cfg["model"] == before and not queued_session.queued
+    assert session.load_settings() == saved
+    with queued_session.lock:
+        queued_session._finish_work()
+    page.wait_for("!view.state.busy && view.state.model === 'custom  model'")
+    assert queued_session.agent.cfg["model"] == session.load_settings()["model"] == "custom  model"
 
 
 def test_model_chip_distinguishes_pending_effort_from_the_current_turn(page, queued_session):

@@ -20,8 +20,8 @@ PATIENCE = 4 if os.name == "nt" else 1
 
 
 def wait_until(cond, timeout=20.0, what="condition"):
-    end = time.time() + timeout * PATIENCE
-    while time.time() < end:
+    end = time.monotonic() + timeout * PATIENCE
+    while time.monotonic() < end:
         if cond():
             return
         time.sleep(0.02)

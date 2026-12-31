@@ -90,6 +90,15 @@ def test_new_sessions_and_model_switches_get_an_effort_the_model_takes(tmp_path)
     assert session.model_efforts({**cfg, "api_base": "http://127.0.0.1:4000/v1"}) == list(ui.EFFORTS)
 
 
+def test_switching_to_a_model_with_its_own_effort_preserves_the_connection_default(tmp_path):
+    use_kimi(effort="max")
+    session.save_setting("model_options", {"kimi-k2.6": {"reasoning_effort": "high"}})
+    cfg = session.new_config(tmp_path, interactive=True)
+    session.save_session_setting(cfg, "model", "kimi-k2.6")
+    assert session.new_config(tmp_path, interactive=True)["reasoning_effort"] == "high"
+    assert session.load_settings()["reasoning_effort"] == "max"
+
+
 def test_catalog_sync_stores_the_levels_and_a_model_list_refresh_keeps_them(monkeypatch):
     catalog = {"svc": {"api": "https://svc.example/v1", "models": {"m": {
         "limit": {"context": 1000, "output": 100}, "reasoning_options": [{"type": "toggle"}]}}}}
