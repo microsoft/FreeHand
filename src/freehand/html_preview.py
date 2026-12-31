@@ -22,7 +22,7 @@ ASSET_MAX = 30_000_000
 class HTMLPreviews:
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.roots: dict[str, Path] = {}
+        self.roots: dict[str, tuple[Path, str]] = {}
         self.httpd: ThreadingHTTPServer | None = None
 
     def url(self, path: Path) -> str:
@@ -34,13 +34,15 @@ class HTMLPreviews:
                 self.httpd.daemon_threads = True
                 threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": .1}, daemon=True).start()
             root = path.parent
-            grant = next((key for key, value in self.roots.items() if value == root), None)
-            if grant is None:
+            source = next((url for folder, url in self.roots.values() if folder == root), None)
+            if source is None:
                 grant = secrets.token_urlsafe(24)
                 if len(self.roots) >= 128:
                     self.roots.pop(next(iter(self.roots)))
-                self.roots[grant] = root
-            return f"http://127.0.0.1:{self.httpd.server_port}/{grant}/{quote(path.name, safe='')}"
+                # Only a server-issued address may appear in the preview's security policy.
+                source = f"http://127.0.0.1:{self.httpd.server_port}/{grant}/"
+                self.roots[grant] = root, source
+            return source + quote(path.name, safe="")
 
     def close(self) -> None:
         with self.lock:
@@ -57,7 +59,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
     def log_message(self, *args: object) -> None:
         pass
 
-    def respond(self, status: int, body: bytes, kind: str = "text/plain; charset=utf-8", grant: str = "") -> None:
+    def respond(self, status: int, body: bytes, kind: str = "text/plain; charset=utf-8",
+                source: str = "'none'") -> None:
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
@@ -66,7 +69,6 @@ class PreviewHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         # The opaque sandbox can read its own static assets, including ES modules, but carries no app authority.
         self.send_header("Access-Control-Allow-Origin", "*")
-        source = f"http://127.0.0.1:{self.server.server_port}/{grant}/" if grant else "'none'"
         self.send_header("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; "
                          f"script-src 'unsafe-inline' {source}; style-src 'unsafe-inline' {source}; "
                          f"img-src data: blob: {source}; font-src data: {source}; media-src {source}; "
@@ -83,7 +85,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
             grant = parts[1] if len(parts) > 2 else ""
             relative = parts[2:]
             with self.previews.lock:
-                root = self.previews.roots.get(grant)
+                root, source = self.previews.roots.get(grant, (None, ""))
             # Hidden folders may hold credentials, not page assets. Recheck symlinks after files change on disk.
             if (root is None or not relative or any(not p or p.startswith(".") or "\\" in p
                                                     or any(ord(c) < 32 for c in p) for p in relative)):
@@ -101,6 +103,6 @@ class PreviewHandler(BaseHTTPRequestHandler):
             if len(body) > ASSET_MAX:
                 self.respond(413, b"This preview asset is too large.")
                 return
-            self.respond(200, body, TYPES[path.suffix.lower()], grant)
+            self.respond(200, body, TYPES[path.suffix.lower()], source)
         except (OSError, ValueError, RuntimeError):
             self.respond(404, b"Preview file not found.")

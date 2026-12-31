@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -47,6 +48,31 @@ def test_read_only_migration_and_legacy_settings_are_preserved(client):
     assert session.new_config(client.hub.cwd, interactive=True)["model"] == "legacy"
 
 
+def test_finish_preset_preserves_newer_edits_including_fields_supplied_by_preset(client):
+    cfg = {"provider": "anthropic", "auth": "api_key", "api_key_env": "TEAM_KEY", "model": "old"}
+    cid = add(client, "Work", cfg)
+    edited = dict(cfg, model="new", context_window=64000)
+    assert post(client, id=cid, name="Updated", config=edited)[0] == 200
+    assert post(client, id=cid, name="Work", config=cfg, preset={"model": "preset"}, default=True)[0] == 200
+    saved = session.read_settings()
+    assert saved["connections"][cid] == {"name": "Updated", "config": edited}
+    assert saved["active_connection"] == cid and saved["model"] == "new" and saved["context_window"] == 64000
+
+
+def test_finish_preset_rejects_replaced_or_deleted_target_before_saving_key(client):
+    cfg = {"provider": "anthropic", "auth": "api_key", "api_key_env": "TEAM_KEY", "model": "old"}
+    cid = add(client, "Work", cfg)
+    stale = dict(id=cid, name="Work", config=cfg, preset=cfg, key="fixture-only-key", default=True)
+    assert post(client, id=cid, name="Updated", config=dict(cfg, api_key_env="NEW_KEY"))[0] == 200
+    before = session.read_settings()
+    assert post(client, **stale)[0] == 409
+    assert session.read_settings() == before
+    assert post(client, id=cid, operation="delete", confirm=True)[0] == 200
+    assert post(client, **stale)[0] == 404
+    assert cid not in session.read_settings()["connections"]
+    assert not auth.Store().api_keys()
+
+
 def test_same_model_in_two_connections_is_not_ambiguous(client):
     a = add(client, "A", {"provider": "openai-chat", "api_base": "https://a.example/v1", "model": "shared"},
             key="fake-a")
@@ -56,7 +82,9 @@ def test_same_model_in_two_connections_is_not_ambiguous(client):
     assert rows[a]["config"]["api_key_env"] != rows[b]["config"]["api_key_env"]
     assert rows[a]["credential"]["source"] == "saved"
     assert "fake-a" not in json.dumps(rows) and "fake-b" not in session.settings_path().read_text()
-    assert (auth.home() / "auth.json").stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":                # there the file is private through the user profile's access list, not a mode
+        if os.name != "nt":  # no mode bits on Windows: the profile directory keeps it private
+            assert (auth.home() / "auth.json").stat().st_mode & 0o777 == 0o600
     for cid, host in [(a, "a"), (b, "b"), (a, "a")]:
         assert post(client, operation="activate", id=cid)[0] == 200
         cfg = session.new_config(client.hub.cwd, interactive=True)
@@ -103,6 +131,8 @@ def test_delete_requires_nondefault_and_keeps_shared_keys_and_sessions(client):
     {"context_window": True}, {"max_output_tokens": 0},
     {"model_options": {"private": {"headers": {"secret": "not-supported"}}}},
     {"model_options": {"private": {"context_window": -1}}},
+    {"image_max_bytes": 4_000_001},
+    {"model_options": {"private": {"image_max_bytes": False}}},
 ])
 def test_invalid_profiles_do_not_modify_config_or_credentials(client, config):
     before = session.read_settings()
@@ -137,15 +167,17 @@ def test_discovery_errors_do_not_echo_secret_response_content(client, monkeypatc
 
 def test_model_options_apply_to_new_sessions_and_switch_without_sticky_limits(client):
     cfg = {"provider": "openai-chat", "api_base": "http://localhost:9000/v1", "auth": "none", "model": "small",
-           "reasoning_effort": "low", "max_output_tokens": 800,
-           "model_options": {"small": {"context_window": 32000, "max_output_tokens": 300,
+           "reasoning_effort": "low", "max_output_tokens": 800, "image_max_bytes": 3_000_000,
+           "model_options": {"small": {"context_window": 32000, "max_output_tokens": 300, "image_max_bytes": 500_000,
                                        "request_extra": {"temperature": 0.2}},
                              "large": {"context_window": 200000, "reasoning_effort": "high"}}}
     add(client, config=cfg, default=True)
     sid = wb.create(client)
     c = client.hub.controller(sid)
     assert c.agent.cfg["context_window"] == 32000 and c.agent.cfg["max_output_tokens"] == 300
+    assert c.state()["image_max_bytes"] == 500_000
     c.configure("model", "large")
+    assert c.state()["image_max_bytes"] == 3_000_000
     assert c.agent.cfg["context_window"] == 200000 and c.agent.cfg["max_output_tokens"] == 800
     assert c.agent.cfg["request_extra"] is None and c.agent.cfg["reasoning_effort"] == "high"
     c.configure("model", "small")
@@ -281,6 +313,45 @@ def test_gateway_model_options_apply_even_when_route_uses_another_protocol(clien
     assert cfg["max_output_tokens"] == 500
 
 
+def test_gateway_model_providers_follow_the_connection_and_live_switches(client):
+    gw = {"api_base": "https://gateway.example/v1", "model_providers": {"custom": "openai-chat"}}
+    cid = add(client, config={"model": "custom", "gateway": gw}, default=True)
+    assert connections.picker_config(cid, client.hub.cwd)["provider"] == "openai-chat"
+    c = client.hub.controller(wb.create(client))
+    assert c.agent.provider.name == "openai-chat"
+    c.configure("model", "other")
+    assert c.agent.provider.name == "openai-responses"
+    c.configure("model", "custom")
+    assert c.agent.provider.name == "openai-chat"
+    assert session.gateway_route("custom", {"api_base": gw["api_base"]})["provider"] == "openai-responses"
+
+
+@pytest.mark.parametrize("rules", [[], {"": "openai-chat"}, {"a*b": "anthropic"}, {"x": "copilot"}, {"x": {}}])
+def test_gateway_rejects_invalid_model_providers(client, rules):
+    gw = {"api_base": "https://gateway.example/v1", "model_providers": rules}
+    assert post(client, name="Bad", config={"gateway": gw})[0] == 400
+    with pytest.raises(session.SettingsError, match="model_providers"):
+        session.gateway_route("x", gw)
+
+
 def test_send_reasoning_setting_reaches_new_sessions(client):
     session.save_setting("send_reasoning", True)
     assert session.new_config(client.hub.cwd, interactive=True)["send_reasoning"] is True
+
+
+def test_connection_icon_is_optional_and_survives_profile_edits(client):
+    cid = add(client)
+    before = session.read_settings()
+    icon = {"text": "LP", "color": "#7744ee"}
+    for invalid in ("other", [], {}, {**icon, "color": "url(example)"}, {**icon, "text": "ABC"},
+                    {**icon, "text": "\n"}, {**icon, "text": 1}, {**icon, "other": 1}):
+        assert post(client, operation="icon", id=cid, icon=invalid)[0] == 400
+    assert session.read_settings() == before
+    status, result = post(client, operation="icon", id=cid, icon=icon)
+    assert status == 200 and not result["check_required"]
+    before["connections"][cid]["icon"] = icon
+    assert session.read_settings() == before
+    add(client, "Renamed", id=cid)
+    assert next(p for p in state(client)["items"] if p["id"] == cid)["icon"] == icon
+    assert post(client, operation="icon", id=cid, icon=None)[0] == 200
+    assert "icon" not in session.read_settings()["connections"][cid]

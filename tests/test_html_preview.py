@@ -142,3 +142,22 @@ def test_preview_service_starts_lazily_and_closes_with_app(client, document):
     assert httpd is not None
     client.httpd.server_close()
     assert service.httpd is None and not service.roots and httpd.socket.fileno() == -1
+
+
+def test_editor_launcher_itself_only_accepts_known_editors(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(server, 'sys', SimpleNamespace(platform='linux'))
+    monkeypatch.setattr(server.subprocess, 'run',
+                        lambda args, **kw: calls.append(args) or SimpleNamespace(returncode=0))
+    with pytest.raises(server.ApiError) as error:
+        server.run_file_command(tmp_path / 'notes.txt', 'editor', editor='unknown')
+    assert error.value.status == 415 and not calls
+
+
+def test_preview_policy_is_bound_to_the_issued_address(client, document):
+    url = document[2]['preview_url']
+    source = url.rsplit('/', 1)[0] + '/'
+    status, headers, _ = fetch(url)
+    assert status == 200 and f'connect-src {source};' in headers['Content-Security-Policy']
+    status, headers, _ = fetch(urlsplit(url)._replace(path='/unknown/document.html').geturl())
+    assert status == 404 and "connect-src 'none';" in headers['Content-Security-Policy']

@@ -75,6 +75,11 @@ def test_usage_page_leads_with_the_total_and_shows_each_models_share(client, chr
     chrome_page.set_viewport(390, 760)
     assert chrome_page.eval("$('dialog').scrollWidth <= $('dialog').clientWidth")
     review_screenshots(chrome_page, "usage-narrow")
+    chrome_page.eval("freehandLanguage('fr')")
+    chrome_page.wait_for("document.querySelector('.usage-total b')?.textContent.includes(',00')")
+    assert chrome_page.eval("document.querySelectorAll('.usage-chart .hits > div').length") == 12
+    assert chrome_page.eval("document.querySelector('.usage-head .seg button.on').textContent === "
+                            "freehandI18n.translate('This year')")
     assert not chrome_page.exceptions
 
 

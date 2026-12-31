@@ -80,3 +80,15 @@ def test_the_cards_never_scroll_sideways(notice):
     notice.eval("document.querySelector('.close').focus(); document.querySelector('.close').scrollIntoView()")
     assert notice.eval("[document.scrollingElement.scrollLeft, document.body.scrollLeft, scrollX]") == [0, 0, 0]
     assert notice.eval("document.querySelector('.icon').getBoundingClientRect().left") > 0, "the icon stays in sight"
+
+
+def test_notice_distinguishes_chinese_variants_and_localizes_controls(notice):
+    for lang, done, now, close, stopped in [('zh-TW', '回覆已完成', '剛剛', '關閉', '已停止'),
+                                           ('fr', 'Réponse prête', 'À l’instant', 'Fermer', 'Arrêté'),
+                                           ('unknown', 'Reply is ready', 'now', 'Dismiss', 'Stopped')]:
+        show(notice, lang=lang)
+        assert notice.eval("['.body', '.when', '.close'].map(s => { const n = "
+                           "document.querySelector('.slot:not(.gone) ' + s); return n.title || n.textContent; })") == [
+            done, now, close]
+        show(notice, lang=lang, ok=False, body='Stopped')
+        assert notice.eval("document.querySelector('.slot:not(.gone) .body').textContent") == stopped
