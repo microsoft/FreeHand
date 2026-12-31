@@ -84,7 +84,7 @@ PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a ses
 # the page's own slash commands: a command file or skill of the same name does not take their place
 PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", "rename", "export", "copy", "mcp",
                  "skills", "login", "settings", "help", "pin", "archive", "add-dir", "remove-dir")
-SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
+SETTINGS = {"web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"),
             **dict.fromkeys(session.CONVERSATION_DEFAULTS, (None, False, True))}
 KEYS = {name: (f"{spec['label']} API key", spec["provider"], spec["api_key_env"])
@@ -754,9 +754,6 @@ class Hub:
                 "trust": session.trust(cwd, project) if cwd else None, "project": project,
                 "efforts": session.model_efforts(fresh), "default_efforts": list(ui.EFFORTS),
                 "theme": settings.get("web_theme") or "dark",
-                # not set, the page shows thoughts as text (the terminal, short of room, shows their titles); the
-                # work of a turn is folded into one line either way
-                "show_thinking": settings.get("show_thinking") or "full",
                 "ready": self.ready(settings), "git": root is not None}
 
     def ready(self, settings: dict[str, Any]) -> bool:
