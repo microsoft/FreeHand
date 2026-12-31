@@ -196,6 +196,7 @@ class Bridge:
         self.server.listen(4)
         self.server.settimeout(.2)
         self.stop = threading.Event()
+        self.blocked = threading.Event()
         self.lock = threading.Lock()
         self.results: dict[tuple[str, Any], tuple[str, dict[str, Any]]] = {}
         self.executed: list[tuple[str, dict[str, Any], str]] = []
@@ -203,6 +204,9 @@ class Bridge:
         self.connections: list[socket.socket] = []
         self.thread = threading.Thread(target=self._accept, name="freehand-grok-mcp", daemon=True)
         self.thread.start()
+
+    def block(self) -> None:
+        self.blocked.set()
 
     def spec(self) -> dict[str, Any]:
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "grok_mcp.py")
@@ -284,6 +288,8 @@ class Bridge:
                 if old_args != encoded:
                     raise acp_client.RpcError("A tool call ID was reused with different arguments.", -32602)
                 return old
+            if self.blocked.is_set():
+                return {"content": [{"type": "text", "text": "The Freehand turn was stopped."}], "isError": True}
             if name not in self.names or name != "bash":
                 result = {"content": [{"type": "text", "text": "Only Freehand's bash tool is available."}],
                           "isError": True}
@@ -305,11 +311,15 @@ class Bridge:
                 clean["timeout_s"] = timeout
             if isinstance(args.get("description"), str):
                 clean["description"] = args["description"]
+            if self.blocked.is_set():
+                return {"content": [{"type": "text", "text": "The Freehand turn was stopped."}], "isError": True}
             self.counter += 1
             number = self.counter
             call_id = f"freehand-{number}"
             self.before(name, clean, call_id)
             try:
+                if self.blocked.is_set():
+                    raise GrokError("The Freehand turn was stopped.")
                 self.agent._check_cancel()
                 result = self.agent.tool_bash(clean, number)
                 ok = True
@@ -322,6 +332,7 @@ class Bridge:
             return reply
 
     def close(self) -> None:
+        self.blocked.set()
         self.stop.set()
         try:
             self.server.close()
@@ -399,10 +410,22 @@ class Session:
         self.bridge = Bridge(agent, agent.tools, turn.before, turn.after)
         self.client = _client(self._request, self._notify, cwd=self.cwd.name)
 
+    def _violate(self, message: str) -> None:
+        if self.violation is None:
+            self.violation = message
+        self.bridge.block()
+
+    def _guard(self) -> None:
+        if self.violation:
+            raise GrokError(self.violation)
+        self.agent._check_cancel()
+
     def _request(self, method: str, params: dict[str, Any]) -> Any:
         if method == "session/request_permission":
+            if self.violation:
+                return {"outcome": {"outcome": "cancelled"}}
             if params.get("sessionId") != self.session_id:
-                self.violation = "Grok Build asked for permission in another session."
+                self._violate("Grok Build asked for permission in another session.")
                 return {"outcome": {"outcome": "cancelled"}}
             call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
             raw = call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
@@ -416,17 +439,17 @@ class Session:
                     and name.startswith("freehand__") and name.split("__", 1)[1] in self.bridge.names
                     and isinstance(args, dict) and isinstance(args.get("command"), str) and args["command"].strip()
                     and isinstance(once, str)):
-                self.violation = "Grok Build asked for native tool permission; the turn was refused."
+                self._violate("Grok Build asked for native tool permission; the turn was refused.")
                 return {"outcome": {"outcome": "cancelled"}}
             self.grants.append((name.split("__", 1)[1], args))
             return {"outcome": {"outcome": "selected", "optionId": once}}
-        self.violation = f"Grok Build requested an unsupported client method: {method}"
+        self._violate(f"Grok Build requested an unsupported client method: {method}")
         raise acp_client.RpcError("Client method not supported.", -32601)
 
     def _notify(self, method: str, params: dict[str, Any]) -> None:
         if method == "session/update":
             if params.get("sessionId") != self.session_id:
-                self.violation = "Grok Build sent an update for another session."
+                self._violate("Grok Build sent an update for another session.")
                 return
             update = params.get("update") if isinstance(params.get("update"), dict) else {}
             kind = update.get("sessionUpdate")
@@ -435,18 +458,20 @@ class Session:
                 if isinstance(content, dict) and content.get("type") == "text" and isinstance(content.get("text"), str):
                     self.turn.text(content["text"])
                 else:
-                    self.violation = "Grok Build sent non-text output."
+                    self._violate("Grok Build sent non-text output.")
             elif kind == "agent_thought_chunk":
                 content = update.get("content") or {}
                 if isinstance(content, dict) and isinstance(content.get("text"), str):
                     self.turn.thought(content["text"])
             elif kind == "model_changed":
                 if update.get("model_id") != self.selected:
-                    self.violation = "Grok Build changed the selected model."
+                    self._violate("Grok Build changed the selected model.")
             elif kind == "tool_call":
                 title = str(update.get("title") or "")
                 raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
                 self.reported_tools.append((title, raw))
+                if not self._recognized_tool_call(title, raw):
+                    self._violate("Grok Build reported a tool call that did not come through Freehand's server.")
             elif kind == "turn_completed":
                 if update.get("stop_reason") not in (None, "end_turn"):
                     self.stop_notice = str(update.get("stop_reason"))
@@ -455,19 +480,19 @@ class Session:
         elif method == "_x.ai/models/update":
             try:
                 if self.selected not in catalogue(params):
-                    self.violation = "The selected model disappeared from Grok Build's list."
+                    self._violate("The selected model disappeared from Grok Build's list.")
             except GrokError as exc:
-                self.violation = str(exc)
+                self._violate(str(exc))
         elif method == "_x.ai/mcp_initialized":
             self.mcp_session = params.get("sessionId")
             if self.session_id and self.mcp_session != self.session_id:
-                self.violation = "Grok Build initialized tools for another session."
+                self._violate("Grok Build initialized tools for another session.")
             count = params.get("mcpToolCount")
             if type(count) is int:
                 self.mcp_count = count
         elif method == "_x.ai/session/prompt_complete":
             if params.get("sessionId") != self.session_id:
-                self.violation = "Grok Build completed another session."
+                self._violate("Grok Build completed another session.")
             elif params.get("stopReason") not in (None, "end_turn"):
                 self.stop_notice = str(params.get("stopReason"))
 
@@ -495,6 +520,18 @@ class Session:
                 if option.get("currentValue") != self.selected or values.count(self.selected) != 1:
                     raise GrokError("Grok Build's model control did not confirm the selected model.")
 
+    def _recognized_tool_call(self, title: str, raw: dict[str, Any]) -> bool:
+        if title == "search_tool":
+            query = raw.get("query")
+            return (isinstance(query, str) and query.startswith("freehand__")
+                    and query.split("__", 1)[1] in self.bridge.names)
+        if title == "use_tool" or raw.get("variant") == "MCPTool":
+            referred = raw.get("tool_name")
+            return (isinstance(referred, str) and referred.startswith("freehand__")
+                    and referred.split("__", 1)[1] in self.bridge.names)
+        name = title.split("__", 1)[1] if title.startswith("freehand__") else title
+        return name in self.bridge.names
+
     def _check_report(self) -> None:
         def matches(name: str, args: dict[str, Any]) -> bool:
             return any(executed_name == name and all(executed.get(k) == v for k, v in args.items())
@@ -504,38 +541,29 @@ class Session:
             if not matches(name, args):
                 raise GrokError("Grok Build did not deliver an approved Freehand tool call to its server.")
         for title, raw in self.reported_tools:
+            if not self._recognized_tool_call(title, raw):
+                raise GrokError("Grok Build reported a tool call that did not come through Freehand's server.")
             if title == "search_tool":
-                query = raw.get("query")
-                allowed = (isinstance(query, str) and query.startswith("freehand__")
-                           and query.split("__", 1)[1] in self.bridge.names)
-            elif title == "use_tool":
-                referred = raw.get("tool_name")
+                continue
+            if title == "use_tool" or raw.get("variant") == "MCPTool":
+                referred = str(raw.get("tool_name"))
                 arguments = raw.get("tool_input") if isinstance(raw.get("tool_input"), dict) else {}
-                allowed = (isinstance(referred, str) and referred.startswith("freehand__")
-                           and referred.split("__", 1)[1] in self.bridge.names
-                           and matches(referred.split("__", 1)[1], arguments))
-            elif raw.get("variant") == "MCPTool":
-                referred = raw.get("tool_name")
-                arguments = raw.get("tool_input") if isinstance(raw.get("tool_input"), dict) else {}
-                allowed = (isinstance(referred, str) and referred.startswith("freehand__")
-                           and referred.split("__", 1)[1] in self.bridge.names
-                           and matches(referred.split("__", 1)[1], arguments))
+                name = referred.split("__", 1)[1]
             else:
                 arguments = raw
                 name = title.split("__", 1)[1] if title.startswith("freehand__") else title
-                allowed = name in self.bridge.names and matches(name, arguments)
-            if not allowed:
+            if not matches(name, arguments):
                 raise GrokError("Grok Build reported a tool call that did not come through Freehand's server.")
 
     def run(self) -> None:
         try:
             try:
-                _identify(self.client, self.agent._check_cancel)
+                _identify(self.client, self._guard)
                 created = self.client.request("session/new", {
                     "cwd": self.cwd.name, "mcpServers": [self.bridge.spec()], "_meta": {
                         "askUserQuestion": False, "agentProfile": PROFILE, "modelId": self.selected,
                         "systemPromptOverride": self.agent.prompt, "verbatim": True,
-                    }}, timeout=35, check=self.agent._check_cancel,
+                    }}, timeout=35, check=self._guard,
                     on_cancel=self._cancel)
                 if not isinstance(created, dict) or not isinstance(created.get("sessionId"), str) \
                         or not created["sessionId"]:
@@ -555,7 +583,7 @@ class Session:
                     "text": render_transcript(self.agent.items)}}
                 result = self.client.request("session/prompt", {
                     "sessionId": self.session_id, "prompt": [block], "_meta": {"verbatim": True}},
-                    timeout=1800, check=self.agent._check_cancel, on_cancel=self._cancel)
+                    timeout=1800, check=self._guard, on_cancel=self._cancel)
             except acp_client.AcpError as exc:
                 raise GrokError(str(exc)) from None
             if self.violation:

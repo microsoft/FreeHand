@@ -121,6 +121,25 @@ for raw in sys.stdin:
             emit(id=77, method="session/request_permission", params={"sessionId": sid, "options": []})
             reply = json.loads(sys.stdin.readline())
             assert reply["result"]["outcome"] == {"outcome": "cancelled"}
+        elif scenario == "native_hang":
+            note("session/update", sessionId=sid, update={
+                "sessionUpdate": "tool_call", "toolCallId": "n1", "title": "run_terminal_cmd",
+                "rawInput": {"command": "echo native"}})
+            time.sleep(30)
+        elif scenario == "unsupported_hang":
+            emit(id=79, method="sampling/createMessage", params={})
+            reply = json.loads(sys.stdin.readline())
+            assert "error" in reply
+            time.sleep(30)
+        elif scenario == "late_tool":
+            note("session/update", sessionId=sid, update={
+                "sessionUpdate": "tool_call", "toolCallId": "n1", "title": "run_terminal_cmd",
+                "rawInput": {"command": "echo native"}})
+            emit(id=79, method="sampling/createMessage", params={})
+            reply = json.loads(sys.stdin.readline())
+            assert "error" in reply
+            result = mcp(mcp_spec["args"][-2], mcp_spec["args"][-1], 9)
+            assert result["result"]["isError"] is True
         elif scenario == "slow":
             note("session/update", sessionId=sid, update={
                 "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "part"}})
@@ -234,6 +253,20 @@ def test_native_tools_permission_and_model_changes_stop_the_turn(fake, scenario,
     with pytest.raises(providers.HTTPStatusError) as raised:
         fake(scenario)
     assert message in str(raised.value.body)
+
+
+@pytest.mark.parametrize("scenario, message", [
+    ("native_hang", "did not come through"), ("unsupported_hang", "unsupported client method"),
+    ("late_tool", "did not come through"),
+])
+def test_violation_stops_the_prompt_promptly_and_blocks_late_tools(fake, scenario, message, tmp_path):
+    agent = FakeAgent(tmp_path)
+    started = time.monotonic()
+    with pytest.raises(providers.HTTPStatusError) as raised:
+        fake(scenario, agent)
+    assert time.monotonic() - started < 5
+    assert message in str(raised.value.body)
+    assert not (agent.tmp / "count").exists()
 
 
 def test_truncation_is_kept_but_not_resumed(fake):

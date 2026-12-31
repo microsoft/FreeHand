@@ -24,9 +24,9 @@ request returns the recorded result instead of running the command again. If del
 have run, the turn stops; it is not retried automatically.
 
 Grok's built-in tools, project instructions, skills, managed MCP servers and subagents are disabled in the explicit
-agent profile. Native tool calls and permission requests stop the turn. A response cut off by the output limit is
-kept and marked, not resumed. Cancellation sends ACP's `session/cancel`; late messages from the discarded session
-are rejected.
+agent profile. Native tool calls, permission requests and unsupported client requests stop the turn at once, interrupt
+the pending prompt and refuse further Freehand tool calls. A response cut off by the output limit is kept and marked,
+not resumed. Cancellation sends ACP's `session/cancel`; late messages from the discarded session are rejected.
 
 The official CLI is trusted to honour that profile. Freehand does not sandbox it, so this is a verified boundary for
 supported Grok Build builds, not a guarantee against a changed or hostile CLI. Test with a local offline peer:
