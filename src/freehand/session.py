@@ -25,7 +25,7 @@ from freehand.runtime.agent import DEFAULT_CONFIG, Agent, base_model, supports_p
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
 DEFAULT_MODELS = {providers.RESPONSES: DEFAULT_MODEL, providers.ANTHROPIC: "claude-opus-5-5", providers.CHAT: None,
-                  providers.COPILOT: "auto"}
+                  providers.COPILOT: "auto", providers.GROK_BUILD: None}
 DEFAULT_CATALOG_URL = "https://models.dev/api.json"
 TRASHED_AT = ".trashed-at"
 # Appended to the system prompt in web and desktop sessions only, the interfaces that render Markdown images; the
@@ -548,6 +548,9 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
         if not copilot.available():
             return copilot.install_hint()
         return None if copilot.ready() else "Not signed in with GitHub Copilot. Run `freehand login copilot`."
+    if name == providers.GROK_BUILD:
+        # The official CLI owns sign-in and reports it during the ACP handshake; Freehand reads no auth files.
+        return None
     mode = str(cfg.get("auth") or "auto")
     env = str(providers.key_env(cfg, prov) or "")
     if mode == "google":

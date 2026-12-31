@@ -41,6 +41,7 @@ list back at any time.
 | OpenAI Responses (default) | none | `freehand login` (ChatGPT plan), `freehand login openai` or `OPENAI_API_KEY` |
 | Anthropic Messages | `--provider anthropic` | `freehand login anthropic` or `ANTHROPIC_API_KEY` |
 | OpenAI-compatible Chat Completions | `--provider openai-chat --api-base <url> --model <id> --api-key-env <VAR>` | the variable you name, or `freehand login --key-env <VAR>` |
+| Grok Build (opt-in, ACP) | `--provider grok-build --model <id>` | existing `grok` sign-in; see [Grok Build](grok-build.md) |
 
 Claude subscriptions cannot be used; Claude models need an API key.
 
