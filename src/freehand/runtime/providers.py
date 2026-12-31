@@ -1888,8 +1888,11 @@ class GrokBuild(Chat):
         except ImportError:
             import grok
         cfg = agent.cfg
-        if (cfg.get("gateway") or cfg.get("api_base") or cfg.get("api_key_env") or cfg.get("request_extra")
-                or cfg.get("max_output_tokens") or cfg.get("auth") not in (None, "auto")):
+        # A new session inherits the runtime's default OpenAI address even when its provider has no address of its own.
+        base = str(cfg.get("api_base") or "").rstrip("/")
+        if (cfg.get("gateway") or base not in ("", "https://api.openai.com/v1") or cfg.get("api_key_env")
+                or cfg.get("request_extra") or cfg.get("max_output_tokens")
+                or cfg.get("auth") not in (None, "auto")):
             raise HTTPStatusError(400, "Grok Build uses the official CLI's own login; custom endpoints, keys, "
                                   "request_extra and max_output_tokens are not supported.")
         agent.sending({"model": cfg.get("model"), "transcript": grok.render_transcript(agent.items)}, "items")

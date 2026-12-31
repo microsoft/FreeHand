@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from freehand.runtime import grok, providers
+from fakes import load_runtime, make_session, transcript
 
 PEER = r'''
 import json, os, socket, sys, time
@@ -83,7 +84,7 @@ for raw in sys.stdin:
         block = p["prompt"][0]
         assert block["type"] == "resource" and block["resource"]["text"].startswith("The following is Freehand")
         if scenario in ("tool", "duplicate"):
-            result = mcp(mcp_spec["args"][2], mcp_spec["args"][3], 9)
+            result = mcp(mcp_spec["args"][-2], mcp_spec["args"][-1], 9)
             assert "result" in result
             note("session/update", sessionId=sid, update={
                 "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "bash",
@@ -130,6 +131,7 @@ class FakeAgent:
         self.events, self.log, self.stream, self.sent = [], [], [], []
         self._last_transport = None
         self.cancelled = threading.Event()
+        self.meta = {"tool_calls": 0}
 
     def _check_cancel(self):
         if self.cancelled.is_set():
@@ -247,6 +249,20 @@ def _cancelled(fake, agent, scenario):
     except Cancelled:
         return True
     return False
+
+
+def test_full_agent_turn_defaults_to_freehand_config_and_counts_its_tool(fake, tmp_path, monkeypatch):
+    monkeypatch.setenv("GROK_FAKE_SCENARIO", "tool")
+    h = make_session(tmp_path, "http://unused", provider="grok-build", model="grok-4.7")
+    cfg = json.loads((h / "config.json").read_text())
+    cfg.pop("api_base", None)
+    cfg["auth"] = "auto"
+    (h / "config.json").write_text(json.dumps(cfg))
+    assert load_runtime(h).Agent(h).run() == 0
+    assert (tmp_path / "work" / "count").read_text() == "x"
+    items = transcript(h)
+    assert any(i.get("role") == "tool" and "result" in i.get("content", "") for i in items)
+    assert json.loads((h / ".state" / "meta.json").read_text())["tool_calls"] == 1
 
 
 def test_grok_is_opt_in_and_refuses_custom_endpoints(fake):

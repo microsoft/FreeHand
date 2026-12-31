@@ -192,8 +192,9 @@ class Bridge:
         self.thread.start()
 
     def spec(self) -> dict[str, Any]:
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "grok_mcp.py")
         return {"name": "freehand", "command": sys.executable, "env": [],
-                "args": ["-m", "freehand.runtime.grok_mcp", self.path, self.nonce]}
+                "args": [script, self.path, self.nonce]}
 
     def _accept(self) -> None:
         while not self.stop.is_set():
@@ -346,6 +347,7 @@ class Turn:
             self.agent._on_stream("response.reasoning_summary_text.delta", {"delta": delta})
 
     def before(self, name: str, args: dict[str, Any], call_id: str) -> None:
+        self.agent.meta["tool_calls"] += 1
         self.agent.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False))
         self.agent.observe("tool_start", name=name, args=args,
                            output=str(self.agent.out_path(self._count() + 1)) if name == "bash" else None)
