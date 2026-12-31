@@ -688,6 +688,71 @@ def test_zero_budget_prevents_even_the_first_summary(tmp_path):
         server.close()
 
 
+def test_full_input_length_stop_can_recover_without_summarizing_the_paste(tmp_path):
+    a, _ = agent(tmp_path, context_window=32768, compaction={"enabled": False})
+    paste = "Sample build output\n" * 1200
+    seen = []
+
+    def respond():
+        seen.append(a._compacting)
+        if len(seen) == 1:
+            return {"status": "incomplete", "incomplete_details": {"reason": "length"}, "output": [],
+                    "usage": {"input_tokens": 32768, "output_tokens": 0}}
+        return {"status": "completed", "output": [say("summary" if a._compacting else "finished")]}
+
+    a.call_model = respond
+    assert a.submit(paste) == ("replied", "finished")
+    assert seen == [False, True, False]
+    assert a.items[1] == user(paste)
+    assert a.meta["input_tokens"] == 32768
+
+
+@pytest.mark.parametrize("empties", [0, 2])
+@pytest.mark.parametrize("overflow", [None, "rejected", "measured"])
+def test_reasoning_cut_off_where_a_long_history_ends_the_window_is_continued_and_can_compact(tmp_path, overflow,
+                                                                                             empties):
+    # The history fills the window, not the short last message. The reasoning goes back as it always did, and
+    # it is the service that says the continuation no longer fits: by refusing it, or by measuring a full input.
+    # Replies with nothing in them just before do not use up that one continuation.
+    a, mod = agent(tmp_path, context_window=200000, compaction={"enabled": False})
+    mod.RETRY_DELAY_S = 0
+    a.items.append(user("and now check this"))
+    reasoning = {"type": "reasoning", "summary": [], "encrypted_content": "enc"}
+    cut_off = {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
+    sent = []
+
+    def respond():
+        sent.append((a._compacting, copy.deepcopy(a.items)))
+        asked = len(sent) - empties
+        if a._compacting:
+            return {"status": "completed", "output": [say("checkpoint")], "usage": {"input_tokens": 5000}}
+        if asked < 1:
+            return {"status": "completed", "output": [], "usage": {"input_tokens": 180000}}
+        if asked == 1:
+            return {**cut_off, "output": [reasoning], "usage": {"input_tokens": 180000, "output_tokens": 20000,
+                                                                "output_tokens_details": {"reasoning_tokens": 20000}}}
+        if asked == 2 and overflow == "rejected":
+            raise mod.ModelError(400, json.dumps({"error": {"code": "context_length_exceeded"}}))
+        if asked == 2 and overflow == "measured":
+            return {**cut_off, "output": [], "usage": {"input_tokens": 200000}}
+        return {"status": "completed", "output": [say("finished")], "usage": {"input_tokens": 9000}}
+
+    a.call_model = respond
+    assert a.run_turn(interactive=True) == ("replied", "finished")
+    assert [compacting for compacting, _ in sent] == [False] * (empties + 2) + ([True, False] if overflow else [])
+    first, continued, final = sent[empties][1], sent[empties + 1][1], sent[-1][1]
+    assert all(items == first for _, items in sent[:empties])       # nothing was added for an empty reply
+    assert continued[:len(first) + 1] == [*first, reasoning]       # not the same request three times
+    assert json.dumps(continued).count("response was cut off") == 1
+    if overflow:
+        assert c.text(final[0]["content"]).startswith(c.PREFIX) and user("and now check this") in final
+    else:
+        assert final is continued
+    # Every answered request is paid for, a refused one costs nothing, and the summary only when there is one.
+    assert a.meta["input_tokens"] == 180000 * (empties + 1) + 9000 + (
+        {None: 0, "rejected": 5000, "measured": 200000 + 5000}[overflow])
+
+
 @pytest.mark.parametrize("last", ["ok", "full", "bad_summary", "rejected"])
 def test_context_stop_recovers_from_the_accepted_input(tmp_path, last):
     full = ([anthropic_text("discard me")], "model_context_window_exceeded")

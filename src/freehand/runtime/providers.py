@@ -58,6 +58,53 @@ def context_exhausted(resp: dict[str, Any]) -> bool:
         "model_context_window_exceeded", "context_window_exceeded", "context_length_exceeded")
 
 
+# A continuation holds at least a cut-off note and a status line more than the request before it.
+CONTINUATION_TOKENS = 64
+
+
+def output_reached_window(resp: dict[str, Any], window: Any, remaining: int | None) -> bool:
+    """The reply ended where the window does, not at an output cap: what is left would not hold a continuation.
+    Services differ by a few tokens in what they count, so the end is as wide as what a context meter rounds to
+    full, but never wider than what a continuation adds: thousands of tokens left in a large window are room."""
+    if remaining is None:
+        return False
+    usage = resp.get("usage") or {}
+    # Some services omit the output total or report just the reasoning count.
+    reasoning = int((usage.get("output_tokens_details") or {}).get("reasoning_tokens") or 0)
+    left = remaining - max(reasoning, int(usage.get("output_tokens") or 0))
+    return left * 200 <= window and left <= CONTINUATION_TOKENS
+
+
+def has_reasoning_output(resp: dict[str, Any]) -> bool:
+    """Some services count reasoning tokens without returning the reasoning itself."""
+    # Every provider's usage() reports in this shape, so Chat's completion_tokens_details is already here.
+    details = (resp.get("usage") or {}).get("output_tokens_details") or {}
+    if int(details.get("reasoning_tokens") or 0) > 0:
+        return True
+    output = resp.get("output") or []
+    if isinstance(output, dict):  # Chat Completions
+        return bool(output.get("reasoning_content") or output.get("reasoning_details") or output.get("reasoning"))
+    return any(item.get("type") in ("reasoning", "thinking", "redacted_thinking") for item in output)
+
+
+def replayable_reasoning(agent: Any, items: list[dict[str, Any]]) -> bool:
+    """Whether *items*, a reply without text or calls, hold reasoning that the next request sends back."""
+    name = agent.provider.name
+    if name == RESPONSES:
+        return any(it.get("type") == "reasoning" for it in Responses.sendable(items))
+    if name == ANTHROPIC:
+        return any(b.get("type") in ("thinking", "redacted_thinking") for it in Anthropic.sendable(items)
+                   if it.get("role") == "assistant" for b in it["content"])
+    if name == CHAT:
+        # Chat.body sends an assistant message without content only where the service expects its reasoning back.
+        cfg = agent.cfg
+        host, _, slug = _chat_target(cfg.get("api_base"), cfg.get("model"))
+        send, _ = _chat_sends_reasoning(cfg.get("send_reasoning", "auto"), host, slug, agent.items + items)
+        return send and any(it.get("reasoning_content") or it.get("reasoning") or it.get("reasoning_details")
+                            for it in items if it.get("role") == "assistant")
+    return False            # Copilot never returns reasoning to keep
+
+
 class StreamFailure(Exception):
     """The stream reported a failure (`response.failed` or an `error` event) after the HTTP 200."""
 

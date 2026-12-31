@@ -5,8 +5,9 @@ import json
 
 import pytest
 
+from fake_providers import _Server
 from fake_ws import FakeResponsesWS
-from fakes import FakeResponses, call, expected_prompt, load_runtime, make_session, say, transcript
+from fakes import FakeResponses, call, expected_prompt, load_runtime, make_session, say, send_json, transcript
 from freehand import cli, session
 from freehand.runtime import auth, providers
 
@@ -236,3 +237,81 @@ def test_empty_reply_keeps_its_reasoning_when_the_api_reports_removed_input(tmp_
         assert [i for i in retry if i["type"] == "reasoning_deadline"] == [DEADLINE]
     finally:
         server.close()
+
+
+@pytest.mark.parametrize("cut_off", [False, True])
+def test_empty_retries_keep_clock_reasoning_and_delivered_user_but_not_blanks(tmp_path, monkeypatch, cut_off):
+    reasoning = {"type": "reasoning", "id": "rs0", "summary": [], "encrypted_content": "enc"}
+    follow = providers.Responses().user([{"type": "input_text", "text": "also this"}])
+    blank = say("  \n")
+    cutoff = {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
+
+    def respond(handler, k, body):
+        response = {**cutoff, "output": [blank], "usage": {"input_tokens": 100, "output_tokens": 2}}
+        if k == 0:
+            agent.queue_message("also this")
+            response["_steered"] = ["also this"]
+            response["output"] = [reasoning, *TIMING, follow, blank]
+            if not cut_off:
+                response = {**response, "status": "completed", "incomplete_details": None}
+        send_json(handler, 200, response)
+
+    server = _Server(respond)
+    try:
+        h, mod = native(tmp_path, monkeypatch, server.url, max_turns=5)
+        monkeypatch.setattr(mod, "RETRY_DELAY_S", 0)
+        agent = mod.Agent(h)
+        agent.start()
+        status, summary = agent.submit("Verify")
+    finally:
+        server.close()
+    assert status == "error" and "token limit" in summary and "reasoning" not in summary
+    original = agent.provider.user([{"type": "input_text", "text": "Verify"}])
+    wire_reasoning = {k: v for k, v in reasoning.items() if k != "id"}
+    kept = [original, wire_reasoning, *TIMING, follow]
+    first, retry, *later = [request["input"] for request in server.requests]
+    assert first == [original] and all(request == retry for request in later) and not agent.take_inbox()
+    saved = transcript(h)
+    if cut_off:
+        # Reasoning that goes back is continued as it always was, with all that came with it and the cutoff note.
+        # The blank replies after it have nothing to continue from: the same request, three times.
+        sent_blank = {k: v for k, v in blank.items() if k not in ("id", "status")}
+        assert len(later) == 2 and retry[:len(kept) + 1] == [*kept, sent_blank]
+        assert [item["role"] for item in retry[len(kept) + 1:]] == ["developer"] * 2
+        assert json.dumps(retry).count("response was cut off") == 1
+        assert saved.count({**sent_blank, "id": blank["id"]}) == 1
+    else:
+        assert len(later) == 1 and retry == kept and saved == [original, reasoning, *TIMING, follow]
+    calls = len(server.requests)
+    assert (agent.meta["model_calls"], agent.meta["input_tokens"], agent.meta["output_tokens"]) == (
+        calls, 100 * calls, 2 * calls)
+
+
+def test_reasoning_cut_off_at_the_output_limit_goes_on_from_what_went_back(tmp_path, monkeypatch):
+    # Persistent work can outlast one response several times over. Each cutoff adds to what the next request holds,
+    # so none of them is an empty reply and the fourth is not a third retry.
+    def respond(handler, k, body):
+        response = {"status": "completed", "output": [{**say("Finished"), "phase": "final_answer"}]}
+        if k < 4:
+            reasoning = {"type": "reasoning", "id": f"rs{k}", "summary": [], "encrypted_content": f"enc{k}"}
+            response = {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+                        "output": [reasoning, *(TIMING if k == 0 else [])]}
+        send_json(handler, 200, {**response, "usage": {"input_tokens": 100 + 50 * k, "output_tokens": 40,
+                                                       "output_tokens_details": {"reasoning_tokens": 40}}})
+
+    server = _Server(respond)
+    try:
+        h, mod = native(tmp_path, monkeypatch, server.url, max_turns=8, max_output_tokens=40, context_window=8192)
+        agent = mod.Agent(h)
+        agent.start()
+        assert agent.submit("Verify") == ("replied", "Finished")
+    finally:
+        server.close()
+    assert len(server.requests) == 5 and agent.meta["output_tokens"] == 200
+    for k, request in enumerate(server.requests):
+        back = [item for item in request["input"] if item.get("type") == "reasoning"]
+        assert [item["encrypted_content"] for item in back] == [f"enc{n}" for n in range(k)]
+        assert json.dumps(request["input"]).count("response was cut off") == k
+    for before, request in zip(server.requests, server.requests[1:]):
+        assert request["input"][:len(before["input"])] == before["input"]      # append-only
+    assert [item for item in transcript(h) if item["type"] in {t["type"] for t in TIMING}] == TIMING

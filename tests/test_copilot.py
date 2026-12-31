@@ -797,6 +797,29 @@ def test_window_tracks_imported_history_instead_of_disposable_summary(tmp_path, 
     assert agent.meta["input_tokens"] == 6230
 
 
+@pytest.mark.parametrize("context, status, calls", [(200000, "context_full", 1), (150000, "error", 3)])
+def test_an_empty_length_stop_is_judged_by_the_imported_history(tmp_path, monkeypatch, context, status, calls):
+    # The billed input is a disposable session's. Whether the window is full is what the provider measured.
+    seen = []
+
+    class Bridge:
+        def request(self, operation, data, **kwargs):
+            seen.append(copy.deepcopy(data["items"]))
+            return {"output": {"role": "assistant", "content": ""}, "usage": {"input_tokens": 6230},
+                    "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+                    "_provider_context_window": 200000, "_provider_context_tokens": context}
+
+    monkeypatch.setattr(copilot, "Bridge", Bridge)
+    monkeypatch.setattr("freehand.runtime.agent.RETRY_DELAY_S", 0)
+    h = make_session(tmp_path, providers.Copilot.api_base, provider="copilot", model="test", max_turns=5)
+    agent = Agent(h)
+    agent.start()
+    assert agent.submit("sample log\n" * 2000)[0] == status
+    # The paste is the whole conversation: with nothing before it to summarize, a full window ends the turn.
+    assert len(seen) == calls and all(items == seen[0] for items in seen)
+    assert agent.meta["input_tokens"] == 6230 * calls and len(transcript(h)) == 1
+
+
 def test_auto_uses_the_active_window_instead_of_an_unrelated_catalog_default(tmp_path, monkeypatch):
     monkeypatch.setattr(session, "context_window", lambda slug: 32000)
     d = session.create(tmp_path, interactive=True, overrides={"provider": "copilot", "model": "auto"})

@@ -755,6 +755,10 @@ def latest_deadline(items: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 PERSISTENT_UNAVAILABLE = "Persistent requires a supported model and an OpenAI Responses API key."
 DEADLINE_EXPIRED = "The Persistent reasoning deadline expired."
+EMPTY_REPLIES = ("the model returned no assistant text or tool calls in 3 consecutive responses; "
+                 "no final answer was received")
+EMPTY_TOKEN_LIMIT = "the model hit a token limit without answering"
+REASONING_TOKEN_LIMIT = "the model hit the output token limit while reasoning"
 
 
 class Agent:
@@ -1077,6 +1081,9 @@ class Agent:
         kept in the transcript or run, and the request is not retried or sent to another model. Returns what the
         person is told, or None when the response is not a refusal."""
         details = resp.get("refusal")
+        if (details is None and resp.get("status") == "incomplete"
+                and (resp.get("incomplete_details") or {}).get("reason") == "content_filter"):
+            details = {"type": "content_filter"}
         output = resp.get("output")
         if details is None and isinstance(output, list):
             for item in output:
@@ -1524,7 +1531,8 @@ class Agent:
         pr = pr or {}
         return pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
 
-    def account(self, resp: dict[str, Any], *, keepalive: bool = False) -> None:
+    def account(self, resp: dict[str, Any], *, keepalive: bool = False) -> int:
+        """Record usage and return the context this request was measured at (zero if unknown)."""
         u = resp.get("usage") or {}
         inp = int(u.get("input_tokens") or 0)
         cached = int(((u.get("input_tokens_details") or {}).get("cached_tokens")) or 0)
@@ -1564,7 +1572,7 @@ class Agent:
             m["cache_keepalive_cost_usd"] = round(m.get("cache_keepalive_cost_usd", 0.0) + cost, 6)
             self.journal("cache_keepalive", ok=True, hit=hit, input_tokens=inp, cached_tokens=cached,
                          cache_write_tokens=written, output_tokens=out, cost_usd=round(cost, 6) if has_cost else None)
-            return
+            return inp
         m["model_calls"] += 1
         context = resp.get("_provider_context_tokens") if self.cfg.get("provider") == _providers.COPILOT else None
         m["last_context_tokens"] = context if type(context) is int and context > 0 else inp
@@ -1576,6 +1584,7 @@ class Agent:
                      cache_write_tokens=written,
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
                      latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
+        return m["last_context_tokens"]     # set from this response alone, never carried over from an earlier one
 
     def _budget_stop(self) -> str | None:
         limit = self.cfg.get("max_cost_usd")
@@ -2044,7 +2053,7 @@ class Agent:
                 status, summary = "error", f"The turn failed unexpectedly ({type(exc).__name__})."
             self.meta["status"] = "idle" if status in ("replied", "done") else status
             self.meta["finish_summary"] = None if status in ("replied", "done") else summary
-            if status == "error":
+            if status in ("error", "context_full"):
                 self.journal("turn_end", status=status, summary=summary)
             self.save_meta()
             return status, summary
@@ -2062,10 +2071,12 @@ class Agent:
         self.save_meta()
 
     def _context_full(self) -> tuple[str, str]:
-        window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
-        tokens = self.meta["last_context_tokens"]
-        return "context_full", (f"the context no longer fits the model's window{window} tokens "
-                                f"(last request: {tokens:,} tokens before this turn)")
+        window = self.cfg.get("context_window")
+        size = f" of {int(window):,} tokens" if window else ""
+        # A rejected request has no usage of its own; the last measurement may predate this turn.
+        used = self.meta.get("last_context_tokens")
+        last = f" (last reported context: {used:,} tokens)" if used else ""
+        return "context_full", f"the conversation no longer fits the model's context window{size}{last}"
 
     def run_turn(self, interactive: bool = False) -> tuple[str, str]:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
@@ -2080,7 +2091,7 @@ class Agent:
         deadline = latest_deadline(self.items) if persistent and not interactive else None
         # Keep session-wide turn numbers while giving each run its own loop budget.
         start_turn = self.meta["turn"]
-        empty_replies = 0
+        empty_replies, window_stops, empty_error = 0, 0, EMPTY_REPLIES
         progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
         rollback: tuple[list[dict[str, Any]], bool] | None = None
         while True:
@@ -2215,11 +2226,14 @@ class Agent:
             self._edit_tail.clear()
             if resp.get("_steered"):
                 self.steered(list(resp["_steered"]))
-            self.account(resp)
+            input_tokens = self.account(resp)
             if checkpoint is not None:
                 self.meta["compaction_usage"] = {**checkpoint, "tokens": m["last_context_tokens"]}
             refused = self.handle_refusal(resp)
             if refused:
+                # Delivered messages already left the inbox. Discard only the model's output, not the user's input.
+                for text in resp.get("_steered") or []:
+                    self._append_user(text)
                 self.save_transcript()
                 self.save_meta()
                 return "stopped_refusal", refused
@@ -2237,7 +2251,18 @@ class Agent:
                 deadline = latest_deadline(new_items) or deadline
                 if not deadline:
                     return "error", "No Persistent deadline returned. Check whether this connection supports it."
-            if _providers.context_exhausted(resp):
+            incomplete = resp.get("status") == "incomplete"
+            bare = not calls and not reply.strip()
+            # Reasoning the service takes back is something to continue from, like partial text, whatever stop
+            # reason came with it. That path is as it was: the same items and note, and the service rather than
+            # an estimate says when the longer request no longer fits.
+            resumable = bare and incomplete and _providers.replayable_reasoning(self, new_items)
+            # Some gateways report only a length stop when the input leaves no room for an answer. Continuing
+            # would just grow the same full prompt. Use measured input, not an estimate or a rounded percentage.
+            window = self.cfg.get("context_window")
+            remaining = window - input_tokens if isinstance(window, int) and window > 0 and input_tokens > 0 else None
+            full_input = bare and not resumable and incomplete and remaining is not None and remaining <= 0
+            if _providers.context_exhausted(resp) or full_input:
                 # A paid, accepted input, but no usable assistant output. Never replay or run a partial call.
                 self.items.extend(item for item in new_items if item.get("role") == "user"
                                   or (persistent and item.get("type") == "reasoning_deadline"))
@@ -2253,11 +2278,40 @@ class Agent:
                         continue
                 return self._context_full()
             rollback = None
-            if not calls and not reply.strip() and resp.get("status") != "incomplete":
-                # A completed API request can still contain no answer. Retry without adding empty assistant turns
-                # or extra harness notes to the context; the trace and usage keep every attempt.
-                empty_replies += 1
-                kept_new = [item for item in new_items if persistent or item.get("role") == "user"]
+            # A reply that ran into the end of the window has nowhere to continue to: the longer request cannot
+            # fit. A service that rejects it is handled above; one that keeps taking it is dropping input, so
+            # these are counted even when their reasoning goes back. With room left, that reasoning is progress.
+            at_window = bare and _providers.output_reached_window(resp, window, remaining)
+            empty = bare and (not resumable or at_window)
+            told = False
+            if empty:
+                # Counted apart from replies with nothing in them: however many of those came just before,
+                # reasoning that goes back is continued, and the service gets to say that it no longer fits.
+                if resumable:
+                    window_stops += 1
+                else:
+                    empty_replies += 1
+                repeats = window_stops if resumable else empty_replies
+                reason = (resp.get("incomplete_details") or {}).get("reason")
+                reasoned = resumable or _providers.has_reasoning_output(resp)
+                if incomplete and reason in ("length", "max_tokens", "max_output_tokens"):
+                    # What the person is told at the limit: shorten the input, or give reasoning less room.
+                    if at_window:
+                        empty_error = EMPTY_TOKEN_LIMIT
+                    elif reasoned:
+                        empty_error = REASONING_TOKEN_LIMIT
+                    elif empty_error == EMPTY_REPLIES:
+                        empty_error = EMPTY_TOKEN_LIMIT
+                # A model cut off while reasoning is told so below, exactly as it always was. The third such reply
+                # in a row ends the turn: the tries either start over or have no room left to go on.
+                told = incomplete and reasoned and repeats < 3
+            # Anything else without text or a call has nothing to continue from, even when incomplete. Retrying
+            # with cut-off notes would grow the prompt indefinitely, especially when a gateway omits the reason.
+            if empty and not told:
+                # Reasoning that cannot go back isn't an answer. Persistent keeps its clock, and the reasoning of a
+                # completed reply, across these retries.
+                kept_new = [item for item in new_items if item.get("role") == "user"
+                            or (persistent and item.get("type") in ("reasoning", *_providers.Responses.TIMING))]
                 self.items.extend(kept_new)
                 if prune is not None:  # The retry must honor input removals, but not drop what this response added.
                     prune(self.items, transformations, {
@@ -2265,21 +2319,21 @@ class Agent:
                         if it.get("type") == "reasoning" and isinstance(it.get("id"), str)})
                 self.save_transcript()
                 self.save_meta()
-                if empty_replies >= 3:
-                    return "error", ("the model returned no assistant text or tool calls in 3 consecutive responses; "
-                                     "no final answer was received")
+                if repeats >= 3:
+                    return "error", empty_error
                 self.log(f"model returned no assistant text or tool calls; retrying in {RETRY_DELAY_S:g}s "
                          f"({empty_replies}/2)")
                 self.observe("retry", reason="the model sent an empty reply", status=None, wait_s=RETRY_DELAY_S,
                              attempt=empty_replies, max_retries=2, layer="empty")
                 self._sleep(RETRY_DELAY_S)
                 continue
-            empty_replies = 0
+            if not empty:
+                empty_replies, window_stops, empty_error = 0, 0, EMPTY_REPLIES
             if progress is not None:
                 progress.observe(reply)
             response_start = len(self.items)
             self.items.extend(new_items)
-            if resp.get("status") == "incomplete":
+            if incomplete:
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")
             if reply:
                 self.journal("assistant", text=reply)
@@ -2335,7 +2389,7 @@ class Agent:
             self.save_meta()
             self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
             # A reply cut off by the output limit is not the model's decision to stop: it gets another call.
-            if not calls and resp.get("status") != "incomplete":
+            if not calls and not incomplete:
                 return ("replied" if interactive else "done"), reply
 
 

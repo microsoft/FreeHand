@@ -89,6 +89,16 @@ def test_a_context_edit_plays_the_slam_and_the_bar_shows_the_estimate(tmp_path):
     assert app.context_level() == 0.2
 
 
+def test_the_context_estimate_works_without_a_model_call_count(tmp_path):
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput())
+    app.agent.cfg["context_window"] = 10_000
+    app.agent.meta = {"last_context_tokens": 7_800}
+    app.context_edited({"tokens_after_est": 1_000}, play=False)
+    assert app.context_level() == 0.1
+    app.agent.meta.clear()
+    assert app.context_level() is None
+
+
 def test_a_context_edit_that_adds_images_moves_the_bar_by_tokens_not_bytes(tmp_path):
     # a session that put two screenshots into its own context: 13 KB -> 1.2 MB of transcript, but ~5K -> ~8K tokens;
     # the bar used to scale by bytes and jump from 0.5% to 49% of a 1M window
