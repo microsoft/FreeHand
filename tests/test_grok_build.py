@@ -265,6 +265,12 @@ def test_full_agent_turn_defaults_to_freehand_config_and_counts_its_tool(fake, t
     assert json.loads((h / ".state" / "meta.json").read_text())["tool_calls"] == 1
 
 
+def test_missing_cli_is_a_provider_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHAND_GROK_BIN", str(tmp_path / "not-installed"))
+    with pytest.raises(grok.GrokError, match="Could not start"):
+        grok.list_models()
+
+
 def test_grok_is_opt_in_and_refuses_custom_endpoints(fake):
     assert providers.GROK_BUILD in providers.PROVIDERS
     agent = FakeAgent(Path("/tmp"))

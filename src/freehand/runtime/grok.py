@@ -75,7 +75,10 @@ def _client(on_request: Callable[[str, dict[str, Any]], Any] | None = None,
             on_notify: Callable[[str, dict[str, Any]], Any] | None = None,
             cwd: str | None = None) -> acp_client.Client:
     client = acp_client.Client(command(), cwd=cwd, env=environment(), on_request=on_request, on_notify=on_notify)
-    client.start()
+    try:
+        client.start()
+    except acp_client.AcpError as exc:
+        raise GrokError(str(exc)) from None
     return client
 
 
