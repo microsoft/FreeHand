@@ -88,6 +88,29 @@ test("unsigned Mac uses the matching manual installer, without loading the nativ
   assert.equal(f.calls.find(([name]) => name === "open")[1], `${base}/download/v0.2.0/Freehand-0.2.0-arm64.dmg`);
 });
 
+test("scheduled notices respect Later without silencing manual checks or a newer release", async () => {
+  let latest = release();
+  const f = fixture({ macSigned: false, releases: async () => [latest] });
+  await f.check({ scheduled: true });
+  await f.check({ scheduled: true });
+  assert.equal(f.count("dialog"), 1);
+  await f.check();
+  assert.equal(f.count("dialog"), 2);
+  latest = release("0.2.1");
+  await f.check({ scheduled: true });
+  assert.equal(f.count("dialog"), 3);
+});
+
+test("a scheduled check never starts installation of a postponed native update", async () => {
+  const f = fixture();
+  f.answers.push(0, 1);
+  await f.check();
+  await f.check({ scheduled: true });
+  assert.equal(f.count("dialog"), 2);
+  assert.equal(f.count("download"), 1);
+  assert.equal(f.count("quit"), 0);
+});
+
 test("unsupported and missing packages offer the official release page instead of another architecture", async () => {
   const f = fixture({ platform: "linux", arch: "arm64" }); f.answers.push(0);
   await f.check();
@@ -287,4 +310,255 @@ test("RPM updates offer a manual RPM download, never native installation or anot
     assert.equal(f.calls.find(([name]) => name === "open")[1], missing ? `${base}/tag/v0.2.0`
       : `${base}/download/v0.2.0/freehand-desktop-0.2.0.x86_64.rpm`);
   }
+});
+
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const { createHash } = require('node:crypto');
+const content = Buffer.from('offline installer');
+const digest = `sha256:${createHash('sha256').update(content).digest('hex')}`;
+async function background(t, platform, packageType, changes = {}) {
+  const { createBackground } = require('../desktop/background-updates');
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'updates '));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const calls = [], target = release();
+  for (const asset of target.assets) Object.assign(asset, { size: content.length, digest });
+  const options = { directory, platform, packageType, arch: 'x64', currentVersion: '0.1.0', channel: 'preview',
+    enabled: () => true, releases: async () => [target],
+    download: async (url, file) => { calls.push('download'); await fs.writeFile(file, content); },
+    onReady: platform === 'darwin' ? () => calls.push('mac') : null, reveal: () => calls.push('reveal'),
+    saveDrafts: async () => { calls.push('save'); },
+    callService: async (route) => { calls.push(route); return { busy: false }; },
+    launch: (file, args, options) => {
+      calls.push(path.basename(file));
+      assert.equal(file, path.join(directory, 'Freehand-Setup.exe'));
+      assert.deepEqual(args, ['/S', '--updated']);
+      assert.deepEqual(options, { detached: true, stdio: 'ignore' });
+      const setup = new EventEmitter();
+      setup.unref = () => calls.push('detached');
+      queueMicrotask(() => setup.emit('spawn'));
+      return setup;
+    },
+    install: async (file) => { calls.push(path.basename(file)); }, ...changes };
+  return { ...createBackground(options), calls, target, directory };
+}
+for (const [platform, type, file] of [['win32', '', 'Freehand-Setup.exe'],
+  ['linux', 'AppImage', 'Freehand-0.2.0.AppImage'], ['linux', 'deb', 'freehand-desktop_0.2.0_amd64.deb'],
+  ['linux', 'rpm', 'freehand-desktop-0.2.0.x86_64.rpm']]) {
+  test(`${platform} ${type} only installs the verified package on idle exit`, async (t) => {
+    const b = await background(t, platform, type);
+    await Promise.all([b.check(), b.check()]);
+    assert.deepEqual(b.calls, ['download']);
+    assert.ok(b.ready());
+    await b.apply();
+    const expected = ['download', '/api/ping', 'save', '/api/ping', '/api/shutdown', file];
+    if (platform === 'win32') expected.push('detached');
+    assert.deepEqual(b.calls, expected);
+    assert.equal(b.ready(), false);
+  });
+}
+
+test('Windows full quit installs a verified update without contacting the stopped service', async (t) => {
+  const b = await background(t, 'win32', '');
+  await b.check();
+  await b.apply({ serviceStopped: true });
+  assert.deepEqual(b.calls, ['download', 'Freehand-Setup.exe', 'detached']);
+});
+
+test('Windows rechecks its fixed local installer after service shutdown', async (t) => {
+  let stopped = false;
+  const b = await background(t, 'win32', '', {
+    callService: async (route) => {
+      if (route === '/api/shutdown') {
+        await fs.writeFile(path.join(b.directory, 'Freehand-Setup.exe'), 'changed');
+        stopped = true;
+      }
+      return { busy: false };
+    },
+  });
+  await b.check();
+  await b.apply();
+  assert.ok(stopped);
+  assert.deepEqual(b.calls, ['download', 'save']);
+});
+
+test('Mac downloads for the exact architecture, reveals it and never runs it', async (t) => {
+  const b = await background(t, 'darwin', '', { arch: 'arm64' });
+  await b.check();
+  assert.ok((await fs.readdir(b.directory)).includes('Freehand-0.2.0-arm64.dmg'));
+  await b.apply();
+  assert.deepEqual(b.calls, ['download', 'mac']);
+});
+
+test('invalid, mismatched or changed assets are never installed', async (t) => {
+  for (const change of ['url', 'missing', 'hash', 'size', 'after']) {
+    const b = await background(t, 'win32', '');
+    const asset = b.target.assets.at(-1);
+    if (change === 'url') asset.browser_download_url = 'https://example.invalid';
+    if (change === 'missing') delete asset.digest;
+    if (change === 'hash') asset.digest = 'sha256:' + '0'.repeat(64);
+    if (change === 'size') asset.size++;
+    await b.check();
+    if (change === 'after') await fs.writeFile(path.join(b.directory, 'Freehand-Setup.exe'), 'tampered');
+    await b.apply();
+    assert.ok(!b.calls.includes('/api/shutdown') && !b.calls.some((call) => call.endsWith('.exe')));
+  }
+});
+
+test('disabled updates, busy services, draft errors and shutdown refusal never launch an installer', async (t) => {
+  for (const failure of ['off', 'late', 'busy', 'unknown', 'race', 'save', 'shutdown']) {
+    let enabled = failure !== 'off', pings = 0;
+    const b = await background(t, 'win32', '', { enabled: () => enabled,
+      saveDrafts: async () => { if (failure === 'save') throw new Error('disk full'); },
+      callService: async (route) => {
+        if (route === '/api/shutdown') {
+          assert.equal(failure, 'shutdown'); throw new Error('refused');
+        }
+        return failure === 'unknown' ? {} : { busy: failure === 'busy' || (failure === 'race' && ++pings > 1) };
+      } });
+    await b.check();
+    if (failure === 'late') enabled = false;
+    await b.apply();
+    assert.deepEqual(b.calls, failure === 'off' ? [] : ['download']);
+  }
+});
+
+test('an offline recheck preserves the queued installer and a verified newer one can replace it', async (t) => {
+  let offline = false;
+  const b = await background(t, 'linux', 'deb', { releases: async () => {
+    if (offline) throw new Error('offline');
+    return [b.target];
+  } });
+  await b.check();
+  offline = true;
+  await b.check();
+  assert.ok(b.ready());
+  assert.deepEqual(b.calls, ['download']);
+  offline = false;
+  b.target.tag_name = 'v0.2.1';
+  b.target.assets = release('0.2.1').assets.map(asset => ({ ...asset, digest, size: content.length }));
+  await b.check();
+  await b.apply();
+  assert.equal(b.calls.at(-1), 'freehand-desktop_0.2.1_amd64.deb');
+  assert.equal(b.calls.filter(call => call === 'download').length, 2);
+});
+
+test('a failed newer download leaves the previous Windows installer ready for idle quit', async (t) => {
+  const b = await background(t, 'win32', '');
+  await b.check();
+  b.target.tag_name = 'v0.2.1';
+  b.target.assets = release('0.2.1').assets.map(asset => ({ ...asset, digest: 'sha256:' + '0'.repeat(64),
+    size: content.length }));
+  await b.check();
+  assert.ok(b.ready());
+  await b.apply();
+  assert.equal(b.calls.at(-1), 'detached');
+});
+
+test('automatic Mac checks only offer each download once and still discover new versions', async (t) => {
+  const b = await background(t, 'darwin', '');
+  await b.check();
+  await b.check();
+  assert.deepEqual(b.calls, ['download', 'mac']);
+  b.target.tag_name = 'v0.2.1';
+  b.target.assets = release('0.2.1').assets.map(asset => ({ ...asset, digest, size: content.length }));
+  await b.check();
+  assert.deepEqual(b.calls, ['download', 'mac', 'download', 'mac']);
+});
+
+test('Mac Finder action reuses a verified disk image and refuses a changed one', async (t) => {
+  const b = await background(t, 'darwin', '', { onReady: null });
+  await b.check();
+  await b.check();
+  assert.equal(await b.showDownloaded(), true);
+  await fs.writeFile(path.join(b.directory, 'Freehand-0.2.0.dmg'), 'changed');
+  assert.equal(await b.showDownloaded(), false);
+  assert.deepEqual(b.calls, ['download', 'reveal']);
+});
+
+test('AppImage preserves its path and keeps the old executable on verification failure',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const { installPackage } = require('../desktop/background-updates');
+    const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'image '));
+    t.after(() => fs.rm(folder, { recursive: true, force: true }));
+    const current = path.join(folder, 'Custom.AppImage'), cache = path.join(folder, 'installer');
+    const asset = { digest, size: content.length };
+    await fs.writeFile(current, 'previous');
+    await fs.writeFile(cache, 'broken');
+    await assert.rejects(installPackage(cache, 'AppImage', asset, current), /verification/);
+    assert.equal(await fs.readFile(current, 'utf8'), 'previous');
+    await fs.writeFile(cache, content);
+    const refuse = () => { throw new Error('relaunch refused'); };
+    await assert.rejects(installPackage(cache, 'AppImage', asset, current, refuse), /relaunch refused/);
+    assert.equal(await fs.readFile(current, 'utf8'), 'previous');
+    await installPackage(cache, 'AppImage', asset, current);
+    assert.deepEqual(await fs.readFile(current), content);
+    assert.ok((await fs.stat(current)).mode & 0o100);
+  });
+
+test('only an explicit restart asks NSIS to reopen Freehand, and a late veto preserves the download', async (t) => {
+  const launches = [];
+  const b = await background(t, 'win32', '', { launch(file, args) {
+    launches.push(args);
+    const child = new EventEmitter();
+    child.unref = () => {};
+    queueMicrotask(() => child.emit('spawn'));
+    return child;
+  } });
+  await b.check();
+  assert.equal(b.version(), '0.2.0');
+  await assert.rejects(b.installAndRestart(async () => { throw new Error('busy'); }), /busy/);
+  assert.ok(b.ready());
+  assert.equal(launches.length, 0);
+  await b.installAndRestart(async version => assert.equal(version, '0.2.0'));
+  assert.deepEqual(launches, [['/S', '--updated', '--force-run']]);
+  assert.equal(b.ready(), false);
+});
+
+test('idle installs reject privileged packages and damaged AppImages before shutdown', async t => {
+  for (const type of ['deb', 'rpm', 'AppImage']) {
+    const b = await background(t, 'linux', type);
+    await b.check();
+    if (type === 'AppImage') await fs.writeFile(path.join(b.directory, 'Freehand-0.2.0.AppImage'), 'broken');
+    let stopped = false;
+    await assert.rejects(b.installAndRestart(async () => { stopped = true; }));
+    assert.ok(!stopped);
+  }
+});
+
+test('manual and scheduled checks expose only newer versions, including a postponed native install', async () => {
+  let current = false;
+  const seen = [];
+  const f = fixture({ releases: async () => [release(current ? '0.1.1' : '0.2.0')],
+    onAvailable: (version, scheduled) => seen.push([version, scheduled]) });
+  await f.check({ scheduled: true });
+  assert.equal(f.count('dialog'), 0);
+  current = true;
+  await f.check({ scheduled: true });
+  current = false;
+  f.answers.push(0, 1);
+  await f.check();
+  assert.deepEqual(seen, [['0.2.0', true], ['', true], ['0.2.0', false]]);
+  assert.equal(f.check.version(), '0.2.0');
+  assert.equal(f.count('quit'), 0);
+});
+
+test('a withdrawn download clears the reminder but a failed check preserves it', async t => {
+  let status = 'new', cleared = 0;
+  const b = await background(t, 'darwin', '', { onCurrent: () => cleared++, releases: async () => {
+    if (status === 'offline') throw new Error('offline');
+    return status === 'new' ? [b.target] : [];
+  } });
+  await b.check();
+  status = 'offline';
+  await b.check();
+  assert.equal(b.version(), '0.2.0');
+  status = 'current';
+  await b.check();
+  assert.equal(b.version(), undefined);
+  assert.equal(cleared, 1);
+  status = 'new';
+  await b.check();
+  assert.deepEqual(b.calls, ['download', 'mac', 'mac']);
 });

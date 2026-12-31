@@ -306,6 +306,24 @@ def test_health_invalid_config_backup_and_no_model_calls(client):
     assert get(client, "not-a-route")[0] == 409
 
 
+def test_returned_followups_survive_missed_events_until_their_draft_is_saved(client):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    path = f"/api/sessions/{sid}?history=recent"
+    c.emit({"type": "returned", "texts": ["first"]})
+    first, = client.request(path)[1]["returned"]
+    receipt = {first["return_id"]: sid}
+    # The snapshot is not a destructive read, even after the SSE replay window expires.
+    for _ in range(c.buffer.maxlen):
+        c.emit({"type": "text", "delta": "x"})
+    assert post(client, "state", changes={"invalid": "value"}, returns=receipt)[0] == 400
+    assert client.request(path)[1]["returned"] == [first]
+    c.emit({"type": "returned", "texts": ["second"]})
+    assert post(client, "state", changes={"freehand.drafts": {sid: "first"}}, returns=receipt)[0] == 200
+    remaining, = client.request(path)[1]["returned"]
+    assert remaining["texts"] == ["second"]
+
+
 def test_state_bad_values_are_transactional():
     workbench_state.patch({"freehand.drafts": {"A": "kept"}})
     with pytest.raises(ValueError):
@@ -388,6 +406,62 @@ def test_editor_argv_and_busy_folder_writes(client, monkeypatch):
         assert post(client, "save-as", sid, path="a space.py", destination=str(c.cwd.parent / "out"))[0] == 409
     finally:
         c.busy = False
+
+
+def test_activity_skips_headless_histories_but_usage_still_counts_them(client, monkeypatch):
+    batch = session.create(client.hub.cwd, interactive=False)
+    chat = session.create(None, interactive=True)
+    for d in (batch, chat):
+        (d / ".state").mkdir(exist_ok=True)
+        (d / ".state/meta.json").write_text('{"turn": 1, "status": "running", "model_calls": 7}')
+        (d / "transcript.json").write_text('[{"role":"user","content":"first message"}]')
+    reads = []
+    read = session.osutil.read_text
+
+    def track(path):
+        reads.append(path)
+        return read(path)
+
+    monkeypatch.setattr(session.osutil, "read_text", track)
+    rows = get(client, "tasks")[1]["items"]
+    assert [r["id"] for r in rows] == [chat.name]
+    assert rows[0]["status"] == "interrupted"
+    assert not any(batch in p.parents and p.name != "session.json" for p in reads)
+    reads.clear()
+    monkeypatch.setattr(workbench, "locked", lambda path: True)
+    row, = get(client, "tasks")[1]["items"]
+    assert row["busy"] and row["steps"] == 7
+    assert not any(p.name == "transcript.json" for p in reads)
+    assert {r["id"] for r in get(client, "usage")[1]["items"]} == {batch.name, chat.name}
+
+
+def test_activity_refresh_reuses_unchanged_files_and_observes_external_edits(client, monkeypatch):
+    from test_no_project import record
+
+    chat = session.create(client.hub.cwd, interactive=True)
+    record(chat, "Build")
+    state = chat / ".state"
+    state.mkdir(exist_ok=True)
+    (state / "meta.json").write_text('{"turn":1,"status":"done"}')
+    (state / "workbench.json").write_text('{"outcome":"replied"}')
+    assert get(client, "tasks")[1]["items"][0]["status"] == "replied"
+    reads = []
+    read = session.osutil.read_text
+
+    def track(path):
+        if chat in path.parents:
+            reads.append(path.name)
+        return read(path)
+
+    monkeypatch.setattr(session.osutil, "read_text", track)
+    assert get(client, "tasks")[1]["items"][0]["status"] == "replied"
+    assert not reads
+    (state / "workbench.json").write_text('{"outcome":"error","summary":"failed build"}')
+    (chat / "config.json").write_text('{"model":"changed"}')
+    row, = get(client, "tasks")[1]["items"]
+    assert (row["status"], row["summary"], row["model"]) == ("error", "failed build", "changed")
+    (state / "meta.json").write_text('{"turn":2,"status":"running"}')
+    assert get(client, "tasks")[1]["items"][0]["status"] == "interrupted"
 
 
 def test_app_inbox_keeps_outcomes_and_usage_is_local(client):
@@ -477,3 +551,10 @@ def test_windows_folder_and_editor_share_the_system_launcher(client, monkeypatch
     assert calls == [str(cwd), f'"C:\\Tools\\code.cmd" --goto "{file}:4"']
     (cwd / '100%.py').touch()
     assert post(client, 'editor', sid, path='100%.py')[0] == 415
+
+
+def test_a_folder_outside_any_repository_is_said_to_be_one_rather_than_a_failure(client):
+    sid = create(client)
+    assert get(client, "git", sid) == (200, {"repo": False})
+    git(client.hub.cwd, "init", "-b", "main")
+    assert get(client, "git", sid)[1]["branch"] == "main"

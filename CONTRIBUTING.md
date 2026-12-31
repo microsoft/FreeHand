@@ -14,6 +14,8 @@ For more information see the [Code of Conduct FAQ](https://opensource.microsoft.
 
 ## Before you write code
 
+Want feedback on an idea? Join [our Discord](https://discord.gg/FPwy4egNnw) and ask in `#contributors`.
+
 Open an issue first for anything larger than a small fix, and say what you intend to change. It saves you from
 writing something that will not be merged.
 

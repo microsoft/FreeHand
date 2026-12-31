@@ -2,14 +2,137 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
 import browser_ui as ui
 import test_web_timeline as timeline
-from freehand import session
+from freehand import session, workbench_state
 
 page = timeline.page
+
+
+@pytest.mark.parametrize("reload_before_save", [False, True])
+def test_editing_the_oldest_draft_keeps_it_when_the_next_draft_is_saved(page, reload_before_save):
+    first = page.eval("draftKey()")
+    stored = {first: "first", **{f"chat-{i}": "older" for i in range(2, 41)}}
+    page.eval(f"localStorage.setItem('freehand.drafts', JSON.stringify({json.dumps(stored)}))")
+    assert page.eval("freehandStorage.flush()")
+    page.eval("setInput('just edited'); grow(); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    if reload_before_save:
+        page.navigate(page.eval("location.href"))
+        page.wait_for("input.value === 'just edited'")
+    page.eval("drafts['chat-41'] = 'latest'; draftsTouched.add('chat-41'); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    saved = json.loads(workbench_state.read()["freehand.drafts"])
+    assert len(saved) == 40
+    assert saved.get(first) == "just edited"
+    assert "chat-2" not in saved and saved["chat-41"] == "latest"
+
+
+def paste_link(page, html, text, initial="", start=None):
+    return page.eval("""(() => {
+      const transfer = new DataTransfer();
+      transfer.setData('text/html', HTML);
+      transfer.setData('text/plain', TEXT);
+      setInput(INITIAL);
+      const at = START === null ? input.value.length : START;
+      input.setSelectionRange(at, at);
+      const event = new ClipboardEvent('paste', {clipboardData: transfer, bubbles: true, cancelable: true});
+      input.dispatchEvent(event);
+      return {prevented: event.defaultPrevented, value: input.value, caret: input.selectionStart};
+    })()""".replace("HTML", json.dumps(html)).replace("TEXT", json.dumps(text))
+                     .replace("INITIAL", json.dumps(initial)).replace("START", json.dumps(start)))
+
+
+def test_pasting_copied_links_shows_urls_without_changing_other_rich_text(page):
+    cases = [
+        ('<a href="https://example.com/docs?q=1">Example docs</a>', 'Example docs',
+         'https://example.com/docs?q=1'),
+        ('<meta charset="utf-8"><a href="https://example.com/a%20b">Example address</a>', 'Example address',
+         'https://example.com/a%20b'),
+        ('<a href="mailto:person@example.com">Email person</a>', 'Email person', 'mailto:person@example.com'),
+        ('<a href="https://example.com">Example</a>', 'Example', 'https://example.com'),
+    ]
+    for html, plain, expected in cases:
+        result = paste_link(page, html, plain, initial='Read ', start=5)
+        assert result == {"prevented": True, "value": "Read " + expected, "caret": 5 + len(expected)}
+
+    for html, plain in [
+        ('<p>Read <a href="https://example.com">the documentation</a> carefully</p>',
+         'Read the documentation carefully'),
+        ('<a href="https://example.com/one">One</a><a href="https://example.com/two">Two</a>', 'OneTwo'),
+        ('<a href="https://example.com">Example</a>', 'Different label'),
+        ('<a href="https://example.com">Example</a><p>More detail</p>', 'ExampleMore detail'),
+        ('<a href="https://example.com">Line one\nLine two</a>', 'Line one\nLine two'),
+        ('<a href="javascript:alert(1)">Example</a>', 'Example'),
+    ]:
+        result = paste_link(page, html, plain)
+        assert result["prevented"] is False, (html, result)
+
+
+def test_paste_shortcut_inserts_the_copied_link_address_and_saves_the_draft(page):
+    page.call("Browser.grantPermissions", {"origin": page.eval("location.origin"),
+               "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"]})
+    page.call("Page.bringToFront")
+    page.eval("input.focus()")
+    written = page.eval("""(async () => {
+      const item = new ClipboardItem({
+        'text/plain': new Blob(['Example docs'], {type: 'text/plain'}),
+        'text/html': new Blob(['<a href="https://example.com/keyboard">Example docs</a>'],
+          {type: 'text/html'}),
+      });
+      await navigator.clipboard.write([item]);
+      return true;
+    })()""")
+    assert written
+    page.eval("setInput(''); input.focus()")
+    if sys.platform == "darwin":
+        # DevTools key events bypass macOS menu shortcuts, so include the native editing command for Cmd+V.
+        key = {"key": "v", "code": "KeyV", "windowsVirtualKeyCode": 86, "modifiers": 4}
+        page.call("Input.dispatchKeyEvent", {**key, "type": "rawKeyDown", "commands": ["Paste"]})
+        page.call("Input.dispatchKeyEvent", {**key, "type": "keyUp"})
+    else:
+        ui.key(page, "v", modifiers=2)
+    page.wait_for("input.value === 'https://example.com/keyboard'")
+    page.wait_for("JSON.parse(localStorage.getItem('freehand.drafts') || '{}')[draftKey()] === "
+                  "'https://example.com/keyboard'")
+    assert page.eval("freehandStorage.flush()")
+    saved = workbench_state.read().get("freehand.drafts", "{}")
+    assert json.loads(saved)[page.eval("draftKey()")] == "https://example.com/keyboard"
+
+
+def test_a_file_paste_still_attaches_instead_of_inserting_a_link(page):
+    page.eval("""(() => {
+      window.pastedFiles = null;
+      window.originalAttach = attach;
+      attach = files => { pastedFiles = files; };
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['notes'], 'notes.txt', {type: 'text/plain'}));
+      transfer.setData('text/html', '<a href="https://example.com">Example</a>');
+      transfer.setData('text/plain', 'Example');
+      const event = new ClipboardEvent('paste', {clipboardData: transfer, bubbles: true, cancelable: true});
+      input.dispatchEvent(event);
+    })()""")
+    assert page.eval("pastedFiles.length === 1 && pastedFiles[0].name === 'notes.txt'")
+    assert page.eval("input.value") == ""
+    page.eval("attach = originalAttach")
+
+
+def test_a_copied_link_replaces_only_the_selected_draft_text(page):
+    result = page.eval("""(() => {
+      const transfer = new DataTransfer();
+      transfer.setData('text/html', '<a href="https://example.com">Example</a>');
+      transfer.setData('text/plain', 'Example');
+      setInput('before label after');
+      input.setSelectionRange(7, 12);
+      const event = new ClipboardEvent('paste', {clipboardData: transfer, bubbles: true, cancelable: true});
+      input.dispatchEvent(event);
+      return {value: input.value, caret: input.selectionStart};
+    })()""")
+    assert result == {"value": "before https://example.com after", "caret": 7 + len("https://example.com")}
 
 
 def test_enter_steers_and_modified_enter_queues_without_breaking_ime_or_newlines(page):
@@ -269,7 +392,39 @@ def say(controller, text):
     controller.observe("stream", {"event": "response.output_text.delta", "data": {"delta": text}})
 
 
+def test_model_chip_distinguishes_pending_effort_from_the_current_turn(page, queued_session):
+    effort = "document.querySelector('#model .effort').textContent"
+    current = page.eval(effort)
+    page.set_viewport(375, 812)
+    page.eval("setEffort('xhigh')")
+    assert page.eval(effort) == f"{current} → Extra high (next turn)"
+    assert page.eval("effortNow()") == "xhigh"
+    assert page.eval("$('model').scrollWidth <= $('model').clientWidth")
+    assert page.eval("document.querySelector('#model .name').clientWidth > 0")
+
+    with queued_session.lock:
+        queued_session._finish_work()
+    page.wait_for("!view.state.busy")
+    assert page.eval(effort) == "Extra high"
+
+
+def test_pending_effort_shows_the_level_the_new_model_will_use(page, queued_session, monkeypatch):
+    monkeypatch.setattr("freehand.modelmetadata.bundled_efforts", lambda: {"api.openai.com": {"limited": "low high"}})
+    effort = "document.querySelector('#model .effort').textContent"
+    page.eval("setEffort('xhigh')")
+    page.eval("chooseModel('limited')")
+    assert page.eval(effort) == "High (next turn)"
+    assert page.eval("effortNow()") == "high"
+
+    with queued_session.lock:
+        queued_session._finish_work()
+    page.wait_for("!view.state.busy")
+    assert page.eval(effort) == "High"
+
+
 def test_reopening_a_conversation_shows_the_reply_from_its_start(page, queued_session):
+    page.call("Emulation.setEmulatedMedia",
+              {"features": [{"name": "prefers-reduced-motion", "value": "no-preference"}]})
     controller = queued_session
     sid = json.dumps(controller.dir.name)
     controller.observe("model_call", {"turn": 1})
@@ -281,15 +436,20 @@ def test_reopening_a_conversation_shows_the_reply_from_its_start(page, queued_se
               "if (path.includes('?history=recent')) await new Promise(resolve => window.releaseRead = resolve); "
               f"return data; }}; void openSession({sid})")
     page.wait_for("typeof releaseRead === 'function'")
-    say(controller, "three, ")
+    buffered = "three, " * 300
+    say(controller, buffered)
     page.eval("api = readApi; releaseRead()")
     page.wait_for(f"view.session === {sid} && view.stream?.readyState === 1")
+    prefix = "One, two, " + buffered
+    page.wait_for(f"view.text?.raw === {json.dumps(prefix)}")
+    assert page.eval("view.text.shown === view.text.raw.length")
     say(controller, "four")
     shown = "[...document.querySelectorAll('#log .say')].map(n => n.textContent.trim()).slice(-1)[0]"
-    page.wait_for(f"{shown} === 'One, two, three, four'")
+    reply = prefix + "four"
+    page.wait_for(f"{shown} === {json.dumps(reply)}")
     # once it is in the conversation, reopening shows it once
-    controller.agent.items.append({"role": "assistant", "content": "One, two, three, four"})
-    controller.agent.journal("assistant", text="One, two, three, four")
+    controller.agent.items.append({"role": "assistant", "content": reply})
+    controller.agent.journal("assistant", text=reply)
     page.eval(f"clearSession(); openSession({sid}).then(() => true)")
     assert page.eval("[...document.querySelectorAll('#log .say')]"
                      ".filter(n => n.textContent.includes('One, two')).length") == 1
@@ -333,6 +493,225 @@ def queue_text(page, text):
     page.wait_for("view.waiting.length > 0")
 
 
+def hover(page, selector):
+    x, y = page.eval(f"(() => {{ const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect(); "
+                     "return [r.left + 10, r.top + r.height / 2]; })()")
+    page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+
+
+SETTINGS = ("[...document.querySelectorAll('#outbox .queued')].map(n => ['.queue-model', '.queue-effort']"
+            ".map(s => n.querySelector(s)).filter(e => e?.checkVisibility()).map(e => e.innerText.trim()))")
+
+
+def test_a_row_names_model_and_effort_when_they_change_and_on_hover(page, queued_session):
+    page.set_viewport(1000, 700)
+    base = page.eval("modelLabel(view.state.model)")
+    level = page.eval("effortName(view.state.reasoning_effort, view.state.efforts)")
+    queued_session.send("Same settings", mode="queue")
+    queued_session.configure("reasoning_effort", "low")
+    queued_session.send("Another level", mode="queue")
+    queued_session.configure("model", "gpt-6.3-astra")
+    queued_session.send("Another model, same level", mode="queue")
+    page.wait_for("view.waiting.length === 3")
+    ui.click(page, ".queue-more")
+    page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 1, "y": 1})
+    page.eval("document.activeElement.blur()")
+    assert page.eval(SETTINGS) == [[], ["Low"], ["GPT-6.3 Astra", "Low"]]
+    hover(page, "#outbox .queued:nth-child(1) .queue-preview")
+    assert page.eval(SETTINGS)[0] == [base, level]
+
+
+@pytest.mark.parametrize("width", [390, 1000])
+def test_a_long_queued_message_opens_across_the_row_and_can_be_folded_after_scrolling(page, queued_session, width):
+    page.set_viewport(width, 700)
+    queued_session.configure("model", "gpt-6.3-astra")
+    queued_session.send("Look into the uploads. " * 12 + "\n\nMore detail.\n" * 40, mode="queue")
+    queued_session.send("Then the README", mode="queue")
+    page.wait_for("view.waiting.length === 2")
+    assert page.eval("document.querySelector('#outbox .queue-preview').clientWidth") > 100
+    assert page.eval("$('outbox').clientHeight") < 70
+    ui.click(page, "#outbox summary")
+    assert page.eval("$('outbox').clientHeight <= innerHeight * .3 + 1 && $('outbox').scrollHeight > 400")
+    assert page.eval("$('outbox').scrollWidth <= $('outbox').clientWidth")
+    assert page.eval("document.querySelector('#outbox .queue-settings').getBoundingClientRect().bottom"
+                     " <= document.querySelector('#outbox summary').getBoundingClientRect().top + 1")
+    assert page.eval("document.querySelector('#outbox .queue-body').clientWidth > $('outbox').clientWidth * .9")
+    page.eval("$('outbox').scrollTop = 300")
+    ui.click(page, "#outbox summary")
+    assert not page.eval("document.querySelector('#outbox details').open")
+    for i in range(12):
+        queued_session.send(f"Follow-up {i}", mode="queue")
+    page.wait_for("view.waiting.length === 14")
+    ui.click(page, ".queue-more")
+    page.eval("$('outbox').scrollTop = $('outbox').scrollHeight")
+    ui.click(page, ".queue-more")
+    assert page.eval("[...document.querySelectorAll('#outbox .queued')].filter(n => !n.hidden).length") == 1
+
+
+def test_queued_effort_follows_the_message_across_reload_and_composer_changes(page, queued_session):
+    page.eval("setEffort('medium')")
+    queue_text(page, "same")
+    queue_text(page, "same")
+    queued_session.send("same", mode="steer")
+    page.wait_for("view.waiting.length === 3")
+    levels = "[...document.querySelectorAll('#outbox .queue-effort')].map(b => b.textContent)"
+    assert page.eval(levels) == ["Medium", "Medium"]
+    # Only the change from the running turn is named; the next message repeats it.
+    assert page.eval("[...document.querySelectorAll('#outbox .queue-effort')].map(b => b.matches('.same'))") == [
+        False, True]
+    ui.click(page, ".queue-more")
+    hover(page, "#outbox .queued:nth-child(3) .queue-preview")
+    ui.click(page, "#outbox .queued:nth-child(3) .queue-effort")
+    assert page.eval("document.querySelector('.pop [aria-checked=true]').textContent") == "medium"
+    ui.click(page, ".pop button:first-of-type")
+    page.wait_for(f"{levels}[1] === 'Low'")
+    page.eval("setEffort('xhigh')")
+    reload_session(page, queued_session.dir.name)
+    page.wait_for("view.waiting.length === 3")
+    assert page.eval(levels) == ["Medium", "Low"]
+    assert page.eval("effortNow()") == "xhigh"
+    ui.click(page, ".queue-more")
+    ui.click(page, "#outbox .queued:nth-child(2) .link")
+    page.wait_for("view.waiting.length === 2")
+    assert page.eval(levels) == ["Low"]
+
+
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+def test_queue_effort_arrow_follows_the_menu_and_a_second_click_closes_it(page, queued_session, motion):
+    page.call("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-motion", "value": motion}]})
+    queue_text(page, "review")
+    button = "#outbox .queue-effort"
+    arrow = f"document.querySelector('{button} svg')"
+    hover(page, "#outbox .queue-preview")
+    ui.click(page, button)
+    page.wait_for(f"new DOMMatrix(getComputedStyle({arrow}).transform).a === -1")
+    assert page.eval(f"getComputedStyle({arrow}).transitionDuration === '0s'") == (motion == "reduce")
+    ui.click(page, button + " svg")
+    assert page.eval("!document.querySelector('.pop') && document.activeElement.matches('.queue-effort')")
+    page.wait_for(f"getComputedStyle({arrow}).transform === 'none'")
+
+
+def test_queue_effort_keyboard_preserves_expanded_text_and_closes_on_withdrawal(page, queued_session):
+    page.set_viewport(375, 750)
+    queue_text(page, "修复 🐛 " * 80)
+    ui.click(page, "#outbox summary")
+    page.eval("document.querySelector('#outbox .queue-effort').focus()")
+    ui.key(page, "Enter")
+    page.wait_for("document.activeElement.matches('.pop')")
+    ui.key(page, "Home")
+    ui.key(page, "Enter")
+    page.wait_for("document.querySelector('#outbox .queue-effort').textContent === 'Low'")
+    assert page.eval("document.activeElement.matches('.queue-effort') && !!$('outbox').querySelector('details[open]')")
+    assert page.eval("$('outbox').scrollWidth <= $('outbox').clientWidth")
+    ui.key(page, "Enter")
+    page.wait_for("document.activeElement.matches('.pop')")
+    queued_session.unqueue("", queued_session.waiting[0]["id"])
+    page.wait_for("$('outbox').hidden && !document.querySelector('.pop')")
+    assert page.eval("document.activeElement === input")
+
+
+def test_queue_effort_tracks_the_model_and_closes_when_its_row_scrolls_away(page, queued_session, monkeypatch):
+    monkeypatch.setattr("freehand.modelmetadata.bundled_efforts",
+                        lambda: {"api.openai.com": {"limited": "low high", "fixed": ""}})
+    page.set_viewport(390, 600)
+    page.eval("applyTheme('light'); setEffort('xhigh')")
+    for i in range(12):
+        queued_session.send(f"Question {i}", mode="queue")
+    page.wait_for("view.waiting.length === 12")
+    ui.click(page, ".queue-more")
+    hover(page, "#outbox .queue-preview")
+    ui.click(page, "#outbox .queue-effort")
+    page.wait_for("document.activeElement.matches('.pop')")
+    page.eval("$('outbox').scrollTop = $('outbox').scrollHeight")
+    page.wait_for("$('outbox').scrollTop > 0 && !document.querySelector('.pop')")
+    page.eval("chooseModel('limited')")
+    queued_session.send("On the other model", mode="queue")
+    page.wait_for("view.waiting.length === 13")
+    assert page.eval("document.querySelector('#outbox .queue-effort').textContent") == "Extra high"
+    assert page.eval("[...document.querySelectorAll('.queue-model:not(.same)')].map(n => n.title)") == ["limited"]
+    assert page.eval("Boolean(document.querySelector('#outbox .queued:last-child .queue-model'))")
+    page.eval("document.querySelector('#outbox .queued:last-child details').open = true; "
+              "$('outbox').scrollTop = $('outbox').scrollHeight")
+    ui.click(page, "#outbox .queued:last-child .queue-effort")
+    assert page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)") == ["low", "high"]
+    page.set_viewport(900, 700)
+    page.wait_for("!document.querySelector('.pop')")
+    page.eval("chooseModel('fixed')")
+    queued_session.send("No effort to choose", mode="queue")
+    page.wait_for("view.waiting.length === 14")
+    assert page.eval("!document.querySelector('#outbox .queued:last-child .queue-effort')")
+
+
+def test_rejected_effort_edit_keeps_the_queued_image_and_draft(page, queued_session, monkeypatch):
+    from freehand.control import ControlError
+
+    def reject(queue_id, effort):
+        raise ControlError("Cannot change this message.")
+
+    monkeypatch.setattr(queued_session, "set_queue_effort", reject)
+    page.eval("setEffort('medium')")
+    queued_session.send("", [("shot.png", b"\x89PNG\r\n\x1a\nimage")], mode="queue")
+    page.wait_for("!!document.querySelector('#outbox .queue-effort')")
+    page.eval("input.value = 'new draft'")
+    ui.click(page, "#outbox .queue-effort")
+    ui.click(page, ".pop button:first-of-type")
+    page.wait_for("$('notice').textContent.includes('Cannot change this message.')")
+    assert page.eval("document.querySelector('#outbox .queue-effort').textContent") == "Medium"
+    assert page.eval("input.value === 'new draft' && !!document.querySelector('#outbox img')")
+    assert queued_session.waiting[0]["reasoning_effort"] == "medium"
+def test_outbox_previews_the_next_delivery_and_preserves_expanded_rows(page, queued_session):
+    controller = queued_session
+    for text, mode in [("later", "queue"), ("next", "steer"), ("last", "queue")]:
+        controller.send(text, mode=mode)
+    page.wait_for("view.waiting.length === 3")
+    visible = "[...$('outbox').children].filter(n => n.checkVisibility()).map(n => n.dataset.text)"
+    toggle = "document.querySelector('#outbox .queue-more')"
+    assert page.eval(visible) == ["next"]
+    assert page.eval(f"{toggle}.innerText") == "2 more"
+    assert page.eval(f"{toggle}.getAttribute('aria-expanded')") == "false"
+    page.set_viewport(320, 680)
+    assert page.eval("$('outbox').scrollWidth <= $('outbox').clientWidth")
+    page.eval(f"{toggle}.focus()")
+    ui.key(page, "Enter")
+    assert page.eval(visible) == ["next", "later", "last"]
+    assert page.eval(f"{toggle}.getAttribute('aria-expanded')") == "true"
+    ui.click(page, "#outbox .queued:nth-child(2) summary")
+    page.eval("setState({...view.state})")
+    assert page.eval("document.activeElement === $('outbox').children[1].querySelector('summary')")
+    assert page.eval("$('outbox').children[1].querySelector('details').open")
+    ui.click(page, "#outbox .queue-more")
+    assert page.eval(visible) == ["next"]
+    controller.agent.take_pending()
+    controller.observe("delivered", {"text": "next"})
+    page.wait_for("view.waiting.length === 2")
+    assert page.eval(visible) == ["later"]
+    assert page.eval(f"{toggle}.innerText") == "1 more"
+    ui.click(page, "#outbox .queue-more")
+    ui.click(page, "#outbox .queued:last-child .link")
+    page.wait_for("view.waiting.length === 1 && input.value === 'last'")
+    assert page.eval(visible) == ["later"]
+    assert not page.eval(f"Boolean({toggle})")
+    controller.send("another", mode="queue")
+    page.wait_for("view.waiting.length === 2")
+    assert page.eval(visible) == ["later"]
+
+
+def test_outbox_translates_controls_but_not_queued_text(page, queued_session):
+    queued_session.send("Show less", mode="queue")
+    queued_session.send("Up next", mode="queue")
+    page.wait_for("view.waiting.length === 2")
+    page.eval("freehandLanguage('ru')")
+    assert page.eval("document.querySelector('#outbox .queue-more').innerText") == "Ещё 1"
+    assert page.eval("document.querySelector('#outbox .queue-preview').innerText") == "Show less"
+    page.eval("freehandLanguage('zh')")
+    assert page.eval("document.querySelector('#outbox .queue-more').innerText") == "还有 1 条"
+    assert page.eval("document.querySelector('#outbox .queue-preview').innerText") == "Show less"
+    ui.click(page, "#outbox .queue-more")
+    page.wait_for("document.querySelector('#outbox .queue-more').innerText === '收起'")
+    ui.click(page, "#outbox .queued:last-child summary")
+    assert page.eval("document.querySelector('#outbox .queued:last-child .queue-body').innerText") == "Up next"
+
+
 def test_pending_message_stays_below_streaming_work_and_expands_full_text(page, queued_session):
     text = "A further question:\n\nSecond paragraph, including <script>literal text</script>.\nLast line."
     queue_text(page, text)
@@ -348,9 +727,10 @@ def test_pending_message_stays_below_streaming_work_and_expands_full_text(page, 
     assert page.eval("!originalWaiting.querySelector('details').open")
     assert page.eval("getComputedStyle($('outbox')).borderTopWidth") == "0px"
     assert page.eval("getComputedStyle($('outbox')).backgroundColor") == "rgba(0, 0, 0, 0)"
-    assert page.eval("!originalWaiting.querySelector('.queue-label')")
+    assert page.eval("originalWaiting.querySelector('.queue-lead').innerText") == "Up next"
+    assert page.eval("originalWaiting.querySelector('.link').getAttribute('aria-label')") == "Take back"
     assert page.eval("originalWaiting.querySelector('.queue-preview').checkVisibility()")
-    # The larger chevron once set the row's baseline, pushing "take back" below the preview text.
+    # Keep the preview and take-back arrow centered on the same line.
     middles = page.eval("[originalWaiting.querySelector('.queue-preview'), originalWaiting.querySelector('.link'),"
                         " originalWaiting.querySelector('summary')]"
                         ".map(n => { const r = n.getBoundingClientRect(); return r.top + r.height / 2; })")
@@ -374,6 +754,66 @@ def test_pending_message_stays_below_streaming_work_and_expands_full_text(page, 
     assert page.eval("!originalWaiting.querySelector('.queue-body').checkVisibility()")
 
 
+@pytest.mark.parametrize("remote, local", [("edited", None), ("", None), ("edited", "typing here")])
+def test_reopening_a_chat_picks_up_another_tabs_draft_without_replacing_input(page, remote, local):
+    first, second = timeline.long_session(1), timeline.long_session(2)
+    page.eval(f"openSession('{first}').then(() => true)")
+    assert page.eval("setInput('initial'); grow(); saveDrafts(); freehandStorage.flush()")
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{first}'); void 0", "userGesture": True})
+    page.wait_for("other.document.querySelector('#input')?.value === 'initial'")
+    if local:
+        page.eval(f"setInput({json.dumps(local)}); grow(); clearTimeout(draftTimer)")
+    assert page.eval(f"other.setInput({json.dumps(remote)}); other.grow(); other.saveDrafts(); "
+                     "other.freehandStorage.flush()")
+    page.wait_for(f"(JSON.parse(localStorage.getItem('freehand.drafts'))['{first}'] || '') === {json.dumps(remote)}")
+    assert page.eval("input.value") == (local or "initial")
+    page.eval("other.close()")
+    page.eval(f"openSession('{second}').then(() => true)")
+    page.eval(f"openSession('{first}').then(() => true)")
+    assert page.eval("input.value") == (local or remote)
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    assert json.loads(workbench_state.read()["freehand.drafts"]).get(first, "") == (local or remote)
+
+
+@pytest.mark.parametrize("change", ["replace", "remove", "attachments-only"])
+def test_reopening_a_chat_picks_up_the_other_tabs_files_and_images_with_its_text(page, change):
+    first, second = timeline.long_session(1), timeline.long_session(2)
+    page.eval(f"openSession('{first}').then(() => true)")
+
+    def attach_pair(tab, name):
+        page.eval(f"document.createElement('canvas').toBlob(blob => {tab}.attach(["
+                  f"new File(['{name} contents'], '{name}.txt', {{type:'text/plain'}}), "
+                  f"new File([blob], '{name}.png', {{type:'image/png'}})]))")
+        page.wait_for(f"{tab}.document.querySelector('#thumbs .file')?.textContent.includes('{name}.txt') && "
+                      f"{tab}.document.querySelector('#thumbs img')?.alt === '{name}.png'")
+
+    def composer():
+        return page.eval("[input.value, view.files.map(f => [f.name, f.text]), view.images.map(i => i.name)]")
+
+    page.eval("setInput('old'); grow()")
+    attach_pair("window", "old")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{first}'); void 0", "userGesture": True})
+    page.wait_for("other.document.querySelector('#input')?.value === 'old' && "
+                  "other.document.querySelector('#thumbs img')?.alt === 'old.png'")
+    page.eval("other.document.querySelector('#thumbs .file button').click(); "
+              "other.document.querySelector('#thumbs .image-remove').click()")
+    if change != "attachments-only":
+        page.eval("other.setInput('new'); other.grow()")
+    if change != "remove":
+        attach_pair("other", "new")
+    assert page.eval("other.saveDrafts(); other.freehandStorage.flush()")
+    for key, name in [("draftFiles", "new.txt"), ("draftImages", "new.png")]:
+        expected = "undefined" if change == "remove" else json.dumps(name)
+        page.wait_for(f"JSON.parse(localStorage.getItem('freehand.{key}'))['{first}']?.[0]?.name === {expected}")
+    assert composer() == ["old", [["old.txt", "old contents"]], ["old.png"]]
+    page.eval("other.close()")
+    page.eval(f"openSession('{second}').then(() => true)")
+    page.eval(f"openSession('{first}').then(() => true)")
+    text = "old" if change == "attachments-only" else "new"
+    assert composer() == ([text, [], []] if change == "remove" else [text, [["new.txt", "new contents"]], ["new.png"]])
+
+
 def test_switching_conversations_and_reloading_restores_authoritative_queue(page, queued_session):
     controller = queued_session
     text = "Keep waiting\nThis full message must survive navigation."
@@ -391,6 +831,153 @@ def test_switching_conversations_and_reloading_restores_authoritative_queue(page
     assert page.eval("view.waiting[0].dataset.id") == queue_id
     ui.click(page, "#outbox summary")
     assert page.eval("document.querySelector('#outbox .queue-body').textContent") == text
+
+
+@pytest.mark.parametrize("switch", [False, True])
+@pytest.mark.parametrize("newer", ["", "newer draft", "file", "image", "reading"])
+def test_a_failed_shell_command_returns_only_to_its_own_chat(page, tmp_path, switch, newer):
+    session.set_trust(tmp_path, True)
+    first, other = [page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2)]
+    page.eval(f"openSession('{first}').then(() => true)")
+    page.eval("window.originalApi = api; api = (path, body) => path.endsWith('/shell') "
+              "? new Promise((resolve, reject) => window.failShell = reject) : originalApi(path, body)")
+    page.eval("setInput('!!echo fixture'); grow(); window.sent = send(); void 0")
+    page.wait_for("Boolean(window.failShell) && !input.value")
+    if newer == "image":
+        page.eval("document.createElement('canvas').toBlob(blob => "
+                  "attach([new File([blob], 'shot.png', {type:'image/png'})]))")
+        page.wait_for("view.images.length === 1")
+    elif newer in ("file", "reading"):
+        page.eval("const file = new File(['notes'], 'doc.txt', {type:'text/plain'}); "
+                  "file.text = () => new Promise(resolve => window.finishRead = resolve); attach([file])")
+        if newer == "file":
+            page.eval("finishRead('notes')")
+            page.wait_for("view.files.length === 1")
+    elif newer:
+        page.eval(f"setInput('{newer}'); grow()")
+    if switch:
+        page.eval(f"openSession('{other}').then(() => true)")
+    page.eval("failShell(Error('Not started')); sent.then(() => true)")
+    if newer == "reading":
+        page.eval("finishRead('notes')")
+        page.wait_for("!attachmentReads.length")
+    expected = {"": "!!echo fixture", "newer draft": "newer draft"}.get(newer, "")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    saved = json.loads(workbench_state.read().get("freehand.drafts", "{}"))
+    assert saved.get(first, "") == expected and other not in saved
+    if switch:
+        assert page.eval("[input.value, view.files.length, view.images.length]") == ["", 0, 0]
+        page.eval(f"openSession('{first}').then(() => true)")
+    assert page.eval("input.value") == expected
+    assert page.eval("view.files.map(f => f.name)") == (["doc.txt"] if newer in ("file", "reading") else [])
+    assert page.eval("view.images.map(i => i.name)") == (["shot.png"] if newer == "image" else [])
+
+
+def reload_session(page, sid):
+    start = page.eval("performance.timeOrigin")
+    page.call("Page.reload")
+    page.wait_for(f"performance.timeOrigin !== {start} && typeof view !== 'undefined' && "
+                  f"view.session === '{sid}' && view.stream?.readyState === 1")
+
+
+@pytest.mark.parametrize("reload_away", [False, True], ids=["switch", "reload-other-chat"])
+def test_failed_followup_returns_to_its_own_draft_after_switch(page, queued_session, monkeypatch, reload_away):
+    controller = queued_session
+    monkeypatch.setattr(controller, "turn", lambda text, images: False)
+    sid = controller.dir.name
+    png = page.eval("document.createElement('canvas').toDataURL().split(',')[1]")
+    page.eval(f"view.images = [{{name:'shot.png',data:'{png}',url:'data:image/png;base64,{png}'}}]")
+    queue_text(page, "first")
+    queue_text(page, "second")
+    page.eval("setInput('newer draft'); grow()")
+    other = page.eval("api('/api/sessions', {}).then(made => made.id)")
+    page.eval(f"openSession('{other}').then(() => true)")
+    page.eval("setInput('unrelated'); grow(); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    controller.work("initial request", [])
+    if reload_away:
+        reload_session(page, other)
+    assert page.eval("input.value") == "unrelated"
+    assert page.eval("view.images.length") == 0
+    page.eval(f"openSession('{sid}').then(() => true)")
+    expected = "first\n\nsecond\n\nnewer draft"
+    assert page.eval("input.value") == expected
+    assert page.eval("view.images.map(i => [i.name, i.data])") == [["shot.png", png]]
+    assert page.eval("!view.waiting.length && $('outbox').hidden")
+    assert page.eval("freehandStorage.flush()")
+    reload_session(page, sid)
+    assert page.eval("input.value") == expected
+    assert page.eval("view.images.map(i => i.name)") == ["shot.png"]
+
+
+def test_reopening_before_a_returned_draft_syncs_does_not_duplicate_it(page, queued_session, monkeypatch):
+    controller = queued_session
+    monkeypatch.setattr(controller, "turn", lambda text, images: False)
+    sid = controller.dir.name
+    queue_text(page, "later")
+    page.eval("window.realFetch = fetch; fetch = (path, opts) => path === '/api/workbench/state' "
+              "? Promise.reject(new TypeError('Offline')) : realFetch(path, opts)")
+    controller.work("initial request", [])
+    page.wait_for("input.value === 'later' && freehandStorage.error")
+    page.eval("clearSession()")
+    page.eval(f"openSession('{sid}').then(() => true)")
+    assert page.eval("input.value") == "later"
+    page.eval("fetch = realFetch; setInput('edited'); grow(); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    reload_session(page, sid)
+    assert page.eval("input.value") == "edited"
+
+
+def test_other_tab_restores_return_once_before_first_save_completes(page, queued_session, monkeypatch):
+    controller = queued_session
+    monkeypatch.setattr(controller, "turn", lambda text, images: False)
+    sid = controller.dir.name
+    other = page.eval("api('/api/sessions', {}).then(made => made.id)")
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{other}'); void 0", "userGesture": True})
+    page.wait_for("other.document.readyState === 'complete' && Boolean(other.freehandStorage) && "
+                  f"other.localStorage.getItem('freehand.lastSession') === {json.dumps(json.dumps(other))}")
+    png = page.eval("document.createElement('canvas').toDataURL().split(',')[1]")
+    page.eval(f"view.images = [{{name:'shot.png',data:'{png}',url:'data:image/png;base64,{png}'}}]")
+    queue_text(page, "follow up")
+    page.eval("setInput('follow up'); grow(); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    page.eval("window.realFetch = fetch; fetch = (path, opts) => path === '/api/workbench/state' "
+              "? new Promise(resolve => { window.resumeSave = () => resolve(realFetch(path, opts)); }) "
+              ": realFetch(path, opts)")
+    controller.work("initial request", [])
+    expected = json.dumps("follow up\n\nfollow up")
+    page.wait_for(f"input.value === {expected} && !!window.resumeSave")
+    page.wait_for(f"JSON.parse(other.localStorage.getItem('freehand.drafts') || '{{}}')['{sid}'] === {expected}")
+    page.eval(f"other.openSession('{sid}').then(() => true)")
+    assert page.eval("other.freehandStorage.flush()")
+    assert page.eval(f"other.document.querySelector('#input').value === {expected}")
+    assert page.eval("other.document.querySelectorAll('#thumbs img').length") == 1
+    # The first tab may close without ever completing its save. The second receipt must stand alone.
+    saved = workbench_state.read()
+    assert json.loads(saved["freehand.drafts"])[sid] == json.loads(expected)
+    assert [im["name"] for im in json.loads(saved["freehand.draftImages"])[sid]] == ["shot.png"]
+    assert not controller.pending_returns
+    page.eval("other.close(); fetch = realFetch; resumeSave(); true")
+    assert page.eval("freehandStorage.flush()")
+    reload_session(page, sid)
+    assert page.eval(f"input.value === {expected}")
+    assert page.eval("view.images.map(i => i.name)") == ["shot.png"]
+
+
+def test_reload_after_failed_draft_save_preserves_identical_text_once_each(page, queued_session, monkeypatch):
+    controller = queued_session
+    monkeypatch.setattr(controller, "turn", lambda text, images: False)
+    sid = controller.dir.name
+    queue_text(page, "same")
+    assert page.eval("freehandStorage.flush()")
+    page.eval("window.realFetch = fetch; fetch = (path, opts) => path === '/api/workbench/state' "
+              "? Promise.reject(new TypeError('Offline')) : realFetch(path, opts)")
+    page.eval("setInput('same'); grow()")
+    controller.work("initial request", [])
+    expected = "same\n\nsame"
+    page.wait_for(f"input.value === {json.dumps(expected)} && freehandStorage.error")
+    reload_session(page, sid)
+    assert page.eval("input.value") == expected
 
 
 def test_restored_queue_can_take_back_exact_duplicate_with_files_and_images(page, queued_session, tmp_path):
@@ -419,6 +1006,26 @@ def test_restored_queue_can_take_back_exact_duplicate_with_files_and_images(page
     assert not (controller.dir / "images").exists()
     assert controller.state()["queued_messages"][0]["id"] == second_id
     assert len(controller.deferred) == 1
+
+
+def test_failed_turn_restores_steer_and_image_before_a_newer_draft(page, queued_session, monkeypatch):
+    controller = queued_session
+    monkeypatch.setattr(controller, "turn", lambda text, images: False)
+    png = page.eval("document.createElement('canvas').toDataURL().split(',')[1]")
+    page.eval(f"view.images = [{{name:'shot.png',data:'{png}',url:'data:image/png;base64,{png}'}}]; "
+              "input.value='correction'; send('steer').then(() => true)")
+    page.wait_for("view.waiting.length === 1")
+    page.eval("setInput('new draft'); grow()")
+    controller.work("initial request", [])
+    page.wait_for("!view.state.busy && !view.waiting.length")
+    assert page.eval("input.value") == "correction\n\nnew draft"
+    assert page.eval("view.images.map(i => [i.name, i.data])") == [["shot.png", png]]
+    page.wait_for("JSON.parse(localStorage.getItem('freehand.draftImages') || '{}')[view.session]?.length === 1")
+    assert page.eval("freehandStorage.flush()")
+    page.navigate(page.eval("location.href"))
+    page.wait_for(f"view.session === '{controller.dir.name}' && view.stream?.readyState === 1")
+    assert page.eval("input.value") == "correction\n\nnew draft"
+    assert page.eval("view.images.map(i => [i.name, i.data])") == [["shot.png", png]]
 
 
 def test_delivery_does_not_remove_identical_deferred_followup_or_resurrect_it(page, queued_session):
@@ -481,6 +1088,52 @@ def test_withdrawal_during_navigation_restores_the_original_conversation_draft(p
         assert not controller.deferred
     finally:
         page.eval("api=originalWithdrawalApi")
+
+
+@pytest.mark.parametrize("literal, switch", [(" /new", False), (" /model", False), (" /new", True)])
+@pytest.mark.parametrize("recall", [False, True], ids=["direct", "history"])
+def test_failed_literal_slash_message_retries_as_text(page, literal, switch, recall):
+    # Session messages come before browser history, where the failed attempt is stored.
+    first = timeline.long_session(0 if recall else 1)
+    other = timeline.long_session(2) if switch else None
+    page.eval(f"openSession('{first}').then(() => true)")
+    page.eval("window.originalApi = api; window.requests = []; api = async (path, body) => { "
+              "if (!path.endsWith('/message')) return originalApi(path, body); requests.push(body.text); "
+              "if (requests.length === 1) await new Promise((ok, fail) => window.rejectSend = fail); "
+              "return {result:'sent'}; }")
+    page.eval(f"setInput({json.dumps(literal)}); grow(); input.focus()")
+    ui.key(page, "Enter")
+    page.wait_for("Boolean(window.rejectSend)")
+    if switch:
+        page.eval(f"openSession('{other}').then(() => true)")
+    page.eval("rejectSend(Error('Not sent'))")
+    page.wait_for("!view.sending")
+    if switch:
+        assert page.eval("input.value") == ""
+        page.eval(f"openSession('{first}').then(() => true)")
+    assert page.eval("input.value") == literal
+    page.eval("input.focus()")
+    if recall:
+        page.eval("input.setSelectionRange(0, 0)")
+        ui.key(page, "ArrowUp")
+        assert page.eval("backlog.at") == 0
+        assert page.eval("input.value") == literal
+    ui.key(page, "Enter")
+    page.wait_for("requests.length === 2")
+    assert page.eval("requests") == [literal.strip()] * 2
+    assert page.eval("view.session") == first
+
+
+def test_a_message_sent_with_outer_spaces_appears_once_in_the_input_history(page):
+    page.eval(f"openSession('{timeline.long_session(1)}').then(() => true)")
+    page.eval("window.originalApi = api; api = async (path, body) => path.endsWith('/message') "
+              "? {result: 'sent'} : originalApi(path, body)")
+    page.eval("setInput(' hello '); grow(); input.focus()")
+    ui.key(page, "Enter")
+    page.wait_for("!view.sending && input.value === ''")
+    page.eval("view.sent.push('hello')")                # as the service echoes it
+    assert page.eval("(() => { const browse = {list: []}; appendSent(browse, view.sent); "
+                     "return browse.list.filter(t => t.trim() === 'hello'); })()") == ["hello"]
 
 
 @pytest.mark.parametrize("switch", [False, True], ids=["same-chat", "other-chat"])

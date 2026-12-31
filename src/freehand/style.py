@@ -1,7 +1,8 @@
 """Colours for the terminal, shared by the scrollback (rich) and the input area (prompt_toolkit).
 
 Two palettes: dark (the default) and light. `"theme": "light"` in ~/.freehand/config.json (or /theme) picks one;
-without a setting the terminal is asked for its background colour (OSC 11), and COLORFGBG is the fallback.
+In auto mode the interactive prompt asks the terminal for its background colour (OSC 11), and COLORFGBG is
+the fallback until a report arrives.
 
 The roles follow the logo (logo/script-f-sunset), sparingly: its sunset spectrum is drawn once, on the f in the
 welcome; what a person acts on, the context bar and the working dot are violet; the shell's `$` and `!` are pink;
@@ -11,8 +12,6 @@ from __future__ import annotations
 
 import os
 import re
-import sys
-import time
 
 import rich._wrap
 from rich.style import Style
@@ -47,54 +46,26 @@ def _with_spectrum(roles: dict[str, str], stops: str) -> dict[str, str]:
 
 PALETTES: dict[str, dict[str, str]] = {
     "dark": _with_spectrum({
-        "accent": "#A48BFF", "text": "#F5F5F2", "dim": "#9C9CA1", "rule": "#55555C", "ok": "#5CC98B",
+        "accent": "#A48BFF", "link": "#0096AF", "link256": "#00AFD7", "text": "#F5F5F2", "dim": "#9C9CA1",
+        "rule": "#55555C", "ok": "#5CC98B",
         "err": "#FF6B6B", "warn": "#F2B84B", "code": "#8FB6FF", "shell": "#FF4D8D", "str": "#9AD9AE", "num": "#EDC27A",
         "add_bg": "#14361F", "del_bg": "#451A20", "add": "#7EE2A8", "del": "#FFA8B4", "band": "#26262B",
     }, "#FFC42E #FF8A2A #FF4A4A #FF4D8D #D43DD0 #7A4DFF #3A78FF #22C3F3"),
     # on paper the stops are a little deeper, so that a thin stroke in the lightest of them does not vanish
     "light": _with_spectrum({
-        "accent": "#6B3FF2", "text": "#0B0B0C", "dim": "#66666B", "rule": "#B4B4AE", "ok": "#1A7F37",
+        "accent": "#6B3FF2", "link": "#007387", "link256": "#005F87", "text": "#0B0B0C", "dim": "#66666B",
+        "rule": "#B4B4AE", "ok": "#1A7F37",
         "err": "#CF222E", "warn": "#8F5F00", "code": "#2A5FD1", "shell": "#D92A5E", "str": "#22723F", "num": "#8A5300",
         "add_bg": "#DCF3E0", "del_bg": "#FBE2E0", "add": "#1A7F37", "del": "#CF222E", "band": "#E9E9E4",
     }, "#D49400 #E86A0C #EC3B3B #EC3A7C #C232BE #6B3FF2 #2F6BF0 #0FA3D6"),
 }
 
 
-_asked: list[str | None] = []
-
-
-def ask_background(timeout: float = 0.2) -> str | None:
-    """Ask the terminal for its background colour (OSC 11): "dark", "light", or None when it does not answer."""
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return None
-    try:
-        import select
-        import termios
-        import tty
-        fd = sys.stdin.fileno()
-        old = termios.tcgetattr(fd)
-    except Exception:  # noqa: BLE001
-        return None
-    reply = b""
-    try:
-        tty.setcbreak(fd)
-        sys.stdout.write("\x1b]11;?\x1b\\")
-        sys.stdout.flush()
-        end = time.monotonic() + timeout
-        while time.monotonic() < end and not (reply.endswith(b"\x07") or reply.endswith(b"\x1b\\")):
-            if not select.select([fd], [], [], max(0.0, end - time.monotonic()))[0]:
-                break
-            reply += os.read(fd, 64)
-    except Exception:  # noqa: BLE001
-        return None
-    finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, old)
-    m = re.search(rb"rgb:[0-9a-fA-F]+/[0-9a-fA-F]+/[0-9a-fA-F]+", reply)
-    return background_theme(m.group().decode("ascii")) if m else None
+terminal_background: str | None = None
 
 
 def background_theme(reply: str) -> str | None:
-    """Decode an OSC 11 RGB reply, whether read at startup or through the interactive input parser."""
+    """Decode an OSC 11 RGB reply."""
     m = re.fullmatch(r"(?:\x1b\]11;)?rgb:([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})"
                      r"(?:\x07|\x1b\\)?", reply)
     if not m:
@@ -107,19 +78,32 @@ THEMES = ("auto", *PALETTES)
 
 
 def detect(setting: str | None = None) -> str:
-    """The palette for *setting*: dark or light as named, else ("auto", or none) by the terminal's background."""
+    """Choose a palette without taking input away from a picker or prompt."""
     if setting in PALETTES:
         return str(setting)
-    if not _asked:
-        _asked.append(ask_background())
-    if _asked[0]:
-        return str(_asked[0])
+    if terminal_background is not None:
+        return terminal_background
     fgbg = os.environ.get("COLORFGBG", "")
     try:
         background = int(fgbg.split(";")[-1])
     except ValueError:
         return "dark"
     return "light" if background in (7, 15) else "dark"
+
+
+def colour_depth() -> "object | None":
+    """Every colour as the palette has it, when the terminal says it draws them all (COLORTERM). prompt_toolkit
+    assumes 256 otherwise and takes the nearest, which can be a darker one. Its own PROMPT_TOOLKIT_COLOR_DEPTH and
+    NO_COLOR are obeyed first."""
+    from prompt_toolkit.output import ColorDepth
+    named = os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")
+    return ColorDepth.from_env() or (ColorDepth.TRUE_COLOR if named else None)
+
+
+def true_colour() -> bool:
+    """Whether a palette colour reaches the screen as it is: rich reads COLORTERM too, the full screen colour_depth."""
+    from prompt_toolkit.output import ColorDepth
+    return colour_depth() is ColorDepth.TRUE_COLOR and os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")
 
 
 def rich_theme(p: dict[str, str]) -> Theme:
@@ -131,7 +115,9 @@ def rich_theme(p: dict[str, str]) -> Theme:
         "diff.del.sign": f"{p['del']} on {p['del_bg']}", "diff.hunk": p["accent"], "diff.file": "bold",
         "markdown.code": p["code"], "markdown.code_block": "none", "markdown.h1": "bold italic underline",
         "markdown.h2": "bold", "markdown.h3": "bold", "markdown.h4": "bold", "markdown.h5": "bold", "markdown.h6": "bold",
-        "markdown.link": f"underline {p['accent']}", "markdown.link_url": p["dim"], "markdown.block_quote": f"italic {p['dim']}",
+        # a link has the colour the browser interface gives one, not the accent: it is part of the text
+        "markdown.link": f"underline {p['link' if true_colour() else 'link256']}", "markdown.link_url": p["dim"],
+        "markdown.block_quote": f"italic {p['dim']}",
         "markdown.item.bullet": "none", "markdown.item.number": "none", "markdown.hr": p["rule"],
         "markdown.table.border": p["rule"], "markdown.table.header": "bold",
     })

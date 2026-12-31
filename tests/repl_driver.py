@@ -61,6 +61,14 @@ class Driver:
         wait_until(lambda: not self.app.busy and not (self.app.worker and self.app.worker.is_alive()), timeout, "idle")
         wait_until(lambda: self.app.prompt.app.is_running, timeout, "the prompt to return")
 
+    def require_checkpoint(self):
+        """Report a skipped snapshot before waiting for a file action that will never appear."""
+        records = self.app.messages()
+        if not records or not records[-1].get("commit"):
+            reason = self.app.snaps.disabled or "The last turn has no file checkpoint"
+            self.quit()
+            raise AssertionError(reason)
+
     def quit(self):
         self.send("\x04")
         self.thread.join(20)
