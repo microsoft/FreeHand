@@ -8,6 +8,7 @@ import threading
 import pytest
 
 from browser_ui import key
+from fakes import FakeResponses, say
 from freehand import session
 from freehand.control import Controller
 from test_web_images import assert_fitted
@@ -133,3 +134,30 @@ def test_failed_image_fallback_stays_stable_during_streaming(page, reply_images)
     page.eval("show({type: 'block_end'})")
     assert page.eval("log.querySelector('.say code') === fallback")
     assert reply_images == ["missing.png"]
+
+
+def test_streamed_image_survives_source_deletion_and_path_reuse(page, tmp_path):
+    text = f"![Chart]({IMAGE})"
+    srv = FakeResponses([[say(text)], [say(text)]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(tmp_path, True)
+        source = tmp_path / IMAGE
+        source.write_bytes(base64.b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="))
+        page.eval("api('/api/sessions', {}).then(made => openSession(made.id)).then(() => true)")
+        page.wait_for("Boolean(view.session && view.state)")
+        page.eval("api(`/api/sessions/${view.session}/message`, {text: 'Show the chart'})")
+        page.wait_for("!view.state?.busy && log.querySelector('img.md-img')?.naturalWidth === 1")
+        source.unlink()
+        page.eval("window.beforeReload = 1; location.reload()")
+        page.wait_for("!window.beforeReload && typeof view !== 'undefined' && Boolean(view.session && view.state)")
+        page.wait_for("Boolean(log.querySelector('.md-img-error') || log.querySelector('img.md-img')?.naturalWidth)")
+        assert page.eval("log.querySelector('img.md-img')?.naturalWidth === 1")
+
+        # A new reply may reuse the exact same path for a different chart.
+        source.write_bytes(base64.b64decode("R0lGODlhAgABAIAAAAAAAP///ywAAAAAAgABAAACAgQKADs="))
+        page.eval("api(`/api/sessions/${view.session}/message`, {text: 'Update the chart'})")
+        page.wait_for("[...log.querySelectorAll('img.md-img')].filter(img => img.naturalWidth).length === 2")
+        assert page.eval("[...log.querySelectorAll('img.md-img')].map(img => img.naturalWidth)") == [1, 2]
+    finally:
+        srv.close()

@@ -13,10 +13,13 @@ from __future__ import annotations
 
 import json
 import re
+from string import digits
 import threading
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
+
+from freehand.runtime import osutil
 
 BUNDLED = Path(__file__).with_name("model-icons.json")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}$")
@@ -78,7 +81,10 @@ def index() -> dict[str, Any]:
     with _lock:
         if _index is None:
             try:
-                _index = json.loads(BUNDLED.read_text(encoding="utf-8"))
+                _index = json.loads(osutil.read_text(BUNDLED))
+            except PermissionError:
+                # A busy Windows installation is not evidence that the catalog is empty for this service's lifetime.
+                return {}
             except (OSError, ValueError):
                 _index = {}
         return _index
@@ -88,7 +94,7 @@ def _brand(word: str, icons: set[str], loose: bool = False) -> str:
     """The icon of a family or maker word: "qwen3" is qwen, "x-ai" xai, "mistralai" mistral, "meta-llama" meta;
     *loose*, for a maker, also an icon named after it ("xiaomi" is xiaomimimo)."""
     word = norm(word)
-    tries = [word, re.sub(r"\d+$", "", word), word.replace("-", ""), word.split("-")[0]]
+    tries = [word, word.rstrip(digits), word.replace("-", ""), word.split("-")[0]]
     tries += [t[:-2] for t in tries if t.endswith("ai") and len(t) > 4]
     for t in dict.fromkeys(t for t in tries if t):
         if t + "-color" in icons:
@@ -126,7 +132,7 @@ def icon_for(model: str, data: dict[str, Any] | None = None) -> str:
             found_at, maker, family = i, families[fam], fam
             break
     heads = set(data.get("heads") or [])
-    named = [w for w in words if re.sub(r"\d+$", "", w) in heads]
+    named = [w for w in words if w.rstrip(digits) in heads]
     if found_at < 0:
         # neither knows it (or there is no catalog): a word of the name that is a brand, a family's first
         for w in (*named, *words):

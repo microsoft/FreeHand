@@ -47,18 +47,30 @@ modifications](CHANGELOG.md)
 > confiance ([procédure](docs/container.md)), et lisez le [modèle de sécurité](docs/security.md).
 
 <p align="center">
-  <img src="docs/assets/readme-header-benchmarks.png" alt="Freehand face aux harnais officiels, à OpenCode, à Pi et à DeepSeek Harness, en moyenne sur cinq benchmarks avec GPT-6-astra et Claude Opus 5.5 : meilleur score moyen (63.2%), coût moyen par tâche le plus bas ($3.23) et temps moyen normalisé par tâche le plus court (31.7 minutes).">
+  <img src="docs/assets/readme-header-benchmarks.png" alt="Freehand face aux harnais officiels, à OpenCode, à Pi et à DeepSeek Harness, en moyenne sur cinq benchmarks avec GPT-6-astra et Claude Opus 5.5 : meilleur score moyen (63.2%), coût moyen par tâche le plus bas ($3.41) et temps moyen normalisé par tâche le plus court (31.7 minutes).">
 </p>
 
 ## Actualités
 
+- **[2026.12]** 🪟 **Freehand fonctionne désormais en mode natif sous Windows (préversion).** Utilisez la CLI,
+  l’interface web et l’application de bureau x64 sans WSL. [Guide d’installation](docs/windows.md).
+- **[2026.12]** ⭐ Merci à toutes celles et ceux qui ont mis une étoile à Freehand ! Retrouvez-les tous sur la [page des stargazers](https://microsoft.github.io/FreeHand/stargazers/).
 - **[2026.12]** 📄 Publication de [l'article Freehand](https://arxiv.org/abs/2612.02442) et mise en open source de `freehand-ai` sur [PyPI](https://pypi.org/project/freehand-ai/).
 
 ## Installation
 
-Plateformes prises en charge : **macOS et Linux**. La CLI et l'interface web fonctionnent aussi sous Linux dans WSL2.
-**Windows natif : bientôt disponible.** Les versions de bureau ciblent macOS (Apple Silicon et Intel) et Linux (x64) ;
-consultez [desktop/README.md](desktop/README.md) pour les détails de compilation.
+Plateformes prises en charge : **macOS, Linux et Windows (préversion)**, y compris Linux sous WSL2. Les versions
+pour ordinateur ciblent macOS (Apple Silicon et Intel), Linux x64 et Windows x64 ; voir
+[desktop/README.md](desktop/README.md).
+
+**Windows natif (préversion) :** Nécessite Freehand 0.2.0 ou une version ultérieure.
+
+- **Bureau :** [Installez l’application pour Windows x64](#windows-x64). Inutile d’installer la CLI séparément.
+- **CLI et web :** Installez [Git for Windows](https://git-scm.com/download/win) et [uv](https://docs.astral.sh/uv/).
+  Dans PowerShell, exécutez `uv tool install --python 3.12 freehand-ai`, puis `freehand doctor` pour vérifier
+  Git Bash. Pour installer à partir des sources, exécutez `.\install.ps1` à la racine du dépôt.
+
+Consultez le [guide Windows](docs/windows.md) pour les mises à jour et les limites de cette préversion.
 
 Sur macOS ou Linux :
 
@@ -66,7 +78,8 @@ Sur macOS ou Linux :
 curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
 ```
 
-Ou installez depuis [PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+) :
+Sur macOS ou Linux, vous pouvez aussi installer Freehand depuis
+[PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+) :
 
 ```bash
 pip install freehand-ai
@@ -105,6 +118,19 @@ Toutes les commandes, touches, commandes slash et paramètres sont décrits dans
 L'application de bureau est facultative : les fichiers, les modifications, Git et un terminal sont affichés à côté de
 la conversation, et elle partage ses sessions et ses paramètres avec le terminal.
 
+Connectez-vous depuis l'application ou avec `freehand login`. Pour en savoir plus, consultez
+[desktop/README.md](desktop/README.md), [docs/web-ui.md](docs/web-ui.md) et [docs/workbench.md](docs/workbench.md).
+
+#### Windows x64
+
+Installez [Git for Windows](https://git-scm.com/download/win), puis téléchargez et lancez `Freehand-Setup-*.exe` depuis
+[GitHub Releases](https://github.com/microsoft/FreeHand/releases). Ouvrez **Freehand** depuis le menu Démarrer. L’application
+inclut la CLI. L’installeur de préversion n’est pas signé : si SmartScreen le bloque, vérifiez le fichier avec
+`SHA256SUMS-desktop.txt`, puis choisissez **Informations complémentaires** et **Exécuter quand même**. Vous pouvez aussi
+[compiler l’application à partir des sources](docs/windows.md#build-the-desktop-app).
+
+#### macOS et Linux
+
 Des installeurs d'aperçu non signés (macOS Apple Silicon `.dmg`/`.zip` et Linux `.AppImage`, `.deb` et `.rpm`) sont
 disponibles sur [GitHub Releases](https://github.com/microsoft/FreeHand/releases). Les versions macOS signées et
 notariées n'étant pas encore publiées, glissez **Freehand.app** dans **Applications** puis supprimez une fois
@@ -123,9 +149,6 @@ npm install
 npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
 ```
 
-Connectez-vous depuis l'application ou avec `freehand login`. Pour en savoir plus, consultez
-[desktop/README.md](desktop/README.md), [docs/web-ui.md](docs/web-ui.md) et [docs/workbench.md](docs/workbench.md).
-
 ## L'idée
 
 https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16
@@ -140,7 +163,7 @@ décider de tout le reste.**
 
 <p align="center">
   <img src="docs/assets/harness-overview.png" width="900"
-       alt="Les principaux harnais (Codex, Claude Code, Gemini CLI, OpenCode, Pi) donnent au modèle des instructions détaillées, plus de 20 outils prédéfinis, des rappels pendant l'exécution et un compactage automatique à seuil fixe. Freehand lui donne une description de son environnement d'exécution d'environ 200 mots et un seul outil bash dont le modèle fixe lui-même les délais d'expiration, et le modèle élague son propre historique.">
+       alt="Les principaux harnais (Codex, Claude Code, Gemini CLI, DeepSeek Harness, OpenCode, Pi) donnent au modèle des instructions détaillées, plus de 20 outils prédéfinis, des rappels pendant l'exécution et un compactage automatique à seuil fixe. Freehand lui donne une description de son environnement d'exécution d'environ 200 mots et un seul outil bash dont le modèle fixe lui-même les délais d'expiration, et le modèle élague son propre historique.">
 </p>
 
 | Décision | Harnais typique | Freehand |
@@ -167,22 +190,22 @@ du coût et du contexte, et export HTML.
 
 Sur 11 configurations (cinq benchmarks avec GPT-6-astra, Claude Opus 5.5 et Gemini 4 Carbon), Freehand a obtenu le
 meilleur score et le coût le plus bas dans chacune d'elles, ainsi que le temps moyen par tâche le plus court. Face aux
-harnais officiels, il a obtenu 5.1 points de plus pour un coût inférieur de 49%, et il a aussi battu OpenCode, Pi,
+harnais officiels, il a obtenu 5.1 points de plus pour un coût inférieur de 45%, et il a aussi battu OpenCode, Pi,
 DeepSeek Harness et mini-swe-agent, qui n'utilise que bash. Lors d'une réexécution contrôlée, côte à côte, sur les mêmes
 machines et les mêmes points de terminaison d'API, chacun des autres harnais a mis 17–62% plus de temps.
 
 | Benchmark | Modèle | Freehand (score · coût par tâche) | Harnais officiel (score · coût par tâche) |
 |---|---|---|---|
-| Terminal-Bench 4 | GPT-6-astra | **57.1%** · **$3.12** | Codex 54.6% · $5.88 |
+| Terminal-Bench 4 | GPT-6-astra | **57.1%** · **$3.34** | Codex 54.6% · $6.13 |
 | | Claude Opus 5.5 | **61.9%** · **$3.38** | Claude Code 54.9% · $4.91 |
 | | Gemini 4 Carbon | **57.1%** · **$8.76** | Gemini CLI 49.5% · $13.72 |
-| Terminal-Bench Science | GPT-6-astra | **63.8%** · **$7.71** | Codex 58.1% · $12.99 |
+| Terminal-Bench Science | GPT-6-astra | **63.8%** · **$8.54** | Codex 58.1% · $12.99 |
 | | Claude Opus 5.5 | **55.2%** · **$8.16** | Claude Code 54.3% · $12.86 |
-| Agents' Last Exam | GPT-6-astra | **67.5%** · **$1.92** | Codex 63.6% · $4.45 |
-| | Claude Opus 5.5 | **66.5%** · **$1.16** | Claude Code 62.2% · $2.29 |
-| OSWorld 2.1 | GPT-6-astra | **76.2%** · **$3.96** | Codex 68.3% · $14.94 |
-| | Claude Opus 5.5 | **80.1%** · **$2.09** | Claude Code 74.9% · $7.49 |
-| AutomationBench | GPT-6-astra | **49.5%** · **$0.56** | Codex 44.8% · $0.89 |
+| Agents' Last Exam | GPT-6-astra | **67.5%** · **$2.06** | Codex 63.6% · $4.64 |
+| | Claude Opus 5.5 | **66.5%** · **$1.20** | Claude Code 62.2% · $2.29 |
+| OSWorld 2.1 | GPT-6-astra | **76.2%** · **$4.51** | Codex 68.3% · $15.33 |
+| | Claude Opus 5.5 | **80.1%** · **$2.09** | Claude Code 74.9% · $4.47 |
+| AutomationBench | GPT-6-astra | **49.5%** · **$0.61** | Codex 44.8% · $0.89 |
 | | Claude Opus 5.5 | **54.4%** · **$0.19** | Claude Code 47.9% · $0.27 |
 
 Avec des modèles de gamme inférieure, l'ordre s'inverse. Sur Terminal-Bench 4, le harnais officiel obtient un meilleur
@@ -190,8 +213,22 @@ score avec GPT-6 Sol (Codex 34.9% contre 29.2%), Claude Sonnet 5.5 (Claude Code 
 DeepSeek V4.1 Flash (DeepSeek Harness 28.9% contre 23.8%). Freehand est conçu pour les modèles de pointe ; avec un
 modèle plus petit, le harnais officiel de ce modèle vous conviendra peut-être mieux.
 
-Les autres systèmes de référence, les études d'ablation et les analyses figurent dans l'article ;
-[docs/benchmarks.md](docs/benchmarks.md) explique comment exécuter les benchmarks avec Freehand.
+Les autres systèmes de référence, les études d'ablation et les analyses figurent dans l'article.
+
+### Exécuter les benchmarks
+
+**Pour les benchmarks, utilisez le moteur d'exécution de Freehand en mode non interactif.** Il utilise la même boucle
+d'agent et le même prompt système de base que la version interactive, sans demander au modèle de décrire les commandes
+à l'utilisateur. Les messages de progression et les suggestions de questions de suivi sont désactivés par défaut.
+
+- **Benchmarks basés sur Harbor :** Utilisez l'[adaptateur Harbor](docs/benchmarks.md#using-harbor) intégré.
+- **Autres frameworks d'évaluation :** Lancez le [moteur de Freehand](src/freehand/runtime/) directement dans
+  l'environnement de la tâche. Avec l'API Responses par défaut, Python 3.9 ou ultérieur et sa bibliothèque standard
+  suffisent.
+- **Automatisation simple :** Utilisez `freehand -p` pour exécuter des tâches sans interaction avec votre configuration
+  locale.
+
+Pour l'installation et la configuration, consultez [Exécuter les benchmarks](docs/benchmarks.md).
 
 ## Modèles et fournisseurs
 
@@ -199,7 +236,7 @@ Les autres systèmes de référence, les études d'ablation et les analyses figu
 |---|---|
 | OpenAI (par défaut) | `freehand login`, avec un abonnement ChatGPT Plus ou Pro, ou `freehand login openai` avec une clé API |
 | Anthropic | `freehand login anthropic`, puis `freehand --provider anthropic` |
-| Toute API Chat Completions compatible avec OpenAI | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
+| Toute API Chat Completions compatible avec OpenAI | `freehand --provider openai-chat --api-base <url> --model <id> --api-key-env <VAR>` |
 | Une passerelle comme LiteLLM, pour GPT, Claude et Gemini derrière une seule clé | [docs/gateway.md](docs/gateway.md) |
 
 Dans une session en cours, `/model` change de modèle, et de fournisseur avec lui.
@@ -263,7 +300,8 @@ Si Freehand vous est utile dans vos recherches, merci de le citer :
 @article{zeng2026freehand,
   title  = {Freehand: The Bitter Lesson Comes to Agent Harnesses},
   author = {Zeng, Zezi and Zhao, Yuke and Tian, Muzhao and Yang, Yifan and Dai, Qi and Liu, Bei and Qiu, Kai
-            and Zhuang, Bohan and Zhu, Jihua and Luo, Chong},
+            and Luo, Zhaoxin and Li, Ji and Fu, Rao and Castro, Carlos and Fu, Shengyu and Zhuang, Bohan
+            and Zhu, Jihua and Luo, Chong},
   journal = {arXiv preprint arXiv:2612.02442},
   year   = {2026}
 }

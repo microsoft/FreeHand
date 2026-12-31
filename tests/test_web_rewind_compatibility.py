@@ -35,6 +35,8 @@ def open_rewind(page, n):
     page.eval(f"(() => {{ const b = document.querySelectorAll('.you .back')[{n}]; "
               "b.dataset.compatRewind = 'selected'; b.scrollIntoView({block: 'center'}); b.focus(); })()")
     click(page, '[data-compat-rewind=selected]')
+    page.wait_for("dialog.open && Boolean(dialog.querySelector('[name=revert-files]'))")
+    click(page, '[name=revert-files]')
     page.wait_for("Boolean(dialog.querySelector('.rewind-confirm:not(:disabled)'))")
 
 

@@ -1,6 +1,7 @@
 """Reply links use the session's cwd and open only after a click. Native launchers are always mocked."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from html import escape
 import subprocess
@@ -96,6 +97,32 @@ def test_links_escape_attributes_and_keep_web_links_and_code_labels():
     assert 'data-file=' not in markdown('`[literal](file.pdf)`')
     assert 'data-file=' not in markdown('[bad](<$y_1$.pdf>)')
     assert 'undefined' not in markdown('\x0012\x00 [file](a.pdf)')
+
+
+@pytest.mark.parametrize("destination, attr", [
+    ("https://docs.example/_v1_/guide", "href"), ("_v1_/guide.md", "data-file"),
+])
+def test_link_labels_format_emphasis_without_changing_code_or_destinations(destination, attr):
+    html = markdown(f"[**Bold** *italic* __strong__ _em_ ~~old~~ `**code**`]({destination})")
+    assert "<strong>Bold</strong> <em>italic</em> <strong>strong</strong> <em>em</em>" in html
+    assert "<del>old</del> <code>**code**</code>" in html
+    assert f'{attr}="{destination}"' in html
+
+
+@pytest.mark.parametrize("destination", ["https://docs.example/guide", "guide.md"])
+def test_linked_images_keep_local_images_and_use_only_the_remote_label(destination):
+    html = markdown(f"[![Logo](icons/_dark_.png) **Build** ![CI & tests](https://badge.example/ci.svg)]({destination})")
+    assert not any(c in html for c in "\x00\x01\x02\x03")
+    assert '<img class="md-img" alt="Logo" data-path="icons/_dark_.png">' in html
+    assert '<strong>Build</strong> CI &amp; tests' in html
+    assert "badge.example" not in html
+    assert html.count("<a ") == (1 if destination.startswith("https:") else 0)
+
+
+def test_linked_web_image_without_alt_uses_its_address_without_linking_or_loading_it():
+    html = markdown("[![](https://badge.example/build.svg)](https://docs.example)")
+    assert html.count("<a ") == 1 and 'href="https://docs.example"' in html
+    assert "<img" not in html and "badge.example/build.svg</a>" in html
 
 
 @pytest.mark.parametrize("href, icon", [
@@ -236,6 +263,47 @@ def test_invalid_missing_outside_and_symlink_paths_are_refused(client, launches)
     assert not launches
 
 
+def test_open_settings_only_launches_the_user_config_on_request(client, launches):
+    path = session.settings_path()
+    path.unlink()
+    endpoint = "/api/settings/open"
+    assert client.request(endpoint)[0] == 404
+    assert client.request(endpoint, {}, token=False)[0] == 403
+    assert client.request(endpoint, {}, headers={"Origin": "https://other.example"})[0] == 403
+    assert not launches and not path.exists()
+    assert client.request(endpoint, {}) == (200, {"ok": True})
+    assert path.read_text(encoding="utf-8").strip() == "{}"
+    assert launches[0][0] == ["/usr/bin/open", str(path.resolve())]
+
+    # A malformed file must still open for repair, without being parsed or rewritten.
+    path.write_bytes(b'{"web_theme":')
+    assert client.request(endpoint, {"path": str(client.hub.cwd), "action": "reveal"}) == (200, {"ok": True})
+    assert launches[1][0] == launches[0][0]
+    assert path.read_bytes() == b'{"web_theme":'
+    path.unlink()
+    path.mkdir()
+    assert client.request(endpoint, {})[0] == 409
+    assert len(launches) == 2
+
+
+def test_about_opens_the_user_config_without_an_active_session(client, launches, chrome_page):
+    chrome_page.navigate(server.address(client.httpd, client.hub))
+    chrome_page.wait_for("Boolean(view.overview)")
+    chrome_page.eval("void openSettings('about')")
+    chrome_page.wait_for("Boolean(document.querySelector('#dialog .about-hero'))")
+    buttons = "[...document.querySelectorAll('#dialog .pane > .card button')]"
+    assert chrome_page.eval(f"{buttons}.map(b => b.textContent)") == ["Open file", "Copy path", "Copy path"]
+    assert not launches
+    chrome_page.eval(f"{buttons}[0].click()")
+    wait_until(lambda: len(launches) == 1, what="open the user settings file")
+    assert launches[0][0] == ["/usr/bin/open", str(session.settings_path().resolve())]
+    assert chrome_page.eval("$('dialog').open")
+    chrome_page.set_viewport(375, 812)
+    chrome_page.eval("freehandLanguage('zh')")
+    assert chrome_page.eval(f"{buttons}[0].textContent") == "打开文件"
+    assert chrome_page.eval(f"{buttons}.every(b => b.getBoundingClientRect().right <= innerWidth)")
+
+
 def test_native_actions_are_authenticated_post_only_and_use_argv(client, launches):
     sid = client.request("/api/sessions", {})[1]["id"]
     file = client.hub.cwd / "a ; $(touch nope) '中文'.pdf"
@@ -260,7 +328,11 @@ def test_native_actions_are_authenticated_post_only_and_use_argv(client, launche
 def test_programs_cannot_be_opened_and_html_downloads_cannot_execute(client, launches, monkeypatch):
     sid = client.request("/api/sessions", {})[1]["id"]
     at = f"/api/sessions/{sid}"
-    for name in ("run.sh", "run.command", "evil.app", "evil.desktop", "evil.html", "macro.docm", "exec.pdf"):
+    names = ["run.sh", "run.command", "evil.app", "evil.desktop", "evil.html", "macro.docm",
+             "run.exe", "run.bat", "run.cmd", "run.ps1", "evil.lnk", "evil.url", "evil.hta", "setup.msi"]
+    if os.name != "nt":                       # Windows has no executable bit: there the file type alone decides
+        names.append("exec.pdf")
+    for name in names:
         path = client.hub.cwd / name
         path.write_text("<script>alert(1)</script>")
         if name == "exec.pdf":
@@ -420,3 +492,25 @@ def test_the_page_may_load_site_icons_and_nothing_else_remote(tmp_path):
         c.close()
     assert "img-src 'self' data: blob: https://www.google.com https://*.gstatic.com;" in policy
     assert "default-src 'self';" in policy
+
+
+def test_reply_file_rejects_named_home_before_lookup(client):
+    sid = client.request('/api/sessions', {})[1]['id']
+    status, _ = client.request(f'/api/sessions/{sid}/file-info?path=~other/notes.md')
+    assert status == 400
+
+
+@pytest.mark.parametrize("language", ["ru", "en"])
+def test_about_keeps_draft_actions_and_descriptions_inside_a_narrow_page(client, chrome_page, language):
+    page = chrome_page
+    page.set_viewport(420, 480)
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for("Boolean(view.overview)")
+    page.eval(f"freehandLanguage('{language}'); void openSettings('about')")
+    page.wait_for("document.querySelector('[data-section=health] .card button') !== null")
+    assert page.eval("""(() => {
+      const pane = document.querySelector('.settings-page');
+      const rows = [...pane.querySelectorAll('[data-section=health] .card:has(button)')];
+      return pane.scrollWidth <= pane.clientWidth && rows.some(r => r.querySelectorAll('button').length === 2)
+        && rows.every(r => r.querySelector('.what').clientWidth >= 120 && r.scrollWidth <= r.clientWidth);
+    })()""")

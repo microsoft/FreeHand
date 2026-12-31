@@ -23,12 +23,12 @@ def test_live_reasoning_is_not_rendered_or_used_as_status_regardless_of_old_pref
               "show({type:'reasoning',delta:'Internal intermediate summary'}); show({type:'block_end'})")
     assert "Secret reasoning" not in page.eval("log.textContent")
     assert "Internal intermediate" not in page.eval("log.textContent")
-    assert page.eval("document.querySelector('.turn.live > summary').textContent").startswith("Working")
+    assert page.eval("document.querySelector('.turn.live > summary').textContent").startswith("Thinking")
     page.eval("show({type:'tool_start',name:'bash',args:{command:'pytest -q',description:'检查回归测试'}}); "
               "show({type:'tool_end',ok:true,status:'0.01s',output:'All tests passed'}); "
               "show({type:'model_call'}); show({type:'reasoning',delta:'Another hidden summary'}); "
               "show({type:'block_end'}); show({type:'text',delta:'The tests passed.'}); show({type:'block_end'})")
-    assert "检查回归测试" in page.eval("document.querySelector('.turn.live > summary').textContent")
+    assert page.eval("document.querySelector('.turn.live > summary').textContent").startswith("Writing")
     assert "Another hidden" not in page.eval("log.textContent")
     assert page.eval("document.querySelectorAll('.say.think,.step.thought').length") == 0
     assert page.eval("document.querySelector('.say').textContent").startswith("The tests passed.")

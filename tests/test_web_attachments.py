@@ -7,6 +7,7 @@ import pytest
 
 from browser_ui import click, key, review_screenshots
 from fakes import FakeResponses, say
+from freehand import workbench_state
 import test_web_e2e_more as e2e
 
 page = e2e.page
@@ -152,6 +153,39 @@ def test_cards_and_brand_copy_survive_reload_and_fit_small_windows(attachments):
     assert page.eval("$('thumbs').hidden && document.activeElement === input")
 
 
+def test_file_chips_stay_on_one_line_in_a_small_window_and_every_attachment_is_removed_the_same_way(attachments):
+    page, _ = attachments
+    long = "customer-lifetime-value-cohort-analysis-2026-q4-final-revised-export-with-refunds.csv"
+    drop(page)
+    page.eval("view.files.push({name: LONG, size: 482211, text: 'x'.repeat(50)}); "
+              "attachmentReads.push({key: draftKey(), name: 'dump-' + LONG, error: 'Too large · limit 1.0 MB'}); "
+              "drawThumbs()".replace("LONG", json.dumps(long)))
+    for width in (1440, 390):
+        page.set_viewport(width, 844)
+        chips = page.eval("""[...document.querySelectorAll('#thumbs .file')].map(chip => {
+          const box = chip.getBoundingClientRect(), close = chip.querySelector('button').getBoundingClientRect();
+          const said = chip.querySelector('small'), type = chip.querySelector('.attachment-type');
+          return {height: Math.round(box.height), end: Math.round(box.right - close.right),
+                  saidWhole: said.scrollWidth <= said.clientWidth, title: chip.title,
+                  icon: !type || Math.round(type.getBoundingClientRect().width) >= 14,
+                  inside: box.right <= $('thumbs').getBoundingClientRect().right + 1};
+        })""")
+        # the name gives way; what is said of the file and the button that removes it stay whole, at the end
+        assert [c["height"] for c in chips] == [34, 34]
+        assert all(c["end"] <= 8 and c["saidWhole"] and c["icon"] and c["inside"] for c in chips), chips
+        assert chips[1]["title"] == "dump-" + long + " · Too large · limit 1.0 MB"
+        review_screenshots(page, f"attachment-chips-{width}")
+    # one mark removes a file, a picture or a card
+    assert page.eval("[...document.querySelectorAll('#thumbs button[aria-label^=Remove]')].every(b => "
+                     "Boolean(b.querySelector('svg')) && !b.textContent.trim())")
+    # a card beside a picture is as tall as the picture
+    assert page.eval("document.querySelector('.file-card').getBoundingClientRect().height") == 76
+    page.eval("document.querySelectorAll('#thumbs .file button').forEach(b => b.click())")
+    page.eval("document.querySelector('#thumbs .file button')?.click()")
+    click(page, '.file-card-remove')
+    assert page.eval("$('thumbs').hidden")
+
+
 def test_queued_file_reference_can_be_taken_back_as_a_card(attachments):
     page, model = attachments
     drop(page)
@@ -256,3 +290,128 @@ def test_browser_office_document_stays_visible_as_failed_and_blocks_send(attachm
     page.eval("send()")
     page.wait_for("document.body.textContent.includes('Read the file reference.')")
     assert model.requests[0]["input"][0]["content"][0]["text"].endswith('Read the document')
+
+
+@pytest.mark.parametrize("restore_last", [False, True], ids=["session-url", "last-session"])
+def test_reloading_a_session_preserves_the_new_conversation_draft(attachments, restore_last):
+    page, _ = attachments
+    sid = json.dumps(page.eval("api('/api/sessions', {}).then(made => made.id)"))
+    page.eval(f"openSession({sid}).then(() => true)")
+    click(page, "#new")
+    key = page.eval("draftKey()")
+    page.eval("setInput('New draft'); grow(); document.createElement('canvas').toBlob(blob => "
+              "attach([new File(['notes'], 'sample.txt', {type: 'text/plain'}), "
+              "new File([blob], 'shot.png', {type: 'image/png'})]))")
+    page.wait_for("view.files.length === 1 && view.images.length === 1")
+    page.eval(f"openSession({sid}).then(() => true)")
+    page.eval("setInput('Existing draft'); grow(); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+
+    def saved():
+        state = workbench_state.read()
+        return [json.loads(state.get("freehand." + name, "{}")).get(key)
+                for name in ("drafts", "draftFiles", "draftImages")]
+
+    before = saved()
+    assert all(before)
+    if restore_last:
+        page.eval("history.replaceState(null, '', location.pathname)")
+    page.eval("window.beforeReload = true")
+    page.call("Page.reload")
+    page.wait_for(f"!window.beforeReload && typeof view !== 'undefined' && view.session === {sid} "
+                  "&& view.stream?.readyState === 1")
+    assert page.eval("input.value === 'Existing draft' && $('thumbs').hidden")
+    # Check the server before switching back: opening the draft could save it again.
+    page.eval("saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    assert saved() == before
+    click(page, "#new")
+    assert page.eval("input.value") == "New draft"
+    assert page.eval("view.files.map(f => [f.name, f.text])") == [["sample.txt", "notes"]]
+    page.wait_for("document.querySelector('#thumbs img')?.naturalWidth > 0")
+
+
+def test_a_draft_saved_in_another_tab_leaves_this_ones_attachments(attachments):
+    page, _ = attachments
+    one, two = (page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2))
+    page.eval(f"openSession({json.dumps(one)}).then(() => true)")
+
+    def open_other(how, draft):
+        page.call("Runtime.evaluate", {"expression": how, "userGesture": True})
+        page.wait_for("other.document.readyState === 'complete' && Boolean(other.freehandStorage) "
+                      f"&& other.localStorage.getItem('freehand.lastSession') === {json.dumps(json.dumps(two))} "
+                      f"&& other.document.getElementById('input').value === {json.dumps(draft)}")
+        page.eval("other.saveDrafts()")                  # now, not on its timer in the middle of what follows
+        page.wait_for("other.freehandStorage.flush()")
+
+    def type_in_other(text):
+        page.eval(f"other.document.getElementById('input').value = {json.dumps(text)}; "
+                  "other.grow(); other.saveDrafts()")
+        page.wait_for("other.freehandStorage.flush()")
+        assert json.loads(workbench_state.read()["freehand.drafts"])[two] == text
+
+    def saved():
+        state = workbench_state.read()
+        return [[item["name"] for item in json.loads(state.get(key, "{}")).get(one, [])]
+                for key in ("freehand.draftFiles", "freehand.draftImages")]
+
+    # both tabs are open before anything is attached
+    open_other(f"window.other = open('/#{two}'); void 0", "")
+    page.eval("setInput('Alpha'); grow(); attach([new File(['notes'], 'sample.txt', {type: 'text/plain'}), "
+              "new File(['pixels'], 'shot.png', {type: 'image/png'})])")
+    page.wait_for("view.files.length === 1 && view.images.length === 1")
+    page.eval("saveDrafts()")
+    page.wait_for("freehandStorage.flush()")
+    assert saved() == [["sample.txt"], ["shot.png"]]
+    page.wait_for(f"['draftFiles', 'draftImages'].every(k => "
+                  f"other.localStorage.getItem('freehand.' + k)?.includes({json.dumps(one)}))")
+    type_in_other("Bravo")
+    assert saved() == [["sample.txt"], ["shot.png"]]
+
+    # nor does a tab that loaded with an attachment bring it back once it is taken off here
+    open_other("other.freehandStorage = null; other.location.reload()", "Bravo")
+    page.eval("document.querySelector('#thumbs .file button').click(); saveDrafts()")
+    page.wait_for("freehandStorage.flush()")
+    assert saved() == [[], ["shot.png"]]
+    page.wait_for(f"!other.localStorage.getItem('freehand.draftFiles').includes({json.dumps(one)})")
+    type_in_other("Bravo, longer")
+    assert saved() == [[], ["shot.png"]]
+
+    page.eval("window.beforeReload = true; other.close()")
+    page.call("Page.reload")
+    page.wait_for(f"!window.beforeReload && typeof view !== 'undefined' && view.session === {json.dumps(one)}")
+    assert page.eval("[input.value, view.files.length, view.images.map(i => i.name)]") == ["Alpha", 0, ["shot.png"]]
+
+
+def test_switching_chats_picks_up_draft_attachment_changes_from_another_tab(attachments):
+    page, _ = attachments
+    one, two = (page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2))
+    page.eval(f"openSession({json.dumps(two)}).then(() => true)")
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{one}'); void 0", "userGesture": True})
+    page.wait_for("other.document.readyState === 'complete' && Boolean(other.freehandStorage) "
+                  f"&& other.localStorage.getItem('freehand.lastSession') === {json.dumps(json.dumps(one))}")
+    page.eval("other.setInput('Alpha'); other.grow(); document.createElement('canvas').toBlob(blob => "
+              "other.attach([new File(['notes'], 'sample.txt', {type: 'text/plain'}), "
+              "new File([blob], 'shot.png', {type: 'image/png'})]))")
+    page.wait_for("other.document.querySelector('#thumbs img') && !!other.document.querySelector('#thumbs .file')")
+
+    def switch_after_save(present):
+        page.eval("other.saveDrafts()")
+        page.wait_for("other.freehandStorage.flush()")
+        page.wait_for("['draftFiles', 'draftImages'].every(k => "
+                      f"localStorage.getItem('freehand.' + k)?.includes({json.dumps(one)}) === {json.dumps(present)})")
+        page.eval(f"openSession({json.dumps(one)}).then(() => true)")
+        assert page.eval("input.value") == "Alpha"
+
+    switch_after_save(True)
+    assert page.eval("view.files.map(f => [f.name, f.text])") == [["sample.txt", "notes"]]
+    assert page.eval("document.querySelector('#thumbs img')?.alt") == "shot.png"
+    page.wait_for("document.querySelector('#thumbs img').naturalWidth > 0")
+
+    # Removing attachments without changing the text won't fire another text draft event.
+    page.eval(f"openSession({json.dumps(two)}).then(() => true)")
+    page.eval("other.document.querySelector('#thumbs .file button').click(); "
+              "other.document.querySelector('#thumbs .image-remove').click()")
+    switch_after_save(False)
+    assert page.eval("$('thumbs').hidden")
+    page.eval("other.close()")

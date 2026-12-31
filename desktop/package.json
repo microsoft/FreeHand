@@ -1,7 +1,7 @@
 {
   "name": "freehand-desktop",
   "productName": "Freehand",
-  "version": "0.1.3",
+  "version": "0.2.2",
   "description": "A local-first AI workbench with a bundled Freehand CLI.",
   "homepage": "https://github.com/microsoft/FreeHand",
   "license": "MIT",
@@ -9,17 +9,17 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "smoke": "FREEHAND_DESKTOP_SMOKE=1 electron .",
+    "smoke": "node scripts/smoke.js",
     "app": "npm run bundle:cli && node scripts/dev-app.js",
-    "dist": "npm run bundle:cli && electron-builder",
-    "bundle:cli": "sh scripts/bundle-cli.sh",
+    "dist": "npm run bundle:cli && electron-builder --publish never",
+    "bundle:cli": "node scripts/bundle-cli.js",
     "test:build-deps": "node ../tests/desktop_build_dependencies.js",
     "test:updates": "node ../tests/desktop_updates.js && node ../tests/desktop_release_updates.js"
   },
   "devDependencies": {
     "electron": "^45.0.0",
     "electron-builder": "^26.0.0",
-    "js-yaml": "^4.3.2"
+    "js-yaml": "^4.3.3"
   },
   "build": {
     "appId": "com.microsoft.freehand",
@@ -34,6 +34,7 @@
       "notice-preload.js",
       "notice-sound.js",
       "build/icon-mac.png",
+      "background-updates.js",
       "updates.js"
     ],
     "mac": {
@@ -47,6 +48,32 @@
       "notarize": true,
       "entitlements": "build/entitlements.mac.plist"
     },
+    "dmg": {
+      "title": "${productName}",
+      "icon": null,
+      "background": "build/dmg-background.tiff",
+      "iconSize": 128,
+      "iconTextSize": 13,
+      "contents": [
+        {
+          "x": 190,
+          "y": 205
+        },
+        {
+          "x": 450,
+          "y": 205,
+          "type": "link",
+          "path": "/Applications"
+        },
+        {
+          "x": 320,
+          "y": 620,
+          "type": "file",
+          "path": "build/dmg-background.tiff",
+          "name": ".background.tiff"
+        }
+      ]
+    },
     "linux": {
       "icon": "build/icon.png",
       "category": "Development",
@@ -56,6 +83,22 @@
         "deb",
         "rpm"
       ]
+    },
+    "win": {
+      "publish": null,
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "artifactName": "Freehand-Beta-Setup-${version}.${ext}",
+      "perMachine": false
     },
     "extraResources": [
       {
@@ -83,6 +126,8 @@
   "author": "Microsoft Corporation",
   "overrides": {
     "minimatch@>=7 <11.0.1": "^11.0.10",
+    "plist@>=3 <5.0.1": "^5.2.2",
+    "semver@>=7 <7.8.6": "$semver",
     "tar@<=8.0.1": "^8.0.5"
   },
   "engines": {

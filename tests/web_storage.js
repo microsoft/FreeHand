@@ -34,6 +34,7 @@ function browser() {
     },
   });
   context.window = context;
+  context.freehandAuthHeaders = () => ({});
   vm.runInContext(fs.readFileSync(process.argv[3], "utf8"), context);
   return { context, localStorage, requests, reports, events, timers,
     retry: () => intervals.forEach((fn) => fn()),
@@ -45,6 +46,27 @@ function browser() {
 }
 
 const cases = {
+  async draft_order() {
+    for (const scenario of ["batched", "retry", "pagehide"]) {
+      const b = browser();
+      b.put("freehand.drafts", { a: "first", b: "second" });
+      const first = scenario === "batched" ? null : b.flush();
+      b.put("freehand.drafts", { b: "second", a: "edited" });
+      if (scenario === "retry") {
+        b.requests[0].reject(new Error("Offline"));
+        assert.equal(await first, false);
+      }
+      const done = b.flush(scenario === "pagehide");
+      const saved = b.requests.at(-1).body.changes["freehand.drafts"];
+      assert.deepEqual(Object.entries(saved), [["b", "second"], ["a", "edited"]], scenario);
+      b.ok();
+      assert.ok(await done);
+      if (scenario === "pagehide") {
+        b.requests[0].reject(new Error("Superseded"));
+        await first;
+      }
+    }
+  },
   async unicode() {
     for (const leaving of [false, true]) {
       const b = browser();
