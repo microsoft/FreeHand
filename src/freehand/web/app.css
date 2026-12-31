@@ -531,7 +531,7 @@ Q11.5 6.9 18.8 3.4 Q12.5 8.8 8.35 15.8 Q7.6 17 6.7 15.9 Z'/%3E%3C/svg%3E");
 .say .foot .act:hover { background: var(--hover); color: var(--ink); }
 .say .foot time { margin-left: 6px; font-variant-numeric: tabular-nums; }
 .code { margin: 12px 0; border: 1px solid var(--hair); border-radius: var(--radius-l); background: var(--codebg);
-        overflow: hidden; }
+        overflow: clip; }
 .code-bar { display: flex; justify-content: space-between; align-items: center; padding: 5px 12px 0;
             font-size: var(--text-s); color: var(--faint); min-height: 20px; }
 .code-bar button { font: inherit; color: inherit; opacity: 0; }
@@ -1237,7 +1237,11 @@ th .web-copy { position: relative; transform: none; }
 .btn[aria-pressed="true"], .code-bar button[aria-pressed="true"] { background: var(--press); color: var(--ink); }
 .pop :is([role="menuitem"], [role="menuitemradio"]) { min-height: 32px; }
 .you .acts, .say .foot { gap: 3px; }
-.code-bar { padding: 4px 8px 0 14px; min-height: 32px; }
+/* Copy stays in reach while a long block scrolls by. `overflow: clip` above keeps the chat as the scroller. */
+.code-bar { padding: 4px 8px 0 14px; min-height: 32px; position: sticky; top: 0; z-index: 1;
+  background: var(--codebg); }
+#log .code-bar { top: -20px; }                        /* past the chat's own top padding, or code shows above it */
+.code .code .code-bar { position: static; }           /* an example inside a Markdown preview: the outer bar stays */
 .code-tools { display: inline-flex; align-items: center; gap: 2px; }
 .code-bar button { opacity: .7; }
 .code.wrap > pre { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from browser_ui import click, review_screenshots
 import test_web_timeline as timeline
 
@@ -86,6 +88,43 @@ def test_streamed_code_recolours_without_losing_wrap_focus_or_copy(page):
     assert page.eval("Boolean(log.querySelector('mfrac'))")
     page.eval(r"renderMarkdown(log.firstChild, '$$\\unsupported{x}$$')")
     assert page.eval("log.querySelector('.m-src').textContent") == r"\unsupported{x}"
+
+
+BAR = ("(() => { const bar = log.querySelector('.code-bar').getBoundingClientRect(); "
+       "const box = log.getBoundingClientRect(); return [bar.top - box.top, bar.bottom - box.top]; })()")
+
+
+@pytest.mark.parametrize("width", [390, 1200])
+def test_copy_stays_at_the_top_while_a_long_block_scrolls_and_leaves_with_it(page, width):
+    page.set_viewport(width, 700)
+    code = "\n".join(f"line_{i} = {i}" for i in range(120))
+    show(page, f"Before\n```python\n{code}\n```\n" + "After\n\n" * 40)
+    page.eval("Object.defineProperty(navigator, 'clipboard', {configurable: true, "
+              "value: {writeText: async text => { window.copied = text; }}})")
+    # The chat follows its end once after a resize; scroll only when that is over.
+    page.eval("new Promise(r => requestAnimationFrame(() => requestAnimationFrame("
+              "() => setTimeout(() => r(true), 100))))")
+    page.eval("log.scrollTop = 0")
+    assert page.eval(BAR)[0] > 0
+    page.eval("log.scrollTop = log.querySelector('.code').offsetTop + 600")
+    assert abs(page.eval(BAR)[0]) <= 1
+    click(page, "#log .code [data-copy]")
+    page.wait_for("Boolean(window.copied)")
+    assert page.eval("copied").strip() == code
+    page.eval("log.scrollTop = log.scrollHeight")
+    assert page.eval(BAR)[1] <= 0
+
+
+def test_a_block_inside_a_markdown_preview_keeps_the_outer_bar_in_reach(page):
+    page.set_viewport(1200, 700)
+    code = "\n".join(f"line_{i}" for i in range(120))
+    show(page, f"````markdown\n# Notes\n\n```python\n{code}\n```\n````")
+    page.eval("log.scrollTop = 900")
+    assert abs(page.eval(BAR)[0]) <= 1
+    assert page.eval("""(() => {
+      const r = log.querySelector('.code > .code-bar [data-copy]').getBoundingClientRect();
+      return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2).closest('[data-copy]').title;
+    })()""") == "Copy Markdown"
 
 
 def test_math_and_code_themes_and_horizontal_overflow_stay_local(page):
