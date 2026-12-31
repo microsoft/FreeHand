@@ -1889,4 +1889,12 @@ export default {
   "Remove worktree?": "Видалити робоче дерево?",
   "Remove skill?": "Видалити навичку?",
   "restored": "Відновлено",
+  "HTTP request headers (JSON)": "HTTP-заголовки запиту (JSON)",
+  ["Sent as HTTP headers, not JSON body parameters. Use {session_id} for this conversation and ${NAME} "
+    + "for an environment variable; secrets stay in the environment. Example: {\"X-Project\": \"frontend\"}."]:
+    "Надсилаються як HTTP-заголовки, а не як параметри тіла JSON. Використовуйте {session_id} для цієї "
+      + "розмови та ${NAME} для змінної середовища; секрети залишаються в середовищі. Приклад: {\"X-Project\": "
+      + "\"frontend\"}.",
+  "Check the connection's request headers and referenced environment variables.":
+    "Перевірте заголовки запиту підключення та зазначені змінні середовища.",
 };

@@ -1627,6 +1627,12 @@
     "Remove worktree?": "移除工作树？",
     "Remove skill?": "移除技能？",
     "restored": "已恢复",
+    "HTTP request headers (JSON)": "HTTP 请求头（JSON）",
+    ["Sent as HTTP headers, not JSON body parameters. Use {session_id} for this conversation and ${NAME} for an "
+      + "environment variable; secrets stay in the environment. Example: {\"X-Project\": \"frontend\"}."]:
+      "作为 HTTP 标头发送，而不是 JSON 请求体参数。使用 {session_id} 表示当前会话，使用 ${NAME} 读取环境变量；"
+      + "密钥保留在环境变量中。示例：{\"X-Project\": \"frontend\"}。",
+    "Check the connection's request headers and referenced environment variables.": "请检查连接的请求头和引用的环境变量。",
   };
 
   // Match preformatted UI labels only. New dynamic labels should use tr(key, ...values) directly.

@@ -55,17 +55,21 @@ CHECK_TASK = ("This is a connectivity check of the Freehand harness. Call the ba
               "'echo freehand-check && cat check_token.txt' right now, then reply with its output.")
 
 
-def reasoning_round_trip(token: str, model: str, api_base: str) -> tuple[bool, str]:
+def reasoning_round_trip(token: str, model: str, api_base: str,
+                         headers: dict[str, str] | None = None) -> tuple[bool, str]:
     """Two direct calls: one that needs some reasoning, then one that sends its encrypted reasoning back."""
     import urllib.request
 
     def call(items: list[dict[str, Any]]) -> dict[str, Any]:
         body = {"model": model, "instructions": "You are a careful assistant.", "store": False, "stream": True,
                 "reasoning": {"effort": "high"}, "include": ["reasoning.encrypted_content"], "input": items}
+        base = {"Content-Type": "application/json", "Authorization": f"Bearer {token}",
+                "User-Agent": runtime.Agent.user_agent}
+        if headers:
+            base = providers.merge_request_headers(base, headers)
         req = urllib.request.Request(f"{api_base.rstrip('/')}/responses", data=json.dumps(body).encode(), method="POST",
-                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}",
-                                              "User-Agent": runtime.Agent.user_agent})
-        with urllib.request.urlopen(req, timeout=300) as resp:
+                                     headers=base)
+        with auth.api_opener().open(req, timeout=300) as resp:
             return runtime.read_stream(resp)
 
     def user(text: str) -> dict[str, Any]:
@@ -400,12 +404,15 @@ def cmd_models(args: argparse.Namespace) -> int:
         print('This provider has no address of its own: set "api_base" in config.json.', file=sys.stderr)
         return 1
     try:
+        request_headers = settings.get("request_headers") if (gw or mine) else None
+        custom = providers.discovery_request_headers({"request_headers": request_headers}, name)
+        extra = {"headers": custom} if custom else {}
         if name == providers.RESPONSES and not gw and auth.Store().has_login():
             # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s
             # leaves a retired token behind and the next refresh signs the person out.
             token = auth.Store().access_token()
-            models = auth.list_models(token, base)
-            session.refresh_models(token, base, timeout=5)
+            models = auth.list_models(token, base, **extra)
+            session.refresh_models(token, base, timeout=5, **extra)
         else:
             key = providers.request_key(env)
             if not key and base.rstrip("/") == prov.api_base.rstrip("/"):
@@ -417,9 +424,9 @@ def cmd_models(args: argparse.Namespace) -> int:
                           '("api_key_env" in config.json).', file=sys.stderr)
                     return 1
                 models = [{"slug": m["slug"], "name": m.get("display_name") or m["slug"]}
-                          for m in session.refresh_models(key, base, name, timeout=5)]
+                          for m in session.refresh_models(key, base, name, timeout=5, **extra)]
             else:
-                models = auth.list_models(key, base)
+                models = auth.list_models(key, base, **extra)
     except Exception as exc:  # noqa: BLE001  (a sign-in problem, the network, a service without a model list)
         _, message = connections.discovery_error(exc)
         print(message, file=sys.stderr)
@@ -479,7 +486,9 @@ def cmd_check(args: argparse.Namespace) -> int:
         print("  This sends a few small requests on your ChatGPT plan.")
         try:
             token = store.access_token()
-            models = auth.list_models(token, runtime.DEFAULT_CONFIG["api_base"])
+            custom = providers.discovery_request_headers(cfg, prov_name)
+            extra = {"headers": custom} if custom else {}
+            models = auth.list_models(token, runtime.DEFAULT_CONFIG["api_base"], **extra)
         except Exception as exc:  # noqa: BLE001
             report(False, f"listing models failed: {exc}")
             return 1
@@ -488,7 +497,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         model = model_arg or (CHECK_MODEL if CHECK_MODEL in slugs else (slugs[0] if slugs else None))
         if not model:
             return 1
-        run_cfg: dict[str, Any] = {"model": model, "reasoning_effort": args.effort, "auth": "chatgpt", "max_turns": 6}
+        run_cfg: dict[str, Any] = {"model": model, "reasoning_effort": args.effort, "auth": "chatgpt", "max_turns": 6,
+                                   "request_headers": cfg.get("request_headers")}
     else:
         problem = sess.credentials_problem(cfg)
         if problem:
@@ -510,7 +520,9 @@ def cmd_check(args: argparse.Namespace) -> int:
                 copilot.remember(result["status"])
                 listed = result["models"]
             else:
-                listed = sess.refresh_models(key or "", base, prov_name)
+                custom = providers.discovery_request_headers(cfg, prov_name)
+                extra = {"headers": custom} if custom else {}
+                listed = sess.refresh_models(key or "", base, prov_name, **extra)
             slugs = [str(m.get("slug")) for m in listed if m.get("slug")]
             report(bool(slugs), f"{len(slugs)} models listed (sample: {', '.join(slugs[:6]) or 'none'})")
         except Exception as exc:  # noqa: BLE001
@@ -547,7 +559,8 @@ def cmd_check(args: argparse.Namespace) -> int:
     report(any("freehand-check" in o for o in outputs), "function tool call (bash) accepted and executed")
     if use_chatgpt:
         try:
-            passed, detail = reasoning_round_trip(store.access_token(), model, runtime.DEFAULT_CONFIG["api_base"])
+            passed, detail = reasoning_round_trip(store.access_token(), model, runtime.DEFAULT_CONFIG["api_base"],
+                                                 headers=extra.get("headers"))
         except Exception as exc:  # noqa: BLE001
             passed, detail = False, f"failed: {exc}"
         report(passed, f"encrypted reasoning round trip: {detail}")

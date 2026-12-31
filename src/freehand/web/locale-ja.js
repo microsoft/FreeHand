@@ -1702,4 +1702,10 @@ export default {
   "Remove worktree?": "ワークツリーを削除しますか？",
   "Remove skill?": "スキルを削除しますか？",
   "restored": "復元しました",
+  "HTTP request headers (JSON)": "HTTP リクエストヘッダー（JSON）",
+  ["Sent as HTTP headers, not JSON body parameters. Use {session_id} for this conversation and ${NAME} "
+    + "for an environment variable; secrets stay in the environment. Example: {\"X-Project\": \"frontend\"}."]:
+    "JSON ボディのパラメーターではなく、HTTP ヘッダーとして送信します。この会話には {session_id}、環境変数には ${NAME} "
+      + "を使用してください。秘密情報は環境内に保持されます。例：{\"X-Project\": \"frontend\"}。",
+  "Check the connection's request headers and referenced environment variables.": "接続のリクエストヘッダーと参照されている環境変数を確認してください。",
 };

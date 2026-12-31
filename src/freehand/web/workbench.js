@@ -142,6 +142,7 @@
       discovery_credentials: "Credentials are unavailable. Check the key variable or sign in again.",
       discovery_signin: "Could not refresh the sign-in. Check the network or sign in again.",
       discovery_network: "Could not reach the service. Check the address, network and TLS certificates.",
+      discovery_config: "Check the connection's request headers and referenced environment variables.",
       discovery_unknown: "Could not load models. This service may not support model discovery; "
         + "a model ID can still be entered manually.",
     };
@@ -2327,9 +2328,10 @@
         : tr("Leave empty to keep the saved key"));
       key.autocomplete = "new-password";
       key.setAttribute("aria-label", profile ? "API key" : "Endpoint key");
-      const jsonField = (name, title, detail) => {
+      const jsonField = (name, title, detail, placeholder = "") => {
         const f = field(title, values[name] ? JSON.stringify(values[name], null, 2) : "", "textarea");
         f.input.setAttribute("aria-label", title);
+        if (placeholder) f.input.placeholder = placeholder;
         f.wrap.querySelector("span").append(el("small", "", detail));
         fields[name] = f.input;
         return f.wrap;
@@ -2467,6 +2469,10 @@
         jsonField("gateway", tr("Gateway (JSON)"), tr(
           "Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
             + "routes by model name.")),
+        jsonField("request_headers", tr("HTTP request headers (JSON)"), tr(
+          "Sent as HTTP headers, not JSON body parameters. Use {session_id} for this conversation and ${NAME} for an "
+            + "environment variable; secrets stay in the environment. Example: {\"X-Project\": \"frontend\"}."),
+          '{\n  "X-Project": "frontend",\n  "X-Session-Id": "{session_id}"\n}'),
         jsonField("request_extra", tr("Extra request parameters (JSON)"), tr(
           "Chat Completions only. For example: {\"temperature\": 0.7}. Not applied to Responses or Anthropic.")),
       ];
@@ -2524,7 +2530,7 @@
       modelOptions.append(addOverride);
       for (const [id, config] of Object.entries(values.model_options || {})) addModel(id, config);
       const connectionState = () => JSON.stringify([provider.value, authentication.value, fields.api_base.value,
-        fields.api_key_env.value, fields.gateway.value, key.value, removeKey]);
+        fields.api_key_env.value, fields.gateway.value, fields.request_headers.value, key.value, removeKey]);
       let savedConnection = connectionState(), saving = false;
       const choices = select([["", tr("Choose a model…")]], "", (picked) => {
         if (picked) {
@@ -2540,7 +2546,8 @@
       const checkCard = profile?.id ? connectionCheckCard(profile.id, view.session,
         () => !saving && connectionState() === savedConnection) : null;
       const forgetChoices = () => { available.remove(); checkCard?.updateCheck(); };
-      for (const node of [provider, authentication, fields.api_base, fields.api_key_env, fields.gateway, key]) {
+      for (const node of [provider, authentication, fields.api_base, fields.api_key_env, fields.gateway,
+        fields.request_headers, key]) {
         node.addEventListener("input", forgetChoices);
         node.addEventListener("change", forgetChoices);
       }
@@ -2612,7 +2619,8 @@
               if (!Object.keys(overrides[selectedModel]).length) delete overrides[selectedModel];
             }
             next[name] = null;
-          } else if (["gateway", "request_extra", "shell_environment_policy"].includes(name) && typed) {
+          } else if (["gateway", "request_extra", "request_headers", "shell_environment_policy"].includes(name)
+            && typed) {
             try {
               next[name] = JSON.parse(typed);
               if (!next[name] || Array.isArray(next[name]) || typeof next[name] !== "object") throw new Error();

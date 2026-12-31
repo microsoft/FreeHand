@@ -1646,4 +1646,10 @@ export default {
   "Remove worktree?": "移除工作樹？",
   "Remove skill?": "移除技能？",
   "restored": "已還原",
+  "HTTP request headers (JSON)": "HTTP 請求標頭（JSON）",
+  ["Sent as HTTP headers, not JSON body parameters. Use {session_id} for this conversation and ${NAME} "
+    + "for an environment variable; secrets stay in the environment. Example: {\"X-Project\": \"frontend\"}."]:
+    "以 HTTP 標頭傳送，而非 JSON 內文參數。使用 {session_id} 代表此對話，使用 ${NAME} 讀取環境變數；密鑰保留在環境變數中。範例：{\"X-Project\": "
+      + "\"frontend\"}。",
+  "Check the connection's request headers and referenced environment variables.": "請檢查連線的請求標頭與參照的環境變數。",
 };

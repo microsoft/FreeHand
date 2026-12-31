@@ -539,7 +539,8 @@ class Controller:
             self.refresh_conversation_settings()
             if self.closed or self.busy or self.elsewhere or self.agent.cfg.get("next_question") is not True:
                 return {"turn": turn, "status": "disabled", "text": ""}
-            return self.suggestions.request(turn, self.agent.cfg, history(self.dir))
+            return self.suggestions.request(turn, self.agent.cfg, history(self.dir),
+                                            session_id=self.agent.meta.get("session_id"))
 
     def publish_suggestion(self, result: dict[str, Any]) -> None:
         with self.lock:

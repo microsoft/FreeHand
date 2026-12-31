@@ -54,6 +54,26 @@ def test_bash_timeout_schema_matches_runtime_bounds():
     assert timeout["maximum"] == 86400
 
 
+def test_request_headers_schema_matches_runtime_validation():
+    from freehand.runtime import providers
+
+    schema = json.loads((DOCS / "config.schema.json").read_text(encoding="utf-8"))
+    definition = schema["properties"]["request_headers"]
+    assert definition["maxProperties"] == providers.MAX_REQUEST_HEADERS
+    assert definition["propertyNames"]["maxLength"] == providers.MAX_HEADER_NAME
+    assert definition["additionalProperties"]["maxLength"] == providers.MAX_HEADER_VALUE
+    name = re.compile(definition["propertyNames"]["pattern"])
+    value = re.compile(definition["additionalProperties"]["pattern"])
+    for header in ("X-Project", "CommandCode-Session-Id", "x-opencode-session", "User-Agent", "X-Empty"):
+        assert name.fullmatch(header)
+    for bad_name in ("Bad Name", "X:Name", "X-Test\r\n", "café", ""):
+        assert not name.fullmatch(bad_name)
+    for header_value in ("frontend", "{session_id}", "${NAME}", "a\tb", ""):
+        assert value.fullmatch(header_value)
+    for bad_value in ("line1\r\nline2", "null\x00", "café", "del\x7f"):
+        assert not value.fullmatch(bad_value)
+
+
 def test_editor_schema_takes_the_answer_keys_the_terminal_takes():
     schema = json.loads((DOCS / "config.schema.json").read_text(encoding="utf-8"))
     answer = schema["properties"]["keys"]["properties"]["answer"]

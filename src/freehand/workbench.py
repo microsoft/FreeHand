@@ -328,9 +328,9 @@ def save_scripts(project: str, items: Any) -> list[dict]:
 
 
 ADVANCED = {"provider", "model", "api_base", "api_key_env", "auth", "reasoning_effort", "gateway",
-            "request_extra", "bash_timeout_s", "retry_budget_s", "shell_environment_policy", "request_max_retries",
-            "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction",
-            "context_window", "max_output_tokens", "image_max_bytes", "model_options", "service_tier"}
+            "request_extra", "request_headers", "bash_timeout_s", "retry_budget_s", "shell_environment_policy",
+            "request_max_retries", "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms",
+            "compaction", "context_window", "max_output_tokens", "image_max_bytes", "model_options", "service_tier"}
 
 
 def validate_advanced(values: dict) -> None:
@@ -386,6 +386,9 @@ def validate_advanced(values: dict) -> None:
                 validate_advanced(options)
         elif key in ("request_extra", "shell_environment_policy"):
             require(isinstance(value, dict), f"{key} must be a JSON object.")
+        elif key == "request_headers":
+            from freehand.runtime import providers
+            providers.validate_request_headers(value)
         elif key == "bash_timeout_s":
             require(type(value) in (int, float) and 1 <= value <= 86400, f"{key} must be 1–86400 seconds.")
         elif key == "retry_budget_s":

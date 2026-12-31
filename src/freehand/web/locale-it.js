@@ -1925,4 +1925,12 @@ export default {
   "Remove worktree?": "Rimuovere l’albero di lavoro?",
   "Remove skill?": "Rimuovere la competenza?",
   "restored": "Ripristinato",
+  "HTTP request headers (JSON)": "Intestazioni HTTP della richiesta (JSON)",
+  ["Sent as HTTP headers, not JSON body parameters. Use {session_id} for this conversation and ${NAME} "
+    + "for an environment variable; secrets stay in the environment. Example: {\"X-Project\": \"frontend\"}."]:
+    "Inviate come intestazioni HTTP, non come parametri del corpo JSON. Usa {session_id} per questa "
+      + "conversazione e ${NAME} per una variabile d'ambiente; i segreti restano nell'ambiente. Esempio: "
+      + "{\"X-Project\": \"frontend\"}.",
+  "Check the connection's request headers and referenced environment variables.":
+    "Controlla le intestazioni della richiesta della connessione e le variabili d'ambiente referenziate.",
 };

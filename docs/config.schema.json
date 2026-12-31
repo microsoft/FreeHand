@@ -121,6 +121,22 @@
       "enum": ["auto", "chatgpt", "api_key", "none", "google"], "default": "auto"
     },
     "request_extra": { "description": "Extra Chat Completions request fields.", "type": "object" },
+    "request_headers": {
+      "description": "Custom HTTP headers for model endpoints; {session_id} and ${NAME} expand at send time.",
+      "type": "object",
+      "maxProperties": 50,
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 8192,
+        "pattern": "^[\\x09\\x20-\\x7E]*$"
+      }
+    },
     "send_reasoning": {
       "description": "Include earlier reasoning in Chat Completions requests when the model expects it.",
       "enum": ["auto", true, false], "default": "auto"
@@ -188,6 +204,7 @@
               "api_key_env": { "$ref": "#/properties/api_key_env" },
               "auth": { "$ref": "#/properties/auth" },
               "request_extra": { "$ref": "#/properties/request_extra" },
+              "request_headers": { "$ref": "#/properties/request_headers" },
               "context_window": { "$ref": "#/properties/context_window" },
               "max_output_tokens": { "$ref": "#/properties/max_output_tokens" },
               "image_max_bytes": { "$ref": "#/properties/image_max_bytes" },

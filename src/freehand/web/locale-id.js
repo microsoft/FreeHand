@@ -1891,4 +1891,11 @@ export default {
   "Remove worktree?": "Hapus pohon kerja?",
   "Remove skill?": "Hapus keterampilan?",
   "restored": "Dipulihkan",
+  "HTTP request headers (JSON)": "Header permintaan HTTP (JSON)",
+  ["Sent as HTTP headers, not JSON body parameters. Use {session_id} for this conversation and ${NAME} "
+    + "for an environment variable; secrets stay in the environment. Example: {\"X-Project\": \"frontend\"}."]:
+    "Dikirim sebagai header HTTP, bukan parameter isi JSON. Gunakan {session_id} untuk percakapan ini "
+      + "dan ${NAME} untuk variabel lingkungan; rahasia tetap di lingkungan. Contoh: {\"X-Project\": \"frontend\"}.",
+  "Check the connection's request headers and referenced environment variables.":
+    "Periksa header permintaan koneksi dan variabel lingkungan yang dirujuk.",
 };

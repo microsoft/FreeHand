@@ -355,3 +355,62 @@ def test_connection_icon_is_optional_and_survives_profile_edits(client):
     assert next(p for p in state(client)["items"] if p["id"] == cid)["icon"] == icon
     assert post(client, operation="icon", id=cid, icon=None)[0] == 200
     assert "icon" not in session.read_settings()["connections"][cid]
+
+
+def test_request_headers_round_trip_edit_clear_and_profile_isolation(client):
+    alpha = {"provider": "openai-chat", "api_base": "https://alpha.example/v1", "model": "alpha", "auth": "none",
+             "request_headers": {"X-Project": "alpha", "X-Session": "{session_id}", "X-Token": "${ALPHA_TOKEN}"}}
+    beta = {"provider": "openai-chat", "api_base": "https://beta.example/v1", "model": "beta", "auth": "none",
+            "request_headers": {"X-Project": "beta"}}
+    ca, cb = add(client, "Alpha", alpha), add(client, "Beta", beta)
+    items = {p["id"]: p for p in state(client)["items"]}
+    assert items[ca]["config"]["request_headers"] == alpha["request_headers"]
+    assert items[cb]["config"]["request_headers"] == beta["request_headers"]
+    edited = {**alpha, "request_headers": {"X-Project": "alpha-2"}}
+    assert post(client, id=ca, name="Alpha", config=edited)[0] == 200
+    items = {p["id"]: p for p in state(client)["items"]}
+    assert items[ca]["config"]["request_headers"] == {"X-Project": "alpha-2"}
+    assert items[cb]["config"]["request_headers"] == beta["request_headers"]
+    cleared = dict(edited)
+    cleared.pop("request_headers")
+    assert post(client, id=ca, name="Alpha", config=cleared)[0] == 200
+    saved = session.read_settings()
+    assert "request_headers" not in saved["connections"][ca]["config"]
+    assert saved["connections"][cb]["config"]["request_headers"] == beta["request_headers"]
+
+
+def test_request_headers_connection_snapshot_survives_profile_edits(client):
+    original = {"provider": "openai-chat", "api_base": "https://active.example/v1", "model": "active",
+                "auth": "none", "request_headers": {"X-Project": "original", "X-Session": "{session_id}"}}
+    cid = add(client, "Active", original, default=True)
+    before = session.new_config(client.hub.cwd, interactive=True)
+    assert before["request_headers"] == original["request_headers"]
+    old_session = session.create(client.hub.cwd, interactive=True, config=before)
+    changed = {**original, "request_headers": {"X-Project": "changed"}}
+    assert post(client, id=cid, name="Active", config=changed)[0] == 200
+    after = session.new_config(client.hub.cwd, interactive=True)
+    assert after["request_headers"] == {"X-Project": "changed"}
+    assert json.loads((old_session / "config.json").read_text(encoding="utf-8"))["request_headers"] == \
+        original["request_headers"]
+
+
+@pytest.mark.parametrize("config", [
+    {"request_headers": ["X-Project"]},
+    {"request_headers": {"Bad Name": "v"}},
+    {"request_headers": {"Host": "evil.example"}},
+    {"request_headers": {"Authorization": "Bearer x"}},
+    {"request_headers": {"X-Foo": "a", "x-foo": "b"}},
+    {"request_headers": {"X-Test": "line1\r\nInjected: 1"}},
+    {"request_headers": {"X-Flag": True}},
+    {"provider": "openai-responses", "request_headers": {"session_id": "x"}},
+    {"provider": "anthropic", "auth": "api_key", "model": "claude-opus-5-5",
+     "request_headers": {"x-api-key": "x"}},
+    {"provider": "copilot", "auth": "auto", "request_headers": {"X-Project": "x"}},
+])
+def test_invalid_request_headers_are_rejected_without_partial_save(client, config):
+    before = session.read_settings()
+    bad = {"provider": "openai-chat", "api_base": "https://work.example/v1", "model": "custom", "auth": "none",
+           **config}
+    status, data = post(client, name="Bad", config=bad)
+    assert status == 400 and data["error"]
+    assert session.read_settings() == before

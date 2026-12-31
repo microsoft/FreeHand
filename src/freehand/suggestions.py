@@ -84,18 +84,20 @@ class Suggestions:
         if self.agent:
             self.agent.cancel()
 
-    def request(self, turn: str, cfg: dict[str, Any], entries: list[dict[str, Any]]) -> dict[str, Any]:
+    def request(self, turn: str, cfg: dict[str, Any], entries: list[dict[str, Any]],
+                session_id: str | None = None) -> dict[str, Any]:
         with self.lock:
             if self.saved.get("turn") == turn:
                 return dict(self.saved)
             self._cancel()
             self.save({"turn": turn, "status": "pending", "text": ""})
             stop = self.stop = threading.Event()
-            threading.Thread(target=self.work, args=(turn, dict(cfg), context(entries), stop),
+            threading.Thread(target=self.work, args=(turn, dict(cfg), context(entries), stop, session_id),
                              name="freehand-suggestion", daemon=True).start()
             return dict(self.saved)
 
-    def work(self, turn: str, cfg: dict[str, Any], text: str, stop: threading.Event) -> None:
+    def work(self, turn: str, cfg: dict[str, Any], text: str, stop: threading.Event,
+             session_id: str | None = None) -> None:
         reply, status = "", "empty"
         timer = threading.Timer(TIMEOUT_S, lambda: self.expire(stop))
         timer.daemon = True
@@ -112,6 +114,8 @@ class Suggestions:
                 agent = Agent(root)
                 agent.log_to_stderr = False
                 agent.start()
+                if session_id:
+                    agent.meta["session_id"] = session_id
                 request = SummaryRequest(agent)
                 request.prompt = PROMPT
                 request.items = [agent.provider.user([{"type": "input_text", "text": text}])]

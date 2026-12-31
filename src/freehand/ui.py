@@ -1878,7 +1878,9 @@ class Interactive:
         def work() -> None:
             try:
                 if session.models_stale() and auth.Store().has_login():
-                    session.refresh_models(auth.Store().access_token(), self.agent.cfg["api_base"])
+                    custom = providers.discovery_request_headers(self.agent.cfg, providers.RESPONSES)
+                    extra = {"headers": custom} if custom else {}
+                    session.refresh_models(auth.Store().access_token(), self.agent.cfg["api_base"], **extra)
                     window = session.context_window(str(self.agent.cfg["model"]))
                     if window and window != self.agent.cfg.get("context_window"):
                         self.set_session_config("context_window", window)
@@ -3525,12 +3527,14 @@ _models_lock = threading.Lock()
 
 
 def models_key(cfg: dict[str, Any]) -> tuple[str, ...]:
+    headers = cfg.get("request_headers")
+    header_key = json.dumps(headers, sort_keys=True, separators=(",", ":")) if headers else ""
     gw = cfg.get("gateway")
     if gw:
         return ("gateway", str(gw.get("api_base") or ""), str(gw.get("api_key_env") or ""),
-                json.dumps(gw, sort_keys=True))
+                json.dumps(gw, sort_keys=True), header_key)
     return (str(cfg.get("provider") or "openai-responses"), str(cfg.get("api_base") or ""),
-            str(cfg.get("api_key_env") or ""), str(cfg.get("auth") or "auto"))
+            str(cfg.get("api_key_env") or ""), str(cfg.get("auth") or "auto"), header_key)
 
 
 def models_scope(cfg: dict[str, Any]) -> str:
@@ -3645,26 +3649,30 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         return [m["slug"] for m in result["models"]]
     gw = cfg.get("gateway")
     if gw:                                           # every model the gateway serves, whichever API it takes
-        return [m["slug"] for m in auth.list_models(providers.request_key(str(gw.get("api_key_env") or "")),
-                                                    str(gw["api_base"]))]
+        key = providers.request_key(str(gw.get("api_key_env") or ""))
+        custom = providers.discovery_request_headers(cfg, providers.RESPONSES)
+        extra = {"headers": custom} if custom else {}
+        return [m["slug"] for m in auth.list_models(key, str(gw["api_base"]), **extra)]
     if cfg.get("auth") == "google":                  # Vertex AI lists no models for its Chat or Claude routes
         raise connections.DiscoveryGuidance(auth.google_problem() or "Vertex AI does not list its models here; enter "
                                             "a model ID, like google/gemini-4-neon or claude-opus-5-5.")
+    custom = providers.discovery_request_headers(cfg, provider)
+    extra = {"headers": custom} if custom else {}
     official = str(cfg.get("api_base") or "").rstrip("/") == providers.get(providers.RESPONSES).api_base
     if provider == "openai-responses" and official and plan_signs(cfg):
         # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s leaves a
         # retired token behind and the next refresh signs the person out.
         token = auth.Store().access_token()
-        models = session.refresh_models(token, cfg["api_base"], timeout=5)
+        models = session.refresh_models(token, cfg["api_base"], timeout=5, **extra)
         return [m["slug"] for m in models if m.get("visibility", "list") == "list" and m.get("slug")]
     key = None if cfg.get("auth") == "none" else providers.request_key(str(cfg.get("api_key_env") or ""))
     if provider == "anthropic":
         if not key:
             raise connections.DiscoveryGuidance("No Anthropic API key: `freehand login anthropic` saves one "
                                                 f"(or set ${cfg.get('api_key_env')}).")
-        return [m["slug"] for m in session.refresh_models(key, cfg["api_base"], provider, timeout=5)]
+        return [m["slug"] for m in session.refresh_models(key, cfg["api_base"], provider, timeout=5, **extra)]
     can_list = key or provider == "openai-chat" or cfg.get("auth") == "none"
-    return [m["slug"] for m in auth.list_models(key, cfg["api_base"])] if can_list else []
+    return [m["slug"] for m in auth.list_models(key, cfg["api_base"], **extra)] if can_list else []
 
 
 def discard(d: Path) -> None:

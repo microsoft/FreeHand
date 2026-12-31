@@ -61,6 +61,7 @@ own `config.json`.
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
 | `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
+| `request_headers` | an object | none | extra HTTP request headers for model endpoint requests (see below) |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
 | `cache_keepalive_s` | seconds | `240` | Anthropic cache refresh interval during commands; `0` or `null` disables it |
@@ -74,8 +75,8 @@ own `config.json`.
 | `gateway` | an object | none | one service for several model families: see [gateway.md](gateway.md) |
 | `mcp_servers` | `{"<name>": {...}}` | none | MCP servers, written by `freehand mcp add`: see [MCP servers](usage.md#mcp-servers) |
 
-`model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
-file; a session started with another `--provider` does not take them.
+`model`, `api_base`, `api_key_env`, `auth`, `request_extra`, `request_headers` and `service_tier` belong to the
+`provider` in the same file; a session started with another `--provider` does not take them.
 
 When you use `gpt-6.3-astra` directly through OpenAI's Responses API (ChatGPT sign-in or API key), Freehand sends
 fixed instructions as the first developer message so later requests can reuse the cached prefix. This is automatic
@@ -154,7 +155,53 @@ enable context compaction; that remains a separate setting.
 The snapshot ships with the Python package and desktop app; builds and normal use do not download it. Maintainers
 can update it with `uv run python scripts/model-metadata.py`, or generate it offline with
 `uv run python scripts/model-metadata.py --source /path/to/api.json`. The same input produces the same file.
-Custom request headers, capability declarations, pricing editors and named parameter variants are not implemented.
+Capability declarations, pricing editors and named parameter variants are not implemented.
+
+### Custom HTTP request headers
+
+Set `request_headers` in **Settings → Models → Advanced → Endpoint and authentication**, at the top level of
+`config.json` for new sessions, or in a session's `config.json` before resuming it. It is a JSON object mapping header
+names to string values, separate from `request_extra` (which changes Chat Completions JSON body fields):
+
+```json
+{
+  "request_headers": {
+    "X-Project": "frontend",
+    "CommandCode-Session-Id": "{session_id}",
+    "x-opencode-session": "{session_id}",
+    "X-API-Key": "${GATEWAY_KEY}"
+  }
+}
+```
+
+At most 50 headers are allowed. Names must be RFC 9110 tokens (1–256 characters), values printable ASCII (0–8192
+characters), and names differing only by case are rejected. Headers are connection-level: model options cannot
+override them. Headers are sent to the connection's model endpoint on
+Responses (HTTP and WebSocket), Chat Completions and Anthropic Messages including streaming, retries, WebSocket-to-HTTP
+fallback and prompt-cache keep-alives. They also apply to model discovery and checks (`freehand check`, `freehand
+models`, **Load models**) and conversation auxiliary requests (compaction, automatic titles and next-question
+suggestions). They are not sent to OAuth/token endpoints, the public model catalog, MCP servers, or the official GitHub
+Copilot SDK connection.
+
+Two tokens are expanded at send time, with no general templating:
+
+- `{session_id}` is the conversation's existing `meta.session_id`, formatted as a canonical hyphenated UUID when it is
+  a UUID and kept unchanged otherwise. It is stable across turns, retries, reconnects, resume, compaction, keep-alives,
+  titles and suggestions. Separate conversations have distinct IDs; a fork keeps its parent's copied ID, matching
+  existing session and prompt-cache behavior. One-off discovery requests use a fresh UUID when this token is present.
+- `${NAME}` reads an environment variable at send time, like MCP server `env` and `headers` values. An unset or empty
+  variable fails the request before sending, naming the header and variable; resolved values with CR/LF, controls or
+  non-ASCII characters also fail before sending. There is no shell, file or `auth.json` interpolation. Secrets stay
+  in the environment; `config.json` stores only the reference.
+
+Protected transport headers (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`, `Content-Type`,
+`Accept`, `Accept-Encoding`, `Proxy-*`, `Sec-WebSocket-*`, and similar) and `Authorization` cannot be set.
+`User-Agent` may be overridden for gateways that require client identification. Headers Freehand generates for a
+request (`session_id` on Responses, `x-session-id` on OpenRouter Chat, `x-api-key` for Anthropic) cannot be
+overridden: conflicting entries fail before sending. Other custom authentication headers (for example
+`X-API-Key: ${MY_KEY}` with `auth: none`) are allowed when the value is an environment reference; literal values are
+saved in `config.json`, so do not put credentials there. Header values are not logged or written to the call trace,
+and API redirects remain errors so headers never follow to another address.
 
 Connection changes in Settings affect **new conversations only**; an existing conversation retains its connection
 snapshot, including gateway routes and model overrides, until a model of another connection is picked in

@@ -61,6 +61,12 @@ boundary around Freehand, and inside it every decision is the model's.
     selected release and its dependencies in that environment after sessions exit.
     Set `"auto_update": false` for [notices only](usage.md#updates);
   - installed desktop releases check GitHub Releases for updates (disabled in development builds).
+- **Custom request headers stay on the configured endpoint.** `request_headers` accepts only validated single-line
+  ASCII HTTP headers and two tokens: `{session_id}` (the conversation ID) and `${NAME}` (an environment variable,
+  resolved at send time). Reserved transport and credential headers, including `Authorization`, cannot be overridden.
+  Missing variables, unsafe values or auth conflicts fail before any request is sent. Resolved header values are not
+  written to logs or the call trace, API redirects remain errors so headers do not follow to another address, and
+  secrets should stay in environment references rather than literal `config.json` values.
 - **Safety refusals stop the turn.** When a provider's safety classifier stops a response, nothing from that response
   is kept or run, and the request is not retried on another model.
 

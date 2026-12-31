@@ -50,6 +50,156 @@ except ImportError:                    # run as a script (container mode)
 COPILOT = "copilot"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
+MAX_REQUEST_HEADERS = 50
+MAX_HEADER_NAME = 256
+MAX_HEADER_VALUE = 8192
+_HEADER_NAME = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+_HEADER_VALUE = re.compile(r"^[\x09\x20-\x7e]*$")
+_ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_PROTECTED_HEADERS = frozenset({
+    "authorization", "proxy-authorization", "host", "content-length", "transfer-encoding", "connection",
+    "keep-alive", "proxy-connection", "upgrade", "te", "trailer", "expect", "content-type", "accept",
+    "accept-encoding",
+})
+_PROTECTED_PREFIXES = ("sec-websocket-",)
+
+
+class RequestHeaderError(ValueError):
+    """Invalid, protected or unresolvable custom request headers; the request is not sent."""
+
+
+def _shown_header_name(name: Any) -> str:
+    text = repr(name)
+    return text if len(text) <= 100 else text[:97] + "..."
+
+
+def validate_request_headers(value: Any) -> dict[str, str]:
+    """Validate the request_headers setting: a JSON object of valid HTTP header names to string values."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise RequestHeaderError("Request headers must be a JSON object of string values.")
+    if len(value) > MAX_REQUEST_HEADERS:
+        raise RequestHeaderError(f"Request headers allow at most {MAX_REQUEST_HEADERS} headers.")
+    result: dict[str, str] = {}
+    seen: dict[str, str] = {}
+    for raw_name, raw_value in value.items():
+        if not isinstance(raw_name, str) or not raw_name or len(raw_name) > MAX_HEADER_NAME \
+                or not _HEADER_NAME.fullmatch(raw_name):
+            raise RequestHeaderError(
+                f"Invalid header name {_shown_header_name(raw_name)}: use an RFC 9110 token without spaces or "
+                "control characters.")
+        name = raw_name
+        lower = name.lower()
+        if lower in seen:
+            raise RequestHeaderError(f"Duplicate header {name!r}: header names are case-insensitive.")
+        if lower in _PROTECTED_HEADERS or lower.startswith(_PROTECTED_PREFIXES):
+            raise RequestHeaderError(
+                f"Header {name!r} is managed by Freehand and cannot be set in request_headers.")
+        if not isinstance(raw_value, str):
+            raise RequestHeaderError(f"Invalid value for header {name!r}: expected a string.")
+        if len(raw_value) > MAX_HEADER_VALUE or not _HEADER_VALUE.fullmatch(raw_value):
+            raise RequestHeaderError(
+                f"Invalid value for header {name!r}: use printable ASCII characters only.")
+        seen[lower] = name
+        result[name] = raw_value
+    return result
+
+
+def canonical_session_id(value: Any) -> str:
+    """Canonical hyphenated UUID for session values; a non-UUID legacy string is kept unchanged."""
+    text = str(value or "")
+    try:
+        return str(uuid.UUID(text))
+    except ValueError:
+        return text
+
+
+def resolve_request_headers(value: Any, *, session_id: Any = None, generated: tuple[str, ...] | list[str] = (),
+                            env: Any = None) -> dict[str, str]:
+    """Validate and resolve {session_id} and ${NAME} in request_headers without changing config values."""
+    headers = validate_request_headers(value)
+    if not headers:
+        return {}
+    reserved = {str(name).lower() for name in generated}
+    environment = os.environ if env is None else env
+    resolved: dict[str, str] = {}
+    for name, raw in headers.items():
+        if name.lower() in reserved:
+            raise RequestHeaderError(
+                f"Header {name!r} conflicts with a header Freehand sends for this request.")
+        text = raw
+        if "{session_id}" in text:
+            if not session_id:
+                raise RequestHeaderError(
+                    f"Header {name!r} uses {{session_id}}, but no conversation session is available.")
+            text = text.replace("{session_id}", canonical_session_id(session_id))
+        missing: list[str] = []
+
+        def replace_env(match: re.Match[str]) -> str:
+            variable = match.group(1)
+            found = environment.get(variable)
+            if found is None or found == "":
+                missing.append(variable)
+                return ""
+            return str(found)
+
+        text = _ENV_REFERENCE.sub(replace_env, text)
+        if missing:
+            raise RequestHeaderError(
+                f"Header {name!r} references environment variable {missing[0]!r}, which is not set.")
+        if len(text) > MAX_HEADER_VALUE:
+            raise RequestHeaderError(
+                f"Header {name!r} resolves to a value longer than {MAX_HEADER_VALUE} characters.")
+        if not _HEADER_VALUE.fullmatch(text):
+            raise RequestHeaderError(
+                f"Header {name!r} resolves to a value with unsupported characters; use printable ASCII only.")
+        resolved[name] = text
+    return resolved
+
+
+def merge_request_headers(base: dict[str, str], custom: Any, *,
+                          overridable: tuple[str, ...] = ("user-agent",)) -> dict[str, str]:
+    """Merge custom headers over transport defaults; only user-agent may override a default."""
+    custom_headers = validate_request_headers(custom)
+    if not custom_headers:
+        return dict(base)
+    merged = dict(base)
+    base_by_lower = {name.lower(): name for name in merged}
+    overridable_lower = {name.lower() for name in overridable}
+    for name, value in custom_headers.items():
+        lower = name.lower()
+        if lower in base_by_lower:
+            if lower not in overridable_lower:
+                raise RequestHeaderError(
+                    f"Header {name!r} conflicts with a header Freehand sends for this request.")
+            merged.pop(base_by_lower.pop(lower))
+        merged[name] = value
+    return merged
+
+
+def with_request_headers(agent: Any, base: dict[str, str], *,
+                         generated: tuple[str, ...] = ()) -> dict[str, str]:
+    """Resolve this agent's request_headers and merge them with the headers the provider built."""
+    cfg = getattr(agent, "cfg", None)
+    spec = cfg.get("request_headers") if isinstance(cfg, dict) else None
+    meta = getattr(agent, "meta", None)
+    session_id = meta.get("session_id") if isinstance(meta, dict) else None
+    custom = resolve_request_headers(spec, session_id=session_id,
+                                     generated=tuple(base) + tuple(generated))
+    return merge_request_headers(base, custom)
+
+
+def discovery_request_headers(cfg: Any, provider_name: str | None = None) -> dict[str, str]:
+    """Resolved custom headers for one-off model discovery, with a fresh session ID when {session_id} is used."""
+    spec = cfg.get("request_headers") if isinstance(cfg, dict) else None
+    headers = validate_request_headers(spec)
+    if not headers:
+        return {}
+    session_id = uuid.uuid4().hex if any("{session_id}" in value for value in headers.values()) else None
+    generated = ("x-api-key",) if provider_name == ANTHROPIC else ()
+    return resolve_request_headers(headers, session_id=session_id, generated=generated)
+
 
 def context_exhausted(resp: dict[str, Any]) -> bool:
     """A full input window cannot be fixed by continuing an answer as for max_tokens."""
@@ -394,13 +544,14 @@ class Responses:
     def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
         cfg = agent.cfg
         body = self.body(agent, kind == "chatgpt")
-        headers = {"Content-Type": "application/json"}
+        base = {"Content-Type": "application/json"}
         if token:
-            headers["Authorization"] = f"Bearer {token}"
-        if cfg.get("prompt_cache_key", True):
+            base["Authorization"] = f"Bearer {token}"
+        if cfg.get("prompt_cache_key", True) and agent.meta.get("session_id"):
             # Session affinity. Without this header the ChatGPT sign-in route sent each call to a different cache:
             # 0 of 4 calls hit it on a 8K-token prefix; with it, 98% of the prefix was cached (2026-10-11).
-            headers["session_id"] = str(uuid.UUID(agent.meta["session_id"]))
+            base["session_id"] = canonical_session_id(agent.meta.get("session_id"))
+        headers = with_request_headers(agent, base)
         url = str(cfg["api_base"]).rstrip("/") + "/responses"
         agent.sending(body, "input")
         if self.steerable(agent):
@@ -1211,11 +1362,13 @@ class Chat:
         if not agent.cfg.get("api_base"):
             raise HTTPStatusError(400, json.dumps({"error": {"message": "openai-chat needs api_base, e.g. "
                                                              "https://openrouter.ai/api/v1"}}))
-        headers = {"Content-Type": "application/json"}
+        base = {"Content-Type": "application/json"}
         if token:
-            headers["Authorization"] = f"Bearer {token}"
-        if "openrouter.ai" in (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower():
-            headers["x-session-id"] = str(uuid.UUID(agent.meta["session_id"]))
+            base["Authorization"] = f"Bearer {token}"
+        host = urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or ""
+        if "openrouter.ai" in host.lower() and agent.meta.get("session_id"):
+            base["x-session-id"] = canonical_session_id(agent.meta.get("session_id"))
+        headers = with_request_headers(agent, base)
         url = str(agent.cfg["api_base"]).rstrip("/") + "/chat/completions"
         body = self.body(agent)
         agent.sending(body, "messages")
@@ -1381,7 +1534,7 @@ VERTEX = re.compile(r"(?P<root>https?://[^/]+/v1)/projects/(?P<project>[^/]+)/lo
 
 
 def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout: float = 300,
-                     google: bool = False) -> Any:
+                     google: bool = False, headers: dict[str, str] | None = None) -> Any:
     """An SDK client. Loopback addresses (a local gateway, a test double) never go through a proxy: the SDK mounts the
     system proxy for every host, and unlike urllib it ignores the macOS proxy exception list, so 127.0.0.1 would be
     sent to the proxy. A mount of None is httpx's own "no proxy" rule (the same one NO_PROXY produces).
@@ -1400,6 +1553,8 @@ def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout:
     if urllib.parse.urlsplit(base_url).hostname in ("127.0.0.1", "localhost", "::1"):
         mounts = {"all://127.0.0.1": None, "all://localhost": None, "all://[::1]": None}
     kwargs["http_client"] = anthropic.DefaultHttpxClient(follow_redirects=False, mounts=mounts)
+    if headers:
+        kwargs["default_headers"] = dict(headers)
     if vertex:
         return anthropic.AnthropicVertex(access_token=api_key, project_id=vertex["project"],
                                          region=vertex["location"], **{**kwargs, "base_url": vertex["root"]})
@@ -1686,8 +1841,12 @@ class Anthropic:
             env = key_env(agent.cfg, self)
             need = f"set {env}" if env else 'name the variable that holds the key for this address ("api_key_env")'
             raise HTTPStatusError(401, json.dumps({"error": {"type": "authentication_error", "message": need}}))
+        custom = resolve_request_headers(agent.cfg.get("request_headers"),
+                                         session_id=agent.meta.get("session_id"), generated=("x-api-key",))
+        extra = {"headers": custom} if custom else {}
         client = anthropic_client(token, str(agent.cfg.get("api_base") or self.api_base),
-                                  timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google")
+                                  timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google",
+                                  **extra)
         params = self.params(agent)
         points = self.cache_points(agent.request_ends, params["messages"])
         agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)
@@ -1771,7 +1930,11 @@ class Anthropic:
         # The zero-output Messages API is non-streaming. Never fall back to generating a reply.
         url = str(agent.cfg.get("api_base") or self.api_base)
         google = agent.cfg.get("auth") == "google"
-        with anthropic_client(token, url, timeout=min(response_timeout(agent), 30), google=google) as client:
+        custom = resolve_request_headers(agent.cfg.get("request_headers"),
+                                         session_id=agent.meta.get("session_id"), generated=("x-api-key",))
+        extra = {"headers": custom} if custom else {}
+        with anthropic_client(token, url, timeout=min(response_timeout(agent), 30), google=google,
+                              **extra) as client:
             _hook_httpx_sockets(client, tracker)
             msg = client.beta.messages.create(**{**wire, "max_tokens": 0})
             return self.usage(msg.to_dict())
@@ -1843,10 +2006,10 @@ class Copilot(Chat):
             import copilot
         cfg = agent.cfg
         if (cfg.get("gateway") or (cfg.get("api_base") or self.api_base).rstrip("/") != self.api_base
-                or cfg.get("auth") not in (None, "auto") or cfg.get("request_extra")
+                or cfg.get("auth") not in (None, "auto") or cfg.get("request_extra") or cfg.get("request_headers")
                 or cfg.get("max_output_tokens")):
             raise HTTPStatusError(400, "Copilot uses the official SDK sign-in; custom endpoints, authentication "
-                                  "modes, request_extra and max_output_tokens are not supported.")
+                                  "modes, request_headers, request_extra and max_output_tokens are not supported.")
         if self.bridge is None:
             self.bridge = copilot.Bridge()
         body = {"model": cfg["model"], "prompt": agent.prompt, "items": imagefiles.outgoing(agent, self.name),

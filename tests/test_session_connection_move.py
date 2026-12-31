@@ -17,9 +17,11 @@ def services(monkeypatch):
     source, work = FakeResponses([[say("from the source")], [say("source again")]]), FakeChat([{"content": "from work"}])
     monkeypatch.setenv("SOURCE_KEY", "fake-source-key")
     session.write_settings({"provider": "openai-responses", "api_base": source.url, "auth": "api_key",
-                            "api_key_env": "SOURCE_KEY", "model": "source-model"})
+                            "api_key_env": "SOURCE_KEY", "model": "source-model",
+                            "request_headers": {"X-Connection": "source", "X-Only-Source": "yes"}})
     cid = connections.mutate({"name": "Work", "key": "fake-work-key", "config": {
-        "provider": "openai-chat", "api_base": work.url + "/v1", "auth": "api_key"}})["id"]
+        "provider": "openai-chat", "api_base": work.url + "/v1", "auth": "api_key",
+        "request_headers": {"X-Connection": "work", "X-Only-Work": "yes"}}})["id"]
     connections.mutate({"operation": "models", "id": "current", "models": ["source-model"]})
     connections.mutate({"operation": "models", "id": cid, "models": ["work-model"]})
     try:
@@ -35,6 +37,10 @@ def sent_text(request):
 
 def bearer(headers):
     return next(v for k, v in headers.items() if k.lower() == "authorization")
+
+
+def header(headers, name):
+    return {k.lower(): v for k, v in headers.items()}.get(name.lower())
 
 
 def run(c, text):
@@ -89,6 +95,30 @@ def test_browser_moves_a_conversation_and_back(tmp_path, services):
         reopened = control.Controller(c.dir, tmp_path)
         assert reopened.state()["connection"] == "current" and reopened.agent.provider.name == "openai-responses"
         reopened.closed = True
+    finally:
+        c.closed = True
+
+
+def test_connection_switch_carries_only_the_target_request_headers(tmp_path, services):
+    source, work, cid = services
+    c = control.Controller(session.create(tmp_path, interactive=True), tmp_path)
+    try:
+        run(c, "first question")
+        assert header(source.headers[0], "X-Connection") == "source"
+        assert header(source.headers[0], "X-Only-Source") == "yes"
+        assert work.headers == []
+        c.configure("model", "work-model", cid)
+        assert json.loads((c.dir / "config.json").read_text())["request_headers"] == {
+            "X-Connection": "work", "X-Only-Work": "yes"}
+        run(c, "second question")
+        assert header(work.headers[0], "X-Connection") == "work"
+        assert header(work.headers[0], "X-Only-Work") == "yes"
+        assert header(work.headers[0], "X-Only-Source") is None
+        c.configure("model", "source-model", "current")
+        run(c, "third question")
+        assert header(source.headers[1], "X-Connection") == "source"
+        assert header(source.headers[1], "X-Only-Source") == "yes"
+        assert header(source.headers[1], "X-Only-Work") is None
     finally:
         c.closed = True
 

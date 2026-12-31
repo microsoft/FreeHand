@@ -41,14 +41,14 @@ DISPLAY_NOTE = ("\n## Displaying images\n\n"
 INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply without a tool call ends your turn and is "
                     "shown to them; their next message continues the session.\n")
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
-                 "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
-                 "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
-                 "request_user_input", "next_question", "send_reasoning", "image_max_bytes",
+                 "request_headers", "shell_environment_policy", "retry_budget_s", "request_max_retries",
+                 "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction",
+                 "progress_updates", "request_user_input", "next_question", "send_reasoning", "image_max_bytes",
                  "context_window", "max_output_tokens", "model_options", "service_tier",
                  "cache_keepalive_s", "cache_keepalive_max")
 RETRY_BUDGET_S = None
-PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
-                     "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
+PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "request_headers",
+                     "context_window", "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
 INSTRUCTION_FALLBACKS = ["CLAUDE.md"]          # setting `instruction_fallbacks`: read when a directory has no AGENTS.md
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 # Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
@@ -604,15 +604,17 @@ def models_cache() -> dict[str, Any]:
 
 
 def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES,
-                   timeout: float = 60) -> list[dict[str, Any]]:
+                   timeout: float = 60, headers: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """Fetch the model list with its metadata (context windows) and cache it in $FREEHAND_HOME/models.json."""
     if provider == providers.ANTHROPIC:
-        with providers.anthropic_client(token, api_base, max_retries=0, timeout=timeout) as client:
+        extra = {"headers": headers} if headers else {}
+        with providers.anthropic_client(token, api_base, max_retries=0, timeout=timeout, **extra) as client:
             # One page is enough for discovery; iterating the SDK pager can issue unbounded requests.
             models = [{"slug": m.id, "display_name": m.display_name, "context_window": m.max_input_tokens,
                        "visibility": "list"} for m in client.models.list(limit=1000).data]
     else:
-        data = auth.get_json(f"{api_base.rstrip('/')}/models", token, timeout=timeout)
+        extra = {"headers": headers} if headers else {}
+        data = auth.get_json(f"{api_base.rstrip('/')}/models", token, timeout=timeout, **extra)
         models = data.get("models") or [
             {"slug": m.get("id"), "display_name": m.get("name") or m.get("display_name"),
              "context_window": (m.get("context_window") or m.get("context_length") or m.get("max_model_len")
@@ -1195,6 +1197,11 @@ def auto_title(d: Path) -> str | None:
     if not asked:
         return None
     cfg = json.loads(osutil.read_text((d / "config.json")))
+    try:
+        source_meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
+    except (FileNotFoundError, ValueError, OSError):
+        source_meta = {}
+    source_session_id = source_meta.get("session_id") if isinstance(source_meta, dict) else None
     with tempfile.TemporaryDirectory(prefix="freehand-title-") as td:
         h = Path(td) / "title"
         h.mkdir()
@@ -1206,6 +1213,8 @@ def auto_title(d: Path) -> str | None:
         agent.log_to_stderr = False
         try:
             agent.start()
+            if source_session_id:
+                agent.meta["session_id"] = source_session_id
             text = f"The person wrote:\n{asked[:2000]}" + (f"\n\nThe reply began:\n{said[:1000]}" if said else "")
             agent.items = [agent.provider.user([{"type": "input_text", "text": text}])]
             _, calls, reply = agent.provider.digest(agent.call_model(), False)

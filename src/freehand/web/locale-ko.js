@@ -1706,4 +1706,10 @@ export default {
   "Remove worktree?": "작업 트리를 삭제할까요?",
   "Remove skill?": "스킬을 삭제할까요?",
   "restored": "복원됨",
+  "HTTP request headers (JSON)": "HTTP 요청 헤더(JSON)",
+  ["Sent as HTTP headers, not JSON body parameters. Use {session_id} for this conversation and ${NAME} "
+    + "for an environment variable; secrets stay in the environment. Example: {\"X-Project\": \"frontend\"}."]:
+    "JSON 본문 매개변수가 아니라 HTTP 헤더로 전송됩니다. 이 대화에는 {session_id}, 환경 변수에는 ${NAME}을 사용하세요. 비밀 값은 환경에 남습니다. 예: "
+      + "{\"X-Project\": \"frontend\"}.",
+  "Check the connection's request headers and referenced environment variables.": "연결의 요청 헤더와 참조된 환경 변수를 확인하세요.",
 };

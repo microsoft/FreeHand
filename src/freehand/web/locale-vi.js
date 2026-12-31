@@ -1870,4 +1870,12 @@ export default {
   "Remove worktree?": "Xóa cây làm việc?",
   "Remove skill?": "Xóa kỹ năng?",
   "restored": "Đã khôi phục",
+  "HTTP request headers (JSON)": "Tiêu đề yêu cầu HTTP (JSON)",
+  ["Sent as HTTP headers, not JSON body parameters. Use {session_id} for this conversation and ${NAME} "
+    + "for an environment variable; secrets stay in the environment. Example: {\"X-Project\": \"frontend\"}."]:
+    "Được gửi dưới dạng tiêu đề HTTP, không phải tham số nội dung JSON. Dùng {session_id} cho cuộc trò "
+      + "chuyện này và ${NAME} cho biến môi trường; bí mật vẫn ở trong môi trường. Ví dụ: {\"X-Project\": "
+      + "\"frontend\"}.",
+  "Check the connection's request headers and referenced environment variables.":
+    "Kiểm tra tiêu đề yêu cầu của kết nối và các biến môi trường được tham chiếu.",
 };

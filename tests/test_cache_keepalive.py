@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+import uuid
 
 import pytest
 
@@ -238,3 +239,17 @@ def test_user_can_disable_keepalives_for_new_sessions(tmp_path, monkeypatch):
     (tmp_path / "config.json").write_text(json.dumps(settings))
     config = session.new_config(tmp_path, interactive=True)
     assert config["cache_keepalive_s"] == 0 and config["cache_keepalive_max"] == 3
+
+
+def test_cache_keepalive_requests_carry_custom_headers_and_the_conversation_id(tmp_path, monkeypatch):
+    srv, h = run(tmp_path, monkeypatch, [[tool_use("bash", 1, command="sleep 1.4; echo ready")], [text("done")]],
+                 request_headers={"X-Project": "frontend", "X-Conversation": "{session_id}",
+                                  "User-Agent": "custom-client/1.0"})
+    expected = str(uuid.UUID(meta(h)["session_id"]))
+    assert srv.headers and srv.keepalives and len(srv.keepalive_headers) == len(srv.keepalives)
+    for headers in [*srv.headers, *srv.keepalive_headers]:
+        lowered = {k.lower(): v for k, v in headers.items()}
+        assert lowered["x-project"] == "frontend"
+        assert lowered["x-conversation"] == expected
+        assert lowered["user-agent"] == "custom-client/1.0"
+        assert lowered["x-api-key"] == "sk-ant-test"

@@ -1876,4 +1876,12 @@ export default {
   "Remove worktree?": "Çalışma ağacı kaldırılsın mı?",
   "Remove skill?": "Beceri kaldırılsın mı?",
   "restored": "Geri yüklendi",
+  "HTTP request headers (JSON)": "HTTP istek başlıkları (JSON)",
+  ["Sent as HTTP headers, not JSON body parameters. Use {session_id} for this conversation and ${NAME} "
+    + "for an environment variable; secrets stay in the environment. Example: {\"X-Project\": \"frontend\"}."]:
+    "JSON gövde parametreleri olarak değil, HTTP başlıkları olarak gönderilir. Bu konuşma için "
+      + "{session_id}, ortam değişkeni için ${NAME} kullanın; gizli değerler ortamda kalır. Örnek: "
+      + "{\"X-Project\": \"frontend\"}.",
+  "Check the connection's request headers and referenced environment variables.":
+    "Bağlantının istek başlıklarını ve başvurulan ortam değişkenlerini kontrol edin.",
 };

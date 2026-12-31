@@ -234,6 +234,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "shell_environment_policy": None,
     "send_reasoning": "auto",
     "request_extra": None,
+    "request_headers": None,
     "accounts": None,
     "retry_budget_s": None,
     "request_max_retries": 4,
@@ -279,6 +280,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
                                     "ignore_default_excludes, exclude, include_only, set",
         "send_reasoning": "openai-chat: auto | true | false: send earlier reasoning back where the model expects it",
         "request_extra": "openai-chat: extra request fields for the service, e.g. {\"reasoning\": {\"effort\": \"high\"}}",
+        "request_headers": "HTTP request headers for model endpoint calls, mapped by name; {session_id} is the "
+                           "conversation ID and ${NAME} reads an environment variable, e.g. "
+                           "{\"X-Project\": \"frontend\", \"CommandCode-Session-Id\": \"{session_id}\"}",
         "retry_budget_s": "optional cap on accumulated retry waits per model call, excluding request time; "
                           "null = use retry counts and keep waiting for a lost network",
         "request_max_retries": "HTTP request retries (0-100, default 4)",
@@ -1433,6 +1437,9 @@ class Agent:
             self.meta["auth"] = kind
             try:
                 return self._send_request(token, kind)
+            except _providers.RequestHeaderError as exc:
+                self._check_cancel()
+                raise ModelError(0, f"Request headers: {exc}") from None
             except json.JSONDecodeError as exc:
                 self._check_cancel()
                 unreadable += 1
@@ -1949,6 +1956,9 @@ class Agent:
         """Headless: work on task.md until the model replies without a tool call or a stop condition is reached."""
         with self._session_lock():
             resumed = self.start()
+            persisted = read_json(self.state_dir / "meta.json", None)
+            if not isinstance(persisted, dict) or not persisted.get("session_id"):
+                self.save_meta()
             if not resumed:
                 tf = self.h / "task.md"
                 task = tf.read_text(encoding="utf-8") if tf.exists() else "No task given."

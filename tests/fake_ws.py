@@ -43,6 +43,8 @@ class FakeResponsesWS:
         self.creates: list[dict] = []          # every response.create body
         self.steers: list[dict] = []
         self.http: list[dict] = []             # bodies POSTed over HTTP (the fallback)
+        self.ws_headers: list[dict] = []       # WebSocket handshake headers
+        self.http_headers: list[dict] = []     # HTTP fallback headers
         self.holding = threading.Event()       # a held response is waiting for a steer
         srv = self
 
@@ -55,6 +57,7 @@ class FakeResponsesWS:
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 srv.http.append(body)
+                srv.http_headers.append(dict(self.headers))
                 entry = srv.script.pop(0) if srv.script else [{"type": "message", "role": "assistant", "content": [
                     {"type": "output_text", "text": "script exhausted"}]}]
                 resp = {"id": f"http{len(srv.http)}", "status": "completed", "model": "fake", "output": entry,
@@ -67,6 +70,7 @@ class FakeResponsesWS:
                 self.wfile.write(data)
 
             def do_GET(self):
+                srv.ws_headers.append(dict(self.headers))
                 if refuse:
                     self.send_response(refuse)
                     self.send_header("Content-Length", "2")

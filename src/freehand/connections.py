@@ -9,6 +9,7 @@ import re
 from typing import Any
 import uuid
 import urllib.error
+import urllib.parse
 
 from freehand import session
 from freehand.runtime import auth, osutil, providers
@@ -172,6 +173,8 @@ def validate(config: Any) -> dict:
     require(config.get("auth") != "none" or config["provider"] != providers.ANTHROPIC,
             "Anthropic Messages currently requires an API key; use an API-key connection.")
     if config["provider"] == providers.COPILOT:
+        require(not config.get("request_headers"),
+                "GitHub Copilot uses the official SDK sign-in and does not support custom request headers.")
         require(config.get("auth") in (None, "auto") and not config.get("gateway")
                 and not config.get("request_extra") and not config.get("max_output_tokens")
                 and (config.get("api_base") or providers.Copilot.api_base)
@@ -189,6 +192,20 @@ def validate(config: Any) -> dict:
     if config.get("api_base"):
         require("{" not in str(config["api_base"]), "Fill in the region, resource or project in the service's address.")
         config["api_base"] = endpoint(config["api_base"])
+    headers = config.get("request_headers")
+    if headers and not config.get("gateway"):
+        generated: set[str] = set()
+        if config["provider"] == providers.RESPONSES:
+            generated.add("session_id")
+        elif config["provider"] == providers.ANTHROPIC:
+            generated.add("x-api-key")
+        elif config["provider"] == providers.CHAT:
+            host = (urllib.parse.urlparse(str(config.get("api_base") or "")).hostname or "").lower()
+            if "openrouter.ai" in host:
+                generated.add("x-session-id")
+        for name in headers:
+            require(name.lower() not in generated,
+                    f"Header {name!r} conflicts with a header Freehand sends for this request.")
     return config
 
 
@@ -230,6 +247,8 @@ def saved_models(cfg: dict) -> list[str] | None:
     if cfg.get("gateway") != config.get("gateway"):
         return None
     if not cfg.get("gateway") and identity(cfg) != identity(config):
+        return None
+    if (cfg.get("request_headers") or None) != (config.get("request_headers") or None):
         return None
     return list(models)
 
@@ -286,6 +305,7 @@ def mutate(request: dict) -> dict:
                 config["api_key_env"] = f"FREEHAND_CONNECTION_{cid.upper()}_API_KEY"
             previous = profiles.get(cid)
             check_required = (previous is None or identity(previous["config"]) != identity(config)
+                              or previous["config"].get("request_headers") != config.get("request_headers")
                               or bool(key) or request.get("remove_key", False))
             if key or request.get("remove_key"):
                 env = (config.get("gateway") or {}).get("api_key_env")
@@ -442,6 +462,8 @@ class DiscoveryGuidance(LookupError):
 
 
 def discovery_error(exc: Exception) -> tuple[str, str]:
+    if isinstance(exc, providers.RequestHeaderError):
+        return "config", str(exc)
     if isinstance(exc, DiscoveryGuidance):
         return "credentials", str(exc)
     # Only known categories and numeric status codes leave the server: third-party text can contain credentials.

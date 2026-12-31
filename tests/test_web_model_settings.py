@@ -677,3 +677,68 @@ def test_gateway_icon_is_generated_or_chosen_without_changing_the_model(client, 
     page.wait_for(f"{glyph}.textContent === '代理'")
     page.eval("document.querySelector('.connection-icons [aria-label=Auto]').click()")
     page.wait_for(f"{mark} === {json.dumps(generated)}")
+
+
+def test_request_headers_round_trip_clear_validation_and_draft_preservation(client, chrome_page):
+    start(chrome_page, client, wb.create(client))
+    open_models(chrome_page)
+    headers_label = "HTTP request headers (JSON)"
+    body_label = "Extra request parameters (JSON)"
+    assert chrome_page.eval(f"Boolean(document.querySelector('[data-section=models] "
+                            f"[aria-label={json.dumps(headers_label)}]'))")
+    assert chrome_page.eval(f"Boolean(document.querySelector('[data-section=models] "
+                            f"[aria-label={json.dumps(body_label)}]'))")
+    chrome_page.eval("document.querySelector('[data-section=models] details').open = true")
+    headers = {"X-Project": "frontend", "CommandCode-Session-Id": "{session_id}"}
+    for label, value in [("Protocol", "openai-chat"), ("Default model", "header-model"),
+                         ("Endpoint", "https://gateway.example/v1"), ("Authentication", "none"),
+                         (headers_label, json.dumps(headers)),
+                         (body_label, '{"temperature":0.4}')]:
+        fill(chrome_page, label, value)
+    save(chrome_page)
+    loaded(chrome_page)
+    saved = session.read_settings()
+    assert saved["request_headers"] == headers and saved["request_extra"] == {"temperature": 0.4}
+    chrome_page.eval("document.querySelector('[data-section=models] details').open = true")
+    field = f"document.querySelector('[data-section=models] [aria-label={json.dumps(headers_label)}]')"
+    assert json.loads(chrome_page.eval(f"{field}.value")) == headers
+
+    before = session.settings_path().read_bytes()
+    fill(chrome_page, headers_label, "[1,2]")
+    save(chrome_page)
+    chrome_page.wait_for("$('notice').textContent.includes('must be a JSON object')")
+    assert session.settings_path().read_bytes() == before
+    assert chrome_page.eval(f"{field}.value") == "[1,2]"
+
+    fill(chrome_page, headers_label, '{"Host":"evil.example"}')
+    save(chrome_page)
+    chrome_page.wait_for("$('notice').textContent.includes('cannot be set in request_headers')")
+    assert session.settings_path().read_bytes() == before
+    assert chrome_page.eval(f"{field}.value") == '{"Host":"evil.example"}'
+
+    chrome_page.eval("document.querySelector('[data-section=models] details').open = true")
+    fill(chrome_page, headers_label, "")
+    save(chrome_page)
+    loaded(chrome_page)
+    cleared = session.read_settings()
+    assert "request_headers" not in cleared
+    assert cleared["request_extra"] == {"temperature": 0.4}
+    chrome_page.eval("document.querySelector('[data-section=models] details').open = true")
+    assert chrome_page.eval(f"{field}.value") == ""
+
+
+def test_editing_request_headers_requires_saving_before_load_models(client, chrome_page, monkeypatch):
+    calls = []
+    monkeypatch.setattr(ui, "models_now", lambda cfg: calls.append(cfg.copy()) or ["alpha"])
+    monkeypatch.setattr(ui, "list_models", ui.models_now)
+    start(chrome_page, client, wb.create(client))
+    chrome_page.wait_for("!view.modelsLoading")
+    calls.clear()
+    open_models(chrome_page)
+    chrome_page.eval("document.querySelector('[data-section=models] details').open = true")
+    fill(chrome_page, "HTTP request headers (JSON)", '{"X-Project":"frontend"}')
+    chrome_page.eval("[...document.querySelectorAll('[data-section=models] button')]"
+                     ".find(b => b.textContent === 'Load models').click()")
+    chrome_page.wait_for("[...document.querySelectorAll('.toast')]"
+                         ".some(n => n.textContent.includes('Save connection changes before loading models'))")
+    assert calls == []

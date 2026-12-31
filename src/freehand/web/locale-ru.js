@@ -1884,4 +1884,12 @@ export default {
   "Remove worktree?": "Удалить рабочее дерево?",
   "Remove skill?": "Удалить навык?",
   "restored": "Восстановлено",
+  "HTTP request headers (JSON)": "HTTP-заголовки запроса (JSON)",
+  ["Sent as HTTP headers, not JSON body parameters. Use {session_id} for this conversation and ${NAME} "
+    + "for an environment variable; secrets stay in the environment. Example: {\"X-Project\": \"frontend\"}."]:
+    "Отправляются как HTTP-заголовки, а не как параметры тела JSON. Используйте {session_id} для этого "
+      + "диалога и ${NAME} для переменной окружения; секреты остаются в окружении. Пример: {\"X-Project\": "
+      + "\"frontend\"}.",
+  "Check the connection's request headers and referenced environment variables.":
+    "Проверьте заголовки запроса подключения и указанные переменные окружения.",
 };

@@ -158,11 +158,18 @@ def post_form(url: str, fields: dict[str, str], timeout: float = 60) -> dict[str
     return json.loads(raw) if raw.strip() else {}
 
 
-def get_json(url: str, token: str | None = None, timeout: float = 60) -> Any:
-    headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
+def get_json(url: str, token: str | None = None, timeout: float = 60,
+             headers: dict[str, str] | None = None) -> Any:
+    base = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if token:
-        headers["Authorization"] = f"Bearer {token}"
-    with api_opener().open(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
+        base["Authorization"] = f"Bearer {token}"
+    if headers:
+        try:
+            from . import providers as _providers
+        except ImportError:                    # standalone runtime copied into a container
+            import providers as _providers     # type: ignore[no-redef]
+        base = _providers.merge_request_headers(base, headers)
+    with api_opener().open(urllib.request.Request(url, headers=base), timeout=timeout) as resp:
         return json.loads(resp.read())
 
 
@@ -477,10 +484,12 @@ def logout(store: Store) -> bool:
     return revoked
 
 
-def list_models(token: str, api_base: str = RESOURCE, timeout: float = 5) -> list[dict[str, Any]]:
+def list_models(token: str, api_base: str = RESOURCE, timeout: float = 5,
+                headers: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """Models this credential may use, in the server's order. Plan sign-in returns {"models": [...]} with slug,
     display_name and visibility (show only "list"); an API key returns the standard {"data": [{"id": ...}]}."""
-    data = get_json(f"{api_base.rstrip('/')}/models", token, timeout=timeout)
+    extra = {"headers": headers} if headers else {}
+    data = get_json(f"{api_base.rstrip('/')}/models", token, timeout=timeout, **extra)
     if isinstance(data.get("models"), list):
         return [{"slug": m.get("slug"), "name": m.get("display_name") or m.get("slug")}
                 for m in data["models"] if m.get("visibility", "list") == "list" and m.get("slug")]

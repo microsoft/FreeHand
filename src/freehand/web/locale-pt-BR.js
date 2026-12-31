@@ -1889,4 +1889,12 @@ export default {
   "Remove worktree?": "Remover a árvore de trabalho?",
   "Remove skill?": "Remover a habilidade?",
   "restored": "Restaurado",
+  "HTTP request headers (JSON)": "Cabeçalhos HTTP da solicitação (JSON)",
+  ["Sent as HTTP headers, not JSON body parameters. Use {session_id} for this conversation and ${NAME} "
+    + "for an environment variable; secrets stay in the environment. Example: {\"X-Project\": \"frontend\"}."]:
+    "Enviados como cabeçalhos HTTP, não como parâmetros do corpo JSON. Use {session_id} para esta "
+      + "conversa e ${NAME} para uma variável de ambiente; segredos permanecem no ambiente. Exemplo: "
+      + "{\"X-Project\": \"frontend\"}.",
+  "Check the connection's request headers and referenced environment variables.":
+    "Verifique os cabeçalhos de solicitação da conexão e as variáveis de ambiente referenciadas.",
 };
