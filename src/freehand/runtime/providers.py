@@ -125,6 +125,155 @@ class _ResponseItems:
         return final
 
 
+def _index(value: Any) -> int | None:
+    """An event's index as `_ResponseItems` reads it, or None when it is missing or unusable."""
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+class ReasoningEvents:
+    """A response's thinking as reasoning summary events, the only spelling the displays and the journal read.
+    A gateway may stream it as raw reasoning instead, as both (the first to send text is used for that item, so
+    nothing shows twice), only in the done events, or only in the finished reasoning item."""
+
+    ADDED, DELTA, DONE = (f"response.reasoning_summary_{name}" for name in ("part.added", "text.delta", "part.done"))
+    ROLES = {
+        "response.reasoning_text.delta": ("raw", "delta"),
+        "response.reasoning_text.done": ("raw", "text"),
+        ADDED: ("summary", "added"),
+        DELTA: ("summary", "delta"),
+        "response.reasoning_summary_text.done": ("summary", "text"),
+        DONE: ("summary", "end"),
+    }
+
+    def __init__(self) -> None:
+        self._reset()
+
+    def _reset(self) -> None:
+        self.channel: str | None = None                     # "raw" or "summary", once it has sent text for this item
+        self.begun = False                                  # a part was started and not ended yet
+        self.part: tuple[int, int] | None = None            # which part that is, if the gateway says
+        self.has_text = False                               # and whether it has text
+        self.parts: set[tuple[int, int]] = set()            # the parts that showed text
+        self.streaming: set[int | None] = set()             # output indexes that showed text and have not finished
+        self.items: dict[tuple[int, bool], bool] = {}       # finished items, keyed like _ResponseItems: text shown?
+        self.texts: set[tuple[str, bool]] = set()           # finished items' text, and whether they had an index
+
+    def translate(self, kind: str, data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+        if kind in self.ROLES:
+            return self._reasoning(*self.ROLES[kind], data)
+        if kind == "response.output_item.done":
+            return self._end_part() + self._finish_item(data) + [(kind, data)]
+        if kind in ("response.completed", "response.incomplete"):
+            out = self._end_part() + self._finish_response(data) + [(kind, data)]
+            self._reset()                                   # a chained response may come without its created event
+            return out
+        if kind == "response.created":
+            out = self._end_part() + [(kind, data)]
+            self._reset()
+            return out
+        return [(kind, data)]
+
+    def _reasoning(self, channel: str, role: str, data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+        if self.channel not in (None, channel):
+            return []
+        if role == "end":
+            return self._end_part()
+        item = _index(data.get("output_index"))
+        position = _index(data.get("content_index" if channel == "raw" else "summary_index"))
+        part = None if item is None or position is None else (item, position)
+        if role == "delta":
+            return self._stream(channel, part, data.get("delta"), data)
+        if role == "text":
+            return self._finish_part(channel, part, data)
+        if part in self.parts:
+            return []
+        return self._end_text() + self._begin_part()
+
+    def _stream(self, channel: str, part: tuple[int, int] | None, text: Any,
+                data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+        if not isinstance(text, str) or not text:
+            return []
+        self.channel, self.part = channel, part
+        self.streaming.add(_index(data.get("output_index")))
+        if part is not None:
+            self.parts.add(part)
+        return self._show(text, data)
+
+    def _finish_part(self, channel: str, part: tuple[int, int] | None,
+                     data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+        if self._streamed(part):
+            return self._end_part()
+        return self._end_text() + self._stream(channel, part, data.get("text"), data) + self._end_part()
+
+    def _streamed(self, part: tuple[int, int] | None) -> bool:
+        """Whether a done event repeats text already shown. Without indexes it belongs to the part in progress."""
+        return part in self.parts or (self.has_text and None in (part, self.part))
+
+    def _begin_part(self) -> list[tuple[str, dict[str, Any]]]:
+        begun, self.begun = self.begun, True
+        return [] if begun else [(self.ADDED, {})]
+
+    def _show(self, text: str, data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+        self.has_text = True
+        return self._begin_part() + [(self.DELTA, {**data, "type": self.DELTA, "delta": text})]
+
+    def _end_part(self) -> list[tuple[str, dict[str, Any]]]:
+        begun, self.begun, self.has_text, self.part = self.begun, False, False, None
+        return [(self.DONE, {})] if begun else []
+
+    def _end_text(self) -> list[tuple[str, dict[str, Any]]]:
+        """End the part in progress before another one, but keep one that was only announced."""
+        return self._end_part() if self.has_text else []
+
+    def _finish_item(self, data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+        item, index = data.get("item"), _index(data.get("output_index"))
+        if not isinstance(item, dict):
+            return []
+        key = (len(self.items) if index is None else index, index is not None)
+        if item.get("type") != "reasoning":
+            self.items[key] = False
+            return []
+        texts = self._item_texts(item)
+        # A replay may gain or lose its index, so across that difference only the text can tell it is the same item.
+        replayed = self.items.get(key, False) or any((text, index is None) in self.texts for text in texts)
+        streamed = bool(self.streaming if index is None else self.streaming & {index, None})
+        self.items[key] = replayed or streamed or bool(texts)
+        self.texts.update((text, index is not None) for text in texts)
+        self.streaming = set() if index is None else self.streaming - {index, None}
+        self.channel = None
+        return [] if replayed or streamed else self._show_parts(texts)
+
+    def _finish_response(self, data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+        response = data.get("response")
+        output = response.get("output") if isinstance(response, dict) else None
+        if not isinstance(output, list) or None in self.streaming:      # no telling which of the items were streamed
+            return []
+        out: list[tuple[str, dict[str, Any]]] = []
+        for i, item in enumerate(output):
+            texts = self._item_texts(item)
+            shown = i in self.streaming or self.items.get((i, True)) or self.items.get((i, False))
+            if not shown and not any((text, indexed) in self.texts for text in texts for indexed in (True, False)):
+                out += self._show_parts(texts)
+        return out
+
+    def _show_parts(self, texts: list[str]) -> list[tuple[str, dict[str, Any]]]:
+        return [event for text in texts for event in self._show(text, {}) + self._end_part()]
+
+    @staticmethod
+    def _item_texts(item: Any) -> list[str]:
+        if not isinstance(item, dict) or item.get("type") != "reasoning":
+            return []
+        for key in ("summary", "content"):
+            parts = item.get(key) if isinstance(item.get(key), list) else []
+            texts = [p["text"] for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str) and p["text"]]
+            if texts:
+                return texts
+        return []
+
+
 def read_stream(lines: Any, listener: Callable[[str, dict[str, Any]], Any] | None = None) -> dict[str, Any]:
     """Assemble a streamed Responses API call into the response object a non-streamed call returns.
     Output items come from `response.output_item.done` (complete items, including encrypted reasoning); the final
@@ -889,6 +1038,56 @@ def _merge_stream_list(acc: list[dict[str, Any]], incoming: Any) -> None:
             acc.append(dict(item))
 
 
+def _chat_reasoning(message: dict[str, Any]) -> Any:
+    """The plain reasoning text of a chat message or delta, under whichever name the service gives it."""
+    text = message.get("reasoning_text")
+    return message.get("reasoning_content") or message.get("reasoning") or (text if isinstance(text, str) else None)
+
+
+def _details_text(details: Any) -> str:
+    """The readable part of OpenRouter-style `reasoning_details` (encrypted entries have none)."""
+    entries = [d for d in details if isinstance(d, dict)] if isinstance(details, list) else []
+    texts = (d.get("text") or d.get("summary") for d in entries)
+    return "".join(t for t in texts if isinstance(t, str))
+
+
+class _ChatThinking:
+    """Which of a chat stream's reasoning fields to display. Services often send the same text in both: the plain
+    field is preferred, and `reasoning_details` is shown until the plain field has something else to say."""
+
+    def __init__(self, show: Callable[[str, dict[str, Any]], Any]) -> None:
+        self.show = show
+        self.plain = ""             # all of the plain field so far, which the transcript keeps
+        self.details = ""           # the details text on display
+        self.use_plain = False
+
+    def add(self, delta: dict[str, Any]) -> None:
+        piece = _chat_reasoning(delta)
+        plain = piece if isinstance(piece, str) else ""
+        self.plain += plain
+        self.use_plain = self.use_plain or bool(plain and not self.details)
+        if self.use_plain:
+            self._text(plain)
+            return
+        details = _details_text(delta.get("reasoning_details"))
+        self.details += details
+        self._text(details)
+        if not self.details.startswith(self.plain):
+            self._switch()
+
+    def _switch(self) -> None:
+        self.use_plain = True
+        if self.plain.startswith(self.details):
+            self._text(self.plain[len(self.details):])
+        else:
+            self.show(ReasoningEvents.DONE, {})
+            self._text(self.plain)
+
+    def _text(self, text: str) -> None:
+        if text:
+            self.show(ReasoningEvents.DELTA, {"delta": text})
+
+
 def _chat_used_call_ids(agent: Any) -> set[str]:
     """Tool-call IDs already in the transcript, so synthetic fallback IDs never collide across turns."""
     return {
@@ -1242,8 +1441,9 @@ class Chat:
         out: dict[str, Any] = {"role": "assistant", "content": msg.get("content") or ""}
         if msg.get("tool_calls"):
             out["tool_calls"] = _fill_chat_call_ids(msg["tool_calls"], used_ids)
-        if msg.get("reasoning_content") or msg.get("reasoning"):
-            out["reasoning_content"] = msg.get("reasoning_content") or msg.get("reasoning")
+        reasoning = _chat_reasoning(msg)
+        if reasoning:
+            out["reasoning_content"] = reasoning
         if msg.get("reasoning_details"):
             out["reasoning_details"] = msg["reasoning_details"]
         return {"output": out, "usage": self.usage(data.get("usage") or {}), "model": data.get("model"),
@@ -1276,12 +1476,12 @@ class Chat:
         return out
 
     def read_stream(self, lines: Any, agent: Any) -> dict[str, Any]:
-        content, reasoning, model, finish = "", "", None, None
+        content, model, finish = "", None, None
+        thinking = _ChatThinking(agent._on_stream)
         reasoning_details: list[dict[str, Any]] = []
         calls = _ChatCallAssembler()
         usage: dict[str, Any] = {}
         done = False
-        started_reasoning = False
         refused = False
         for _event, data in iter_sse(lines):
             if data.strip() == "[DONE]":
@@ -1302,14 +1502,7 @@ class Chat:
                 refused = refused or bool(delta.get("refusal"))
                 if delta.get("reasoning_details"):
                     _merge_stream_list(reasoning_details, delta["reasoning_details"])
-                if delta.get("reasoning_content") or delta.get("reasoning"):
-                    piece = delta.get("reasoning_content") or delta.get("reasoning")
-                    if isinstance(piece, str):
-                        if not started_reasoning:
-                            started_reasoning = True
-                            agent._on_stream("response.reasoning_summary_part.added", {})
-                        reasoning += piece
-                        agent._on_stream("response.reasoning_summary_text.delta", {"delta": piece})
+                thinking.add(delta)
                 if delta.get("content"):
                     content += delta["content"]
                     agent._on_stream("response.output_text.delta", {"delta": delta["content"]})
@@ -1318,16 +1511,14 @@ class Chat:
                 finish = choice.get("finish_reason") or finish
         if not done and finish is None:
             raise StreamInterrupted("the stream ended before its final chunk")
-        if started_reasoning:
-            agent._on_stream("response.reasoning_summary_part.done", {})
         agent._on_stream("response.output_item.done", {})
         agent._on_stream("response.completed", {})
         tool_calls = calls.finish(_chat_used_call_ids(agent))
         msg: dict[str, Any] = {"role": "assistant", "content": content or ("" if tool_calls else None)}
         if tool_calls:
             msg["tool_calls"] = tool_calls
-        if reasoning:
-            msg["reasoning_content"] = reasoning
+        if thinking.plain:
+            msg["reasoning_content"] = thinking.plain
         if reasoning_details:
             msg["reasoning_details"] = reasoning_details
         return {"output": msg, "usage": self.usage(usage), "model": model,
