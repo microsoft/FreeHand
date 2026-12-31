@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
+import ipaddress
 import json
 import math
 import os
@@ -277,17 +278,36 @@ def git_status(cwd: Path) -> dict:
             "remotes": read("remote").splitlines(), "stashes": read("stash", "list").splitlines()}
 
 
+def local_host(host: str | None) -> bool:
+    """True for a host on the person's own network: loopback, a private or link-local address, a single-label
+    name such as `myserver`, or a `.local` or `.internal` name. Plain HTTP is as private as that network, while a
+    public host needs HTTPS, because the request carries the API key."""
+    name = (host or "").strip("[]").rstrip(".").lower()
+    if not name:
+        return False
+    if name == "localhost" or name.endswith((".localhost", ".local", ".internal")):
+        return True
+    try:
+        address = ipaddress.ip_address(name)
+    except ValueError:
+        return "." not in name            # a single-label name is resolved on the local network
+    return address.is_loopback or address.is_private or address.is_link_local
+
+
 def endpoint(value: Any) -> str:
     require(isinstance(value, str), "An endpoint must be a URL.")
     try:
         parsed = urlsplit(value)
-        require(parsed.scheme in ("http", "https") and parsed.hostname and not parsed.username
-                and not parsed.password and not parsed.query and not parsed.fragment,
-                "Use an http(s) endpoint without credentials, query parameters or fragments.")
-        require(parsed.scheme == "https" or parsed.hostname in ("127.0.0.1", "localhost", "::1"),
-                "Remote endpoints must use HTTPS. HTTP is allowed only on loopback.")
+        host = parsed.hostname
     except ValueError:
         raise WorkbenchError("Invalid endpoint URL.") from None
+    # These checks sit outside the try, so their message reaches the person: a WorkbenchError is a ValueError, and
+    # catching it above would turn every refusal into "Invalid endpoint URL."
+    require(parsed.scheme in ("http", "https") and host and not parsed.username
+            and not parsed.password and not parsed.query and not parsed.fragment,
+            "Use an http(s) endpoint without credentials, query parameters or fragments.")
+    require(parsed.scheme == "https" or local_host(host),
+            "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.")
     return value.rstrip("/")
 
 
