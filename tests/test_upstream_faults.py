@@ -261,6 +261,5 @@ def test_a_reply_in_another_format_says_so_after_one_retry(tmp_path, monkeypatch
     {"type": "response.failed", "response": {"error": "model is overloaded"}},
 ])
 def test_a_responses_failure_given_as_text_reaches_the_person(tmp_path, monkeypatch, event):
-    monkeypatch.setattr("time.sleep", lambda s: None)
     (status, summary), _, _ = ask(tmp_path, monkeypatch, "openai-responses", [(event["type"], event)])
     assert status == "error" and "model is overloaded" in summary
