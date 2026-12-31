@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import shlex
 import shutil
@@ -19,6 +20,7 @@ from rich.console import Console
 
 from fakes import FakeResponses, call, say
 from freehand import export, inputs, session, style, tui, ui
+from freehand.runtime import osutil
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 STYLE = style.pt_style(style.PALETTES["dark"])
@@ -52,6 +54,16 @@ def test_pasted_text_and_images_become_placeholders_that_expand_when_sent(tmp_pa
     assert text.startswith("look line 0\n") and "line 29" in text and "[Image #1]" in text
     assert [label for label, _ in images] == ["shot.png", "clipboard"] and not problems
     assert labels[0].startswith("[Image #1] shot.png")
+
+
+def test_pasted_emoji_split_into_its_utf16_halves_no_longer_raises_on_the_journal(tmp_path):
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput())
+    pair = "\ud83d\udfe2"                                     # \U0001f7e2 as a Windows terminal can deliver it
+    assert app.on_paste(pair) == "\U0001f7e2"                   # a short paste comes back as text
+    text = app.expand_pastes(app.on_paste(("row " + pair + "\n") * 40))
+    assert "\U0001f7e2" in text and not any("\ud800" <= char <= "\udfff" for char in text)
+    json.dumps({"text": text}, ensure_ascii=False).encode("utf-8")          # what the journal write does
+    assert osutil.join_surrogates("\ud83d") == "\ufffd"                    # half a pair, on its own
 
 
 def test_history_replaces_only_real_image_placeholders(tmp_path):

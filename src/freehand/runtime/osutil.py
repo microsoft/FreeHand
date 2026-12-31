@@ -118,6 +118,15 @@ _EVAL_FILE = ('__fh=$(<"$__FREEHAND_COMMAND_FILE"); rm -f "$__FREEHAND_COMMAND_F
 _ENV_VALUE_MAX = 30000              # Windows: 32767 characters for one variable, and for a whole command line
 
 
+def join_surrogates(text: str) -> str:
+    """Text a Windows terminal delivers with an emoji still split into the two halves of its UTF-16 pair. No UTF-8
+    file and no JSON body can hold half a pair, so a pasted emoji raised on the journal write. The pairs are joined
+    again, and a half that arrives on its own becomes U+FFFD."""
+    if not any("\ud800" <= char <= "\udfff" for char in text):
+        return text
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
 def bash_argv(shell: str, command: str, env: dict[str, str], login: bool = True) -> list[str]:
     """The arguments that make *shell* run *command*; *env* is the environment the shell will be started with.
 

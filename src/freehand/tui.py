@@ -1815,7 +1815,7 @@ class InputArea:
         def _(event: Any) -> None:
             if self.question:
                 if not self._reviewing():                          # what is pasted is an answer typed in its row
-                    self.answer.insert_text(event.data.replace("\n", " "))
+                    self.answer.insert_text(osutil.join_surrogates(event.data).replace("\n", " "))
                     self._focus_row()
                 return
             if self.finding:
