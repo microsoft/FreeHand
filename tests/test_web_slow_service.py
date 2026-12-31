@@ -142,6 +142,31 @@ def test_a_text_message_survives_reload_until_it_is_accepted(page, tmp_path, exi
     assert page.eval("input.value") == ("" if accepted else "unsent")
 
 
+@pytest.mark.parametrize("arrival", ["turn", "queue", "older-twin"])
+def test_a_message_the_chat_already_shows_is_not_offered_again_after_a_reload(page, tmp_path, arrival):
+    session.set_trust(tmp_path, True)
+    page.eval(f"openSession('{timeline.long_session(1)}')")
+    twin = {"id": "old", "text": "delivered", "mode": "queue"}
+    if arrival == "older-twin":                        # the same words, queued before, are another message
+        page.eval(f"setState({{...view.state, queued_messages: [{json.dumps(twin)}]}})")
+        page.wait_for("view.waiting.length === 1")
+    page.eval("window.realApi = api; api = (path, body) => path.endsWith('/message') "
+              "? new Promise(() => { window.posted = true; }) : realApi(path, body)")
+    page.eval("input.value = 'delivered'; grow(); void send()")
+    page.wait_for("Boolean(window.posted)")
+    if arrival == "turn":
+        page.eval("showEvent({type: 'user', text: 'delivered', images: 0, n: 1})")
+    else:
+        entry = {**twin, "id": "new"} if arrival == "queue" else twin
+        page.eval(f"showEvent({{type: 'queue_changed', state: {{...view.state, queued_messages: "
+                  f"[{json.dumps(entry)}]}}}})")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    page.call("Page.reload")
+    page.wait_for("!window.realApi && typeof view !== 'undefined' && view.overview && view.stream?.readyState === 1 "
+                  "&& draftReady")
+    assert page.eval("input.value") == ("delivered" if arrival == "older-twin" else "")
+
+
 @pytest.mark.parametrize("first, replace", [("first", False), ("first", True), ("", False)])
 def test_first_send_cleanup_keeps_another_tabs_newer_draft(page, tmp_path, first, replace):
     session.set_trust(tmp_path, True)

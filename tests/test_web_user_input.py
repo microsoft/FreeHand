@@ -23,6 +23,31 @@ class Finish:
         page.wait_for("!view.state.busy")
 
 
+def test_first_message_is_not_offered_again_when_a_reload_beats_its_acknowledgement(tmp_path, isolated_home,
+                                                                                    chrome_page):
+    finish = Finish()
+    srv = FakeResponses([[call("request_user_input", 1, questions=[{"title": "File name?"}])], finish,
+                         [say("Saved.")]])
+    page = chrome_page
+    httpd = e2e._serve_page(tmp_path, srv, page)
+    try:
+        page.eval("window.realApi = api; api = async (path, body) => { const data = await realApi(path, body); "
+                  "return path.endsWith('/message') ? new Promise(() => {}) : data; }")
+        e2e._type(page, "Add export")
+        e2e._press(page, "Enter", 13)
+        ready = "view.state && view.state.busy && !$('questions').hidden"
+        page.wait_for(ready)
+        page.call("Page.reload")
+        page.wait_for("!window.realApi && typeof view !== 'undefined' && draftReady && " + ready)
+        assert page.eval("input.value") == ""
+        finish.after_edit(page)
+    finally:
+        finish.release.set()
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
+
+
 def test_question_survives_reload_and_answer_does_not_send_the_draft(tmp_path, isolated_home, chrome_page):
     questions = [{"title": "Format?", "options": ["CSV", "JSON"]}, {"title": "File name?"}]
     finish = Finish()

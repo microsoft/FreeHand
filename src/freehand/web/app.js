@@ -2104,6 +2104,7 @@ function showEvent(ev) {
       if (ev.problem) notice(ev.problem);           // a model chosen mid-turn that could not be set
       break;
     case "user":
+      noticeArrival(ev);
       if (!view.replaying) log.querySelector(".welcome")?.remove();
       const preview = !view.replaying && !ev.queued && log.querySelector(".you.pending-first");
       if (preview) preview.remove();
@@ -2146,6 +2147,7 @@ function showEvent(ev) {
     }
     case "questions_changed":
     case "queue_changed":
+      noticeArrival(ev);
       if (!view.replaying) setState(ev.state);
       break;
     case "unqueued":
@@ -4683,6 +4685,26 @@ function saveDrafts({ accepted } = {}) {
     return true;
   } catch { return false; }
 }
+// The message has arrived: its recovery copy goes, or a reload would offer it to be sent again.
+function settleSend() {
+  const accepted = pendingSendDraft;
+  if (!accepted) return;
+  pendingSendDraft = null;
+  // Only clear our own recovery text, not a newer draft from another tab.
+  if (accepted.savedKey === accepted.key && recall("freehand.drafts", {})[accepted.key] === accepted.savedText) {
+    draftsTouched.add(accepted.key);
+  }
+  saveDrafts({ accepted });
+}
+// The event stream can show the message before the request that sent it is answered.
+function noticeArrival(ev) {
+  const pending = pendingSendDraft;
+  if (!pending || pending.key !== view.session) return;
+  const waiting = (ev.state?.queued_messages || []).filter((entry) => entry.text === pending.echo).length;
+  if (ev.type === "user" ? !ev.queued && !ev.queue_id && ev.text === pending.echo : waiting > pending.waiting) {
+    settleSend();
+  }
+}
 function canSaveForUpdate() {
   return !!view.overview && !view.state?.busy && !view.sending && !view.waiting.length &&
     !attachmentReads.length && !pendingSendDraft &&
@@ -5783,7 +5805,9 @@ async function send(mode = "steer") {
     toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
   // The draft key moves from the welcome page to the new session as soon as it opens.
-  pendingSendDraft = { get key() { return key; }, text: input.value, images, files };
+  const echo = message.trim() || IMAGE_ONLY_TEXT;
+  pendingSendDraft = { get key() { return key; }, text: input.value, images, files, echo,
+    waiting: view.waiting.filter((node) => node.dataset.text === echo).length };
   input.value = "";
   view.images = [];
   view.files = [];
@@ -5830,15 +5854,7 @@ async function send(mode = "steer") {
   } finally {
     clearTimeout(delay);
     first?.querySelector(".starting")?.remove();
-    if (pendingSendDraft) {
-      const accepted = pendingSendDraft;
-      pendingSendDraft = null;
-      // Only clear our own recovery text, not a newer draft from another tab.
-      if (accepted.savedKey === key && recall("freehand.drafts", {})[key] === accepted.savedText) {
-        draftsTouched.add(key);
-      }
-      saveDrafts({ accepted });
-    }
+    settleSend();
     view.sending = false;
   }
 }

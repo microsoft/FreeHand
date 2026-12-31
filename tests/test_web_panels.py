@@ -130,6 +130,13 @@ def test_lines_scrolled_off_stay_in_the_scrollback_and_resizing_keeps_the_last_l
         == [4, ["line6", "line7"]]
 
 
+def test_a_cursor_saved_before_the_screen_shrank_comes_back_on_the_screen():
+    # less and vim save the shell's cursor on entering the alternate screen; the drawer may shrink before they quit
+    for save, restore in (("\x1b[?1049h", "\x1b[?1049l"), ("\x1b7", "\x1b8"), ("\x1b[s", "\x1b[u")):
+        then = f"(s.resize(2, 10), s.write({json.dumps(restore + 'x')}), [s.text(), s.x, s.y])"
+        assert screen("\r\n\r\n\x1b[20G" + save, then=then) == ["\n         x", 9, 1]
+
+
 def test_widening_restores_clipped_cells_in_scrollback_and_on_screen():
     text = "0123456789-HISTORY\r\n0123456789-LIVE\r\nshort"
     then = "(s.resize(2, 10), [s.text(true), (s.resize(2, 14), s.text(true)), (s.resize(2, 20), s.text(true))])"
