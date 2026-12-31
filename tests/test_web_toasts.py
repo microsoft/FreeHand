@@ -103,3 +103,26 @@ def test_a_finished_session_notice_leads_with_a_check_and_offers_to_open_it(page
     page.eval("doneNotice.querySelector('button').click()")
     assert page.eval("opened && !doneNotice.isConnected")
     assert not page.eval("Boolean(toast('plain').querySelector('.toast-mark'))")
+
+
+def test_a_burst_of_notifications_keeps_the_first_and_last_actions_reachable(page):
+    page.set_viewport(420, 480)
+    page.eval("window.clicked = []; for (let i = 1; i <= 10; i++) "
+              "toast(`Task ${i} finished`, ['Open', () => clicked.push(i)], 'done')")
+    assert page.eval("""(() => {
+      const r = toastHost.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight && toastHost.scrollHeight > toastHost.clientHeight
+        && getComputedStyle(toastHost).overflowY === 'auto' && getComputedStyle(toastHost).pointerEvents === 'auto';
+    })()""")
+    for child in ("last", "first"):
+        selector = f".toast:{child}-child button"
+        if child == "first":
+            page.eval("toastHost.scrollTop = 0")
+        page.wait_for(f"""(() => {{
+          const button = document.querySelector('{selector}'), r = button.getBoundingClientRect();
+          return button === document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        }})()""")
+        ui.click(page, selector)
+    assert page.eval("clicked") == [10, 1]
+    page.eval("toastHost.replaceChildren(); toast('Saved')")
+    assert page.eval("getComputedStyle(toastHost).overflowY === 'visible'")

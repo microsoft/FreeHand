@@ -20,6 +20,9 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), "freehand-bundle-"));
 try {
   const name = process.platform === "win32" ? "freehand.exe" : "freehand";
   run(path.join(root, "desktop", "runtime", "freehand", name), ["--version"], { FREEHAND_HOME: home });
+  if (process.platform === "linux") {
+    run("uv", ["run", "python", "tests/check_linux_bundle.py", "desktop/runtime/freehand/freehand"]);
+  }
 } finally {
   fs.rmSync(home, { recursive: true, force: true });
 }

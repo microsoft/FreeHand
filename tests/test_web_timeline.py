@@ -7,7 +7,7 @@ import threading
 import pytest
 
 import test_web_e2e as e2e
-from browser_ui import click
+from browser_ui import click, key
 from freehand import server, session
 
 
@@ -128,6 +128,18 @@ def test_wheel_interrupts_a_timeline_jump(page):
     page.wait_for("window.interrupted > 0")
     page.eval("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
     assert page.eval("log.scrollTop === interrupted && document.activeElement.getBoundingClientRect().top < 0")
+
+
+def test_language_change_updates_open_timeline_and_keeps_the_original_excerpt(page):
+    draw(page, history(143))
+    page.wait_for("Boolean(document.querySelector('.timeline-mark.group'))")
+    hover(page, '.timeline-mark[data-start="0"]')
+    page.wait_for("!document.querySelector('.timeline-preview').hidden")
+    before = page.eval("document.querySelector('.timeline-title').textContent")
+    page.eval("freehandLanguage('fr')")
+    assert " tours · 1–" in page.eval("document.querySelector('.timeline-meta').textContent")
+    assert page.eval("document.querySelector('.timeline-title').textContent") == before
+    assert page.eval("document.querySelector('.timeline-row').getAttribute('aria-label')").startswith('Tour 1 :')
 
 
 def test_long_chat_groups_preview_list_keyboard_and_mobile(page):
@@ -292,9 +304,38 @@ def test_find_spans_inline_formatting_but_not_separate_lines_or_paragraphs(page)
     assert matches("See release notes today") == ["See release notes today"]
 
 
+def test_find_defaults_to_messages_and_can_include_work_without_retyping(page):
+    draw(page, [{"type": "user", "n": 0, "text": "Check port 8000"},
+                {"type": "assistant", "text": "Checking port 8000"},
+                {"type": "tool", "name": "bash", "args": {"command": "echo 8000"}, "output": "8000", "ok": True},
+                {"type": "assistant", "text": "Use this port:\n\n```sh\nPORT=8000\n```"},
+                {"type": "turn_end", "status": "done"}])
+    page.eval("openFind(); $('findtext').value = '8000'; findMatches()")
+    assert page.eval("$('findcount').textContent") == "1 of 2"
+    assert page.eval("$('findwork').hidden && !log.querySelector('.turn').open")
+    page.eval("stepMatch(1)")
+    assert page.eval("finder.ranges[1].startContainer.parentElement.closest('.say pre') !== null")
+    page.eval("$('findscope').click()")
+    page.wait_for("document.activeElement.matches('.find-scopes')")
+    assert page.eval("document.querySelector('.find-scopes [aria-checked=true]').textContent") == "Conversation"
+    key(page, "End")
+    key(page, "Enter")
+    assert page.eval("$('findcount').textContent") == "1 of 5"
+    assert page.eval("document.activeElement === $('findtext') && $('findtext').value === '8000'")
+    page.eval("stepMatch(1)")
+    assert page.eval("log.querySelector('.turn').open")
+    page.eval("$('findscope').click(); document.querySelector('.pop button:first-child').click()")
+    assert page.eval("$('findcount').textContent") == "1 of 2"
+    assert page.eval("log.querySelector('.turn').open && $('findwork').hidden")
+    page.eval("$('findtext').value = 'absent'; findMatches()")
+    assert page.eval("$('findwork').hidden")
+
+
 def test_find_reveals_matches_inside_both_scroll_areas(page):
     draw(page, work_history())
     page.eval("openFind(); $('findtext').value = 'output line 149'; findMatches()")
+    assert page.eval("!finder.ranges.length && !$('findwork').hidden && !log.querySelector('.turn').open")
+    page.eval("$('findwork').click()")
     page.wait_for("finder.ranges.length === 24")
     assert page.eval("""(() => {
       const range = finder.ranges[finder.at], r = range.getBoundingClientRect();
@@ -303,6 +344,8 @@ def test_find_reveals_matches_inside_both_scroll_areas(page):
       const outer = log.getBoundingClientRect();
       return [output, work, outer].every(b => r.top >= b.top && r.bottom <= b.bottom);
     })()""")
+    page.eval("closeFind(); openFind()")
+    assert page.eval("!finder.ranges.length && !$('findwork').hidden")
 
 
 def test_find_searches_the_conversation_that_replaced_the_one_on_screen(page):
@@ -316,11 +359,11 @@ def test_find_searches_the_conversation_that_replaced_the_one_on_screen(page):
     page.eval("openFind(); $('findtext').value = 'needle'; findMatches()")
     count("1 of 1")
     draw(page, said("nothing to see"))
-    count("none")
+    count("No matches")
     draw(page, said("needle one", "needle two"))
     count("1 of 2")
     page.eval("clearSession()")
-    count("none")
+    count("No matches")
 
 
 def test_history_replay_scrolls_only_once(page):
@@ -362,7 +405,9 @@ def test_older_turns_prepend_without_moving_the_reader_or_disturbing_a_live_repl
     assert page.eval("Math.abs(first.getBoundingClientRect().top - startTop) < 2")
     assert page.eval("work.isConnected && work.open && reply === view.text && reply.node.isConnected")
     page.eval("show({type:'text',delta:' more'}); show({type:'block_end'})")
-    assert page.eval("reply.raw === 'Streaming more' && view.asked.n === 75 && !view.stuck")
+    assert page.eval("reply.raw === 'Streaming more' && !view.stuck")
+    assert page.eval("[...log.querySelectorAll('.you')].at(-1).dataset.n === '75' && "
+                     "view.sent.at(-1) === 'Question 75'")
     page.eval("document.querySelector('.timeline-mark').click()")
     page.wait_for("document.activeElement?.dataset.n === '0'")
     assert page.eval("[...log.querySelectorAll('.you')].map(n=>Number(n.dataset.n))") == list(range(76))
@@ -373,6 +418,8 @@ def test_find_fetches_old_work_and_stale_pages_cannot_overwrite_a_session(page):
     sid = long_session()
     page.eval(f'openSession("{sid}")')
     page.eval("openFind(); $('findtext').value = 'example-0'; findMatches()")
+    assert page.eval("!finder.ranges.length && !$('findwork').hidden")
+    page.eval("$('findwork').click()")
     assert page.eval("finder.ranges.length === 1 && log.querySelector('.step').open")
     page.eval('closeFind()')
     page.eval(f'openSession("{sid}")')
@@ -384,6 +431,49 @@ def test_find_fetches_old_work_and_stale_pages_cannot_overwrite_a_session(page):
     page.eval(f'openSession("{long_session(1)}")')
     assert not page.eval('release(); more')
     assert page.eval("log.querySelectorAll('.you').length === 1 && !log.querySelector('.earlier')")
+
+
+def watch_pages(page, count=110):
+    """Open a session with three older pages; count the requests for them and the times they enter the page."""
+    page.eval(f'openSession("{long_session(count)}")')
+    page.eval("window.originalFetch = fetch; window.originalFragment = olderFragment; "
+              "window.requests = window.insertions = 0; window.onPage = () => {}; "
+              "fetch = async (...args) => { if (String(args[0]).includes('&before=')) { "
+              "requests++; await onPage(requests); } return originalFetch(...args); }; "
+              "olderFragment = (history) => { insertions++; return originalFragment(history); }; void 0")
+
+
+def test_find_loads_every_older_page_but_lays_the_conversation_out_once(page):
+    watch_pages(page)
+    page.eval("openFind(); $('findtext').value = 'Question'; findMatches()")
+    assert page.eval("[requests, insertions]") == [3, 1]
+    assert page.eval("$('findcount').textContent") == "1 of 110"
+    assert page.eval("[...log.querySelectorAll('.you')].map(n => Number(n.dataset.n))") == list(range(110))
+    assert page.eval("!log.querySelector('.earlier') && view.replayed.filter(e => e.type === 'user').length === 110")
+
+
+def test_typing_while_older_pages_load_shares_them_and_closing_find_stops_early(page):
+    watch_pages(page)
+    page.eval("openFind(); onPage = (n) => { if (n === 2) { $('findtext').value = 'Question 7'; "
+              "window.second = findMatches(); } }; $('findtext').value = 'Q'; findMatches()")
+    page.eval("second")
+    assert page.eval("[requests, insertions]") == [3, 1]
+    assert page.eval("$('findcount').textContent") == "1 of 11"
+    page.eval("closeFind(); requests = insertions = 0; onPage = async () => { await 0; closeFind(); }; void 0")
+    page.eval(f'openSession("{long_session(110)}")')
+    page.eval("openFind(); $('findtext').value = 'Question'; findMatches()")
+    assert page.eval("[requests, insertions]") == [1, 1]
+    assert page.eval("!!log.querySelector('.earlier') && !log.querySelector('.earlier').disabled")
+
+
+def test_a_failed_older_page_keeps_the_ones_before_it_and_can_be_retried(page):
+    watch_pages(page)
+    page.eval("onPage = (n) => { if (n === 2) throw new Error('offline'); }; "
+              "openFind(); $('findtext').value = 'Question'; findMatches()")
+    assert page.eval("[requests, insertions, log.querySelectorAll('.you').length]") == [2, 1, 64]
+    assert page.eval("$('findcount').textContent") == ""
+    page.eval("findMatches()")
+    assert page.eval("$('findcount').textContent") == "1 of 110"
 
 
 def test_up_recalls_unloaded_session_inputs_before_other_sessions_without_rendering_work(page):

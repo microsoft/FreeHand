@@ -48,9 +48,12 @@ def test_shared_checks_cover_supported_platforms_browser_runtime_install_and_dep
         assert command in quality
     browser = job(source, "browser")
     assert "--suite=browser --require-browser" in browser
-    assert "os: [ubuntu-latest, macos-latest]" in browser
-    assert "shard: [1, 2, 3]" in browser
-    assert "--shard=${{ matrix.shard }}/3" in browser
+    entries = re.findall(r"- \{os: ([\w-]+), shard: (\d+), total: (\d+)\}", browser)
+    expected = [(os, str(index), str(count))
+                for os, count in [('ubuntu-latest', 3), ('macos-latest', 4), ('windows-latest', 1)]
+                for index in range(1, count + 1)]
+    assert sorted(entries) == sorted(expected)
+    assert "--shard=${{ matrix.shard }}/${{ matrix.total }}" in browser
     assert "--python 3.9" in job(source, "runtime-python39")
     assert 'sh install.sh' in job(source, "install-script")
     dependencies = job(source, "desktop-dependencies")
@@ -211,8 +214,8 @@ def test_linux_desktop_release_builds_and_collects_rpm_alongside_existing_format
 
     source = (WORKFLOWS / "desktop-release.yml").read_text()
     packaging = job(source, "package")
-    # The native Ubuntu runner is x64; the bundled CLI and Electron must have the same architecture.
-    assert "os: [macos-15, macos-15-intel, ubuntu-24.04]" in packaging
+    # Native x64 runners for Linux and Windows: the bundled CLI and Electron must have the same architecture.
+    assert "os: [macos-15, macos-15-intel, ubuntu-24.04, windows-2025]" in packaging
     linux_deps = re.search(
         r"(?ms)^      - name: Install Linux packaging tools\n(.*?)(?=^      - )", packaging,
     )
@@ -239,11 +242,15 @@ def test_windows_install_and_browser_are_part_of_the_required_jobs():
     assert 'test_image_actions_copy' in browser and '--require-browser' in browser
 
 
-def test_local_windows_desktop_builds_are_not_published_by_the_release_workflows():
-    workflow = (WORKFLOWS / 'desktop-release.yml').read_text()
-    merger = (ROOT / 'desktop/scripts/release-updates.js').read_text(encoding='utf-8')
-    assert 'windows-' not in workflow and '.exe' not in workflow
-    assert 'Freehand-Setup-' not in merger and '.exe' not in merger
+def test_the_windows_installer_is_published_only_after_it_was_installed_and_started():
+    package = job((WORKFLOWS / "desktop-release.yml").read_text(), "package")
+    check = package.index("./.github/scripts/windows_installer.ps1")
+    assert package.index("npx electron-builder") < check < package.index("name: Freehand-${{ matrix.os }}")
+    assert "Freehand-Setup-" in package and "            desktop/dist/*.exe\n" in package
+    script = (ROOT / ".github/scripts/windows_installer.ps1").read_text(encoding="utf-8")
+    steps = ("Invoke-Checked $setup", "Invoke-Checked $app", "Invoke-Checked $remove", "windows-installer.yml")
+    assert [script.index(step) for step in steps] == sorted(script.index(step) for step in steps)
+    # A build from a checkout keeps a name of its own.
     data = json.loads((ROOT / 'desktop/package.json').read_text())
     assert '--publish never' in data['scripts']['dist']
     assert data['build']['win']['publish'] is None
@@ -259,8 +266,18 @@ def test_cross_platform_smoke_uses_an_isolated_home():
     assert 'await callService("/api/shutdown", {})' in main.split('if (SMOKE) {', 1)[1].split('if (!SMOKE)')[0]
 
 
-def test_every_install_guide_distinguishes_the_windows_preview_from_the_existing_wheel():
+def test_every_install_guide_names_the_first_release_with_windows_support():
     for suffix in ("", ".zh-CN", ".es", ".fr", ".ko", ".ja"):
         readme = (ROOT / f"README{suffix}.md").read_text(encoding="utf-8")
         assert "docs/windows.md" in readme and "install.ps1" in readme, suffix
-        assert "0.1.6" in readme and "Git for Windows" in readme, suffix
+        assert "0.2.0" in readme and "0.1.6" not in readme and "Git for Windows" in readme, suffix
+        assert "uv tool install --python 3.12 freehand-ai" in readme, suffix
+
+
+def test_linux_bundle_starts_on_debian_12_before_packaging():
+    package = job((WORKFLOWS / "desktop-release.yml").read_text(), "package")
+    # The runner's system libpython may require a newer glibc than Debian 12 ships.
+    assert package.index("UV_MANAGED_PYTHON=1") < package.index("uv sync --locked")
+    assert 'debian:12@sha256:' in package
+    assert package.index("npm run bundle:cli") < package.index("/bundle/freehand --version") < package.index(
+        "npx electron-builder")

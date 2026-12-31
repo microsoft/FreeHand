@@ -82,6 +82,16 @@ def test_terminal_errors_do_not_retry_even_with_server_advice(runner, code, stat
     assert len(sends) == 1 and waits == []
 
 
+def test_empty_credit_balance_in_the_stream_is_not_retried(runner):
+    mod, agent, waits, events, sends, script = runner
+    error = {"message": "You have no credits remaining.", "type": "insufficient_quota", "code": "credit_balance_exhausted"}
+    script([mod.StreamFailure(error["code"], json.dumps({"error": error}))])
+    with pytest.raises(mod.ModelError) as failed:
+        agent.call_model()
+    assert len(sends) == 1 and waits == []
+    text = agent.failure_text(failed.value)
+    assert "no credit or quota left" in text and "could not be read" not in text
+
 @pytest.mark.parametrize("code", ["invalid_prompt", "insufficient_quota"])
 def test_terminal_stream_error_codes_are_not_retried(runner, code):
     mod, agent, waits, events, sends, script = runner
@@ -261,8 +271,15 @@ def test_retry_settings_validate_and_apply_to_new_sessions_only(tmp_path):
         config = json.loads((new / "config.json").read_text())
         assert {k: config[k] for k in values} == values
         assert (existing / "config.json").read_bytes() == before
+        # retry_budget_s caps accumulated waits, so 0 and fractional seconds are valid (schema minimum 0),
+        # unlike bash_timeout_s; a hand-written config with these values already works at runtime.
+        for budget in (0, 0.5):
+            assert client.request("/api/workbench/advanced", {"values": {"retry_budget_s": budget}})[0] == 200
+            assert session.read_settings()["retry_budget_s"] == budget
+        assert client.request("/api/workbench/advanced", {"values": {"retry_budget_s": None}})[0] == 200
         for key, value in [("request_max_retries", -1), ("stream_max_retries", 101),
                            ("request_max_retries", True), ("stream_idle_timeout_ms", 0),
+                           ("retry_budget_s", -1), ("retry_budget_s", True),
                            ("unbounded_connection_retries", "false")]:
             assert client.request("/api/workbench/advanced", {"values": {key: value}})[0] == 400
         assert {k: session.read_settings().get(k) for k in values} == values
@@ -292,3 +309,15 @@ def test_a_transient_image_service_failure_keeps_the_normal_stream_retry_budget(
     assert agent.call_model()["output"] == []
     assert len(sends) == 2 and waits == [.2]
     assert len([data for kind, data in events if kind == "retry"]) == 1
+
+
+def test_http_5xx_context_overflow_is_not_retried_even_with_retry_after(runner):
+    mod, agent, waits, events, sends, script = runner
+    agent.cfg.update(request_max_retries=0, stream_max_retries=2)
+    body = json.dumps({"error": {"message": "maximum context length exceeded"}})
+    script([mod._providers.HTTPStatusError(500, body, 10)] * 3)
+    with pytest.raises(mod.ModelError) as failed:
+        agent.call_model()
+    assert failed.value.status == 500
+    assert len(sends) == 1 and waits == []
+    assert not [data for kind, data in events if kind == "retry"]

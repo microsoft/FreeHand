@@ -11,14 +11,16 @@ import os
 import platform
 import re
 import subprocess
+import threading
 import time
 import uuid
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, BinaryIO, Callable, Iterator
 
 from freehand import modelmetadata, safepath
 from freehand.runtime import auth, imagefiles, osutil, providers
-from freehand.runtime.agent import DEFAULT_CONFIG, base_model
+from freehand.runtime.agent import DEFAULT_CONFIG, Agent, base_model, supports_persistent
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
@@ -41,7 +43,7 @@ INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply wit
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
-                 "next_question", "send_reasoning", "image_max_bytes",
+                 "request_user_input", "next_question", "send_reasoning", "image_max_bytes",
                  "context_window", "max_output_tokens", "model_options", "service_tier",
                  "cache_keepalive_s", "cache_keepalive_max")
 RETRY_BUDGET_S = None
@@ -159,7 +161,7 @@ def read_settings() -> dict[str, Any]:
     that nothing goes on as if the settings were the defaults (and nothing writes over what is in the file)."""
     path = settings_path()
     try:
-        text = path.read_text(encoding="utf-8")
+        text = osutil.read_text(path)
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeDecodeError) as exc:
@@ -189,6 +191,26 @@ def load_settings() -> dict[str, Any]:
         return {}
 
 
+CONVERSATION_DEFAULTS = {"progress_updates": True, "request_user_input": True, "next_question": False}
+
+
+def apply_conversation_settings(agent: Agent) -> bool:
+    """Overlay preferences between interactive turns without rewriting any session's config.json."""
+    try:
+        settings = read_settings()
+    except SettingsError:
+        return False  # Keep the last good choices while the user repairs the file.
+    changes = {}
+    for key, default in CONVERSATION_DEFAULTS.items():
+        value = settings.get(key, default)
+        if type(value) is bool and agent.cfg.get(key) is not value:
+            changes[key] = value
+    agent.cfg.update(changes)
+    if "progress_updates" in changes or "request_user_input" in changes:
+        agent.load_prompt()
+    return bool(changes)
+
+
 def gateway() -> dict[str, Any] | None:
     """The "gateway" setting: one service that serves GPT through the Responses API and Claude through the Messages
     API with one key (such as LiteLLM), e.g. {"api_base": "http://127.0.0.1:4000/v1", "api_key_env": "..."}.
@@ -197,19 +219,49 @@ def gateway() -> dict[str, Any] | None:
     return gw if isinstance(gw, dict) and gw.get("api_base") else None
 
 
+def validate_model_providers(rules: Any) -> None:
+    if not isinstance(rules, dict) or not all(
+        isinstance(pattern, str) and 0 < len(pattern) <= 1000 and pattern.strip() == pattern
+        and "*" not in pattern[:-1] and provider in (providers.RESPONSES, providers.CHAT, providers.ANTHROPIC)
+        for pattern, provider in rules.items()
+    ):
+        raise SettingsError("gateway.model_providers must map model IDs or prefixes ending in * to "
+                            "openai-responses, openai-chat or anthropic.")
+
+
+# A gateway can prefix a model with a deployment name. Match whole family names, including versions like Qwen3.
+_GATEWAY_CHAT_FAMILY = re.compile(
+    r"(?:^|[-._])(?:deepseek|kimi|moonshot|qwen|qwq|glm|chatglm|minimax|grok|gpt-oss|llama|gemma|phi|"
+    r"mistral|mixtral|codestral|devstral|ministral|pixtral)(?=$|[-._:]|[0-9])", re.I)
+
+
+def gateway_provider(model: str, gw: dict[str, Any]) -> str:
+    """Match the picker ID before account pinning. JSON key order must not decide between overlapping prefixes."""
+    rules = gw.get("model_providers", {})
+    validate_model_providers(rules)
+    if model in rules:
+        return rules[model]
+    prefixes = (key for key in rules if key.endswith("*") and model.startswith(key[:-1]))
+    match = max(prefixes, key=len, default=None)
+    if match is not None:
+        return rules[match]
+    # Keep the original Claude and Gemini routes. For other families ignore the namespace and pinned account.
+    if "claude-" in model.lower():
+        return providers.ANTHROPIC
+    slug = model.split("@", 1)[0].rsplit("/", 1)[-1]
+    if "gemini-" in model.lower() or _GATEWAY_CHAT_FAMILY.search(slug):
+        return providers.CHAT
+    return providers.RESPONSES
+
+
 def gateway_route(model: str, gw: dict[str, Any]) -> dict[str, Any]:
-    """Provider settings for *model* through the gateway: Claude models (a name containing "claude-") take the
-    Messages API at the base without /v1 (the SDK adds it), or at gw["anthropic_api_base"]; Gemini models (a name
-    containing "gemini-") Chat Completions at the base, since some gateways serve them only there; the rest the
-    Responses API. gw["accounts"] (prefix -> account) goes along: the runtime pins those models to that account."""
+    """Keep the gateway key and account pins across protocols. The Anthropic SDK adds /v1 itself."""
+    provider = gateway_provider(model, gw)
     base = str(gw["api_base"]).rstrip("/")
-    route = {"api_key_env": gw.get("api_key_env"), "auth": "api_key", "accounts": gw.get("accounts")}
-    if "claude-" in model:
-        return {"provider": providers.ANTHROPIC, **route,
-                "api_base": gw.get("anthropic_api_base") or (base[:-3] if base.endswith("/v1") else base)}
-    if "gemini-" in model:
-        return {"provider": providers.CHAT, "api_base": base, **route}
-    return {"provider": providers.RESPONSES, "api_base": base, **route}
+    if provider == providers.ANTHROPIC:
+        base = gw.get("anthropic_api_base") or base.removesuffix("/v1")
+    return {"provider": provider, "api_base": base, "api_key_env": gw.get("api_key_env"),
+            "auth": "api_key", "accounts": gw.get("accounts")}
 
 
 @contextlib.contextmanager
@@ -248,13 +300,23 @@ def sync_connection(data: dict[str, Any]) -> None:
         profiles[cid]["config"] = {k: data[k] for k in CONNECTION_SETTINGS if k in data}
 
 
-def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]:
+def synced_efforts() -> dict[str, dict[str, str]]:
+    """The levels a catalog sync stored, validated once per version of the catalog."""
+    return models_cache().get("efforts", {})
+
+
+def model_efforts(config: dict[str, Any], model: str | None = None, *,
+                  synced: dict[str, dict[str, str]] | None = None) -> list[str]:
     """The reasoning efforts to offer for *model* (default: the config's) at the config's service: those the service
-    publishes, [] when it cannot be set, and every level but "none" when nothing is known (a gateway, say)."""
+    publishes, [] when it cannot be set, and every level but "none" when nothing is known (a gateway, say).
+    *synced* is synced_efforts() read beforehand."""
     name = str(model if model is not None else config.get("model") or "")
-    cached = modelmetadata.clean_efforts(models_cache().get("efforts"))
+    cached = synced_efforts() if synced is None else synced
     found = modelmetadata.efforts([cached, modelmetadata.bundled_efforts()], config.get("api_base"), name)
-    return list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
+    levels = list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
+    if supports_persistent({**config, "model": name}):
+        return [*levels, "persistent"]
+    return levels
 
 
 def fit_effort(effort: Any, efforts: list[str]) -> Any:
@@ -263,7 +325,10 @@ def fit_effort(effort: Any, efforts: list[str]) -> Any:
         return effort
     levels = modelmetadata.LEVELS
     at = levels.index(effort) if effort in levels else levels.index(DEFAULT_CONFIG["reasoning_effort"])
-    choices = [e for e in efforts if e != "none"] or efforts
+    # A long-running mode is never a nearby level of fixed effort.
+    choices = [e for e in efforts if e not in ("none", "persistent")]
+    if not choices:
+        return "none" if "none" in efforts else effort
     return min(choices, key=lambda e: (abs(levels.index(e) - at), -levels.index(e)))
 
 
@@ -285,10 +350,28 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
         if not routed and not changed.get("context_window"):
             changed["context_window"] = context_window(model)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
+    # A deliberate model switch can refit the effort. Reopening the same configuration must not
+    # silently downgrade Persistent if the connection no longer supports it.
+    if effort == "persistent" and model == config.get("model"):
+        return changed
     fitted = fit_effort(effort, model_efforts({**config, **changed}, model))
     if fitted != effort:
         changed["reasoning_effort"] = fitted
     return changed
+
+
+def apply_run_overrides(config: dict[str, Any], overrides: dict[str, Any]) -> None:
+    """Apply --model and --effort to a resumed session's config for this run. A new model brings its own context
+    window and output limits, as /model and a new session give it, so the context meter and compaction follow the
+    model in use rather than the one the session was saved with."""
+    if not overrides:
+        return
+    model = overrides.get("model")
+    # Repeating the saved model is not a model switch; keep the session's saved settings (such as explicit effort).
+    if model and str(model) != config.get("model"):
+        config.update(model_changes({**config, **overrides}, str(model)))
+    # Only inherited settings should be fitted to the model, not an explicit --effort.
+    config.update(overrides)
 
 
 def save_setting(key: str, value: Any) -> None:
@@ -298,6 +381,79 @@ def save_setting(key: str, value: Any) -> None:
         data[key] = value
         sync_connection(data)
         write_settings(data)
+
+
+def additional_directories(project: Path, settings: dict[str, Any] | None = None) -> list[Path]:
+    """Folders the person added for file completion in this project, including any now missing."""
+    saved = (load_settings() if settings is None else settings).get("additional_directories")
+    paths = saved.get(str(project.resolve())) if isinstance(saved, dict) else None
+    if not isinstance(paths, list):
+        return []
+    return list(dict.fromkeys(Path(p) for p in paths if isinstance(p, str) and Path(p).is_absolute()))
+
+
+def local_path(raw: str) -> Path:
+    """Expand only the current user's home, without looking up other accounts."""
+    if not raw.startswith("~"):
+        return Path(raw)
+    if raw != "~" and not raw.startswith(("~/", "~" + os.sep)):
+        raise ValueError("Use ~ for only your own home directory, or give an explicit path.")
+    return Path(str(Path.home()) + raw[1:])
+
+
+def set_additional_directory(project: Path, cwd: Path, raw: str, *, remove: bool = False) -> list[Path]:
+    """Change the person's file picker without loading configuration from the added folder."""
+    raw = raw.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+        raw = raw[1:-1]
+    if not raw:
+        raise ValueError("Which folder?")
+    try:
+        path = Path(os.path.abspath(cwd / local_path(raw)))
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"Cannot resolve {raw}: {exc}") from None
+    try:
+        target = path.resolve()
+        if not remove and not target.is_dir():
+            raise ValueError(f"{target} is not a folder.")
+    except (OSError, RuntimeError) as exc:
+        if not remove:
+            raise ValueError(f"Cannot resolve {raw}: {exc}") from None
+        target = path
+    if not remove and target == project.resolve():
+        raise ValueError("That is already the project folder.")
+    with _settings_lock():
+        data = read_settings()
+        saved = data.get("additional_directories")
+        saved = dict(saved) if isinstance(saved, dict) else {}
+        paths = additional_directories(project, data)
+        if remove:
+            # A saved folder may now be a link to another entry. Prefer the exact saved path.
+            entry = path if path in paths else target
+            if entry in paths:
+                paths.remove(entry)
+        elif target not in paths:
+            paths.append(target)
+        key = str(project.resolve())
+        if paths:
+            saved[key] = [str(p) for p in paths]
+        else:
+            saved.pop(key, None)
+        data["additional_directories"] = saved
+        write_settings(data)
+    return paths
+
+
+def file_search_roots(cwd: Path, project: Path | None) -> list[Path]:
+    roots = [cwd]
+    for path in additional_directories(project) if project is not None else []:
+        try:
+            # A deleted folder or one replaced with a symlink should not silently point the picker elsewhere.
+            if path not in roots and path.is_dir() and path.resolve() == path:
+                roots.append(path)
+        except (OSError, RuntimeError, ValueError):
+            pass
+    return roots
 
 
 def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
@@ -390,7 +546,7 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
     if name == providers.COPILOT:
         from freehand.runtime import copilot
         if not copilot.available():
-            return copilot.INSTALL
+            return copilot.install_hint()
         return None if copilot.ready() else "Not signed in with GitHub Copilot. Run `freehand login copilot`."
     mode = str(cfg.get("auth") or "auto")
     env = str(providers.key_env(cfg, prov) or "")
@@ -404,23 +560,47 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
         return None                         # (only OpenAI's own address gets the sign-in: agent.plan_signs)
     if mode in ("auto", "api_key") and providers.api_key(env):
         return None
+    # A custom setting is user input, not necessarily a variable name. Show only the documented defaults.
     if name == providers.ANTHROPIC:
-        return (f"No Anthropic API key. Save one with `freehand login anthropic`, or set {env}.\n"
+        hint = "ANTHROPIC_API_KEY" if env == "ANTHROPIC_API_KEY" else "the configured key variable"
+        return (f"No Anthropic API key. Save one with `freehand login anthropic`, or set {hint}.\n"
                 "(Claude subscriptions cannot be used; Claude models need an API key.)")
     if mode == "chatgpt":
         return "Not signed in with ChatGPT. Run `freehand login`."
+    hint = "OPENAI_API_KEY" if env == "OPENAI_API_KEY" else "the configured key variable"
     return ("Not signed in. One of these sets Freehand up:\n"
             "  freehand login             sign in with ChatGPT (uses your Plus or Pro plan)\n"
-            f"  freehand login openai      save an OpenAI API key (or set {env})\n"
+            f"  freehand login openai      save an OpenAI API key (or set {hint})\n"
             "  freehand login anthropic   save an Anthropic API key and use Claude models")
 
 
-def models_cache() -> dict[str, Any]:
+def _read_models(path: Path) -> dict[str, Any]:
     try:
-        data = json.loads(osutil.read_text((auth.home() / "models.json")))
+        data = json.loads(osutil.read_text(path))
         return data if isinstance(data, dict) else {}
     except (FileNotFoundError, ValueError):
         return {}
+
+
+_models_lock = threading.Lock()
+
+
+@lru_cache(maxsize=1)
+def _models_at(path: Path, stamp: tuple[int, ...]) -> dict[str, Any]:
+    data = _read_models(path)
+    if "efforts" in data:
+        data["efforts"] = modelmetadata.clean_efforts(data["efforts"])
+    return data
+
+
+def models_cache() -> dict[str, Any]:
+    """Read-only snapshot. Writers read their own copy under the settings lock, never editing this one."""
+    path = auth.home() / "models.json"
+    # Creation, history and the live greeting all need the same multi-megabyte catalog. Serialize cache
+    # misses too: a sidebar refresh can be reading it at the same time as a new conversation.
+    with _models_lock:
+        stamp = _stamp(path)
+        return _models_at(path, stamp) if stamp is not None else {}
 
 
 def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES,
@@ -440,7 +620,7 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
             for m in data.get("data") or [] if isinstance(m, dict)
         ]
     with _settings_lock():
-        previous = models_cache()
+        previous = _read_models(auth.home() / "models.json")
         known = previous.get("models") or {}               # one cache for every provider: keep the others' entries
         for m in models:
             if not m.get("slug"):
@@ -450,10 +630,50 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
                                                        "input_modalities") if m.get(k) is not None}}
             known[m["slug"]] = merged
         cache = {"fetched": time.time(), "models": known}
-        if previous.get("efforts"):                  # synced from the catalog, which a service's list does not carry
-            cache["efforts"] = previous["efforts"]
+        for key in ("efforts", "catalog_synced", "catalog_tried"):   # of the catalog, not of a service's list
+            if previous.get(key):
+                cache[key] = previous[key]
         _atomic_write_json(auth.home() / "models.json", cache)
     return models
+
+
+def _catalog_price(cost: Any, tiers: bool = True) -> dict[str, Any] | None:
+    if not (isinstance(cost, dict) and isinstance(cost.get("input"), (int, float))
+            and isinstance(cost.get("output"), (int, float))):
+        return None
+    inp = float(cost["input"]) / 1e6
+    read, write = cost.get("cache_read"), cost.get("cache_write")
+    price: dict[str, Any] = {"input": inp, "cached_input": float(read) / 1e6 if isinstance(read, (int, float)) else 0.0,
+                             "cache_write": float(write) / 1e6 if isinstance(write, (int, float)) else inp,
+                             "output": float(cost["output"]) / 1e6}
+    # A request over a context size is billed at another rate throughout, as the built-in table has it ("long").
+    steps = [t for t in cost.get("tiers") or [] if isinstance(t, dict) and isinstance(t.get("tier"), dict)
+             and t["tier"].get("type") == "context" and isinstance(t["tier"].get("size"), int)]
+    long = _catalog_price(steps[0], tiers=False) if tiers and len(steps) == 1 else None
+    if long:
+        price.update(long=long, long_above=steps[0]["tier"]["size"])
+    return price
+
+
+def catalog_prices(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """One price for each model name in the catalog. Hundreds of providers list the same name, resellers at prices
+    of their own, so the last one read is not the answer: the maker's own listing is (the provider that the entry's
+    `canonical_model_id` names), and where the maker lists no such name, the price most providers ask."""
+    offers: dict[str, list[tuple[bool, str]]] = {}
+    for pid, prov in raw.items():
+        models = prov.get("models") if isinstance(prov, dict) else None
+        for slug, info in (models.items() if isinstance(models, dict) else ()):
+            price = _catalog_price(info.get("cost")) if isinstance(info, dict) else None
+            if not price:
+                continue
+            maker = str(info.get("canonical_model_id") or "").partition("/")[0] == str(pid)
+            for key in dict.fromkeys((str(slug), str(slug).rsplit("/", 1)[-1])):
+                offers.setdefault(key, []).append((maker, json.dumps(price, sort_keys=True)))
+    prices = {}
+    for key, found in offers.items():
+        asked = [price for maker, price in found if maker] or [price for _, price in found]
+        prices[key] = json.loads(max(dict.fromkeys(asked), key=asked.count))   # the first of those asked most
+    return prices
 
 
 def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
@@ -474,34 +694,71 @@ def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
         if not isinstance(models, dict):
             continue
         for slug, info in models.items():
-            if not isinstance(info, dict):
-                continue
-            entry: dict[str, Any] = {}
-            if info.get("name"):
-                entry["display_name"] = str(info["name"])
-            cost = info.get("cost") if isinstance(info.get("cost"), dict) else None
-            if cost and isinstance(cost.get("input"), (int, float)) and isinstance(cost.get("output"), (int, float)):
-                inp = float(cost["input"]) / 1e6
-                out = float(cost["output"]) / 1e6
-                cr = float(cost.get("cache_read") if isinstance(cost.get("cache_read"), (int, float)) else 0.0) / 1e6
-                cw_raw = cost.get("cache_write")
-                cw = float(cw_raw) / 1e6 if isinstance(cw_raw, (int, float)) else inp
-                entry["pricing"] = {"input": inp, "cached_input": cr, "cache_write": cw, "output": out}
-            if entry:
+            if isinstance(info, dict) and info.get("name"):
                 for key in dict.fromkeys((str(slug), str(slug).rsplit("/", 1)[-1])):
-                    updates.setdefault(key, {}).update(entry)
+                    updates.setdefault(key, {})["display_name"] = str(info["name"])
+    for key, price in catalog_prices(raw).items():
+        updates.setdefault(key, {})["pricing"] = price
     if not updates:
         return 0
     with _settings_lock():
-        cache = models_cache()
+        cache = _read_models(auth.home() / "models.json")
         known = cache.get("models") if isinstance(cache.get("models"), dict) else {}
         for slug, entry in updates.items():
             prev = known.get(slug) if isinstance(known.get(slug), dict) else {}
             known[slug] = {**prev, **entry}
-        _atomic_write_json(auth.home() / "models.json", {"fetched": time.time(), "catalog_synced": time.time(),
-                                                          "models": known,
+        # "fetched" is when a service last listed its models: the catalog does not stand in for that list.
+        kept = {"fetched": cache["fetched"]} if cache.get("fetched") else {}
+        _atomic_write_json(auth.home() / "models.json", {**kept, "catalog_synced": time.time(), "models": known,
                                                           "efforts": efforts or cache.get("efforts") or {}})
     return len(updates)
+
+
+CATALOG_TTL_S = 24 * 3600                            # prices and windows of new models arrive within a day
+CATALOG_RETRY_S = 3600                               # offline or blocked: not asked again at every start
+CATALOG_AUTO = True                                  # off in tests: nothing there may reach the network
+_catalog_lock = threading.Lock()
+_catalog_job: threading.Thread | None = None
+
+
+def catalog_due() -> bool:
+    """Whether the catalog is to be read again: it is set (`model_catalog_url` null turns it off), the copy is a
+    day old, and the last attempt that failed is an hour ago."""
+    if not load_settings().get("model_catalog_url", DEFAULT_CATALOG_URL):
+        return False
+    cache, now = models_cache(), time.time()
+
+    def since(key: str) -> float:
+        return now - float(cache.get(key) or 0) if isinstance(cache.get(key), (int, float)) else now
+
+    return since("catalog_synced") > CATALOG_TTL_S and since("catalog_tried") > CATALOG_RETRY_S
+
+
+def sync_catalog_later() -> threading.Thread | None:
+    """Sync the catalog in the background where it is due, so that a model newer than this release has its price
+    and context window without `freehand models --sync`. It never holds up a start, and a failure is silent:
+    the built-in table and the last copy stay in use."""
+    global _catalog_job
+    with _catalog_lock:
+        if not CATALOG_AUTO or (_catalog_job and _catalog_job.is_alive()) or not catalog_due():
+            return None
+
+        def work() -> None:
+            try:
+                done = sync_catalog(timeout=10)
+            except Exception:  # noqa: BLE001  (offline, blocked or not JSON)
+                done = 0
+            if not done:
+                try:
+                    with _settings_lock():
+                        _atomic_write_json(auth.home() / "models.json",
+                                           {**models_cache(), "catalog_tried": time.time()})
+                except OSError:
+                    pass
+
+        _catalog_job = threading.Thread(target=work, name="freehand-catalog", daemon=True)
+        _catalog_job.start()
+        return _catalog_job
 
 
 def models_stale() -> bool:
@@ -527,9 +784,11 @@ def model_metadata(model: str, *, cache: dict[str, Any] | None = None) -> dict[s
     return modelmetadata.clean(metadata)
 
 
-def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None,
+               settings: dict[str, Any] | None = None) -> dict[str, Any]:
     """The config.json a session started in *cwd* now would get: the settings, the gateway's route, the overrides."""
-    settings = load_settings()
+    if settings is None:
+        settings = load_settings()
     gw = settings.get("gateway")
     gw = gw if isinstance(gw, dict) and gw.get("api_base") else None
     if (overrides or {}).get("provider"):
@@ -562,15 +821,18 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     model = str((overrides or {}).get("model") or config.get("model") or "")
     config.update(model_changes(config, model))
     config.update(overrides or {})
-    config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
-    config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
+    if "context_window" not in config:              # setdefault would read the model catalogue to offer a value
+        config["context_window"] = context_window(str(config["model"])) if config.get("model") else None
+    if config.get("reasoning_effort") != "persistent":
+        config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
     # Last, once the address is settled: the provider's own key only goes to the provider's own address.
     config["api_key_env"] = providers.key_env(config, providers.get(config.get("provider")))
     return config
 
 
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
-           project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False) -> Path:
+           project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
+           config: dict[str, Any] | None = None) -> Path:
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
     d.mkdir(parents=True)
@@ -582,7 +844,10 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     prompt = PROMPT.read_text(encoding="utf-8")
     prompt += DISPLAY_NOTE if web else ""
     (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8", newline="\n")
-    config = new_config(cwd, interactive=interactive, overrides=overrides)
+    if config is None:
+        config = new_config(cwd, interactive=interactive, overrides=overrides)
+    else:
+        config = dict(config, workdir=str(cwd))  # the worktree or scratch folder now exists
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is
@@ -605,13 +870,20 @@ def project_path(info: dict[str, Any]) -> str | None:
     return info.get("project", info.get("cwd"))
 
 
-def info(d: Path) -> dict[str, Any]:
+def _header(d: Path) -> dict[str, Any]:
     try:
         data = json.loads(osutil.read_text((d / "session.json")))
     except (FileNotFoundError, ValueError):
         return {}
-    if not isinstance(data, dict):
-        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def info(d: Path, *, include: Callable[[dict[str, Any]], bool] | None = None) -> dict[str, Any]:
+    data = _header(d)
+    return _details(d, data) if data and (not include or include(data)) else {}
+
+
+def _details(d: Path, data: dict[str, Any]) -> dict[str, Any]:
     try:
         meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
     except (FileNotFoundError, ValueError):
@@ -685,10 +957,96 @@ def all_sessions() -> list[dict[str, Any]]:
                   reverse=True)
 
 
-def find(prefix: str) -> Path | None:
+def _stamp(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    # A rename can replace a file even within one tick of the filesystem clock.
+    return st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+class _SidebarEntry:
+    def __init__(self, d: Path, stamp: tuple[int, ...]) -> None:
+        self.stamp = stamp
+        self.header = _header(d)
+        self.files: tuple[Any, ...] = ()
+        self.summary: dict[str, Any] = {}
+
+    def read(self, d: Path) -> dict[str, Any]:
+        files = (_stamp(d / ".state" / "meta.json"), _stamp(d / "messages.json"),
+                 None if self.header.get("title") else _stamp(d / "transcript.json"))
+        if files != self.files:
+            summary = _details(d, self.header.copy())
+            # Activity needs progress from other windows, but not the full run metadata.
+            meta = summary.pop("meta")
+            summary["progress"] = {k: meta[k] for k in ("status", "model_calls", "bash_calls") if k in meta}
+            self.summary, self.files = summary, files
+        return self.summary
+
+
+class SidebarIndex:
+    """Per server. Check files even on a hit: another window, the CLI or trash can change them outside the hub."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: dict[Path, _SidebarEntry] = {}
+
+    def read(self, include: Callable[[dict[str, Any]], bool]) -> list[dict[str, Any]]:
+        root = sessions_dir()
+        found = []
+        with self._lock:              # share cold reads without holding the hub's controller lock
+            entries = {}
+            if not root.is_dir():
+                self._entries.clear()
+                return []
+            with os.scandir(root) as dirs:
+                paths = [Path(item.path) for item in dirs if item.is_dir()]
+            for d in paths:
+                stamp = _stamp(d / "session.json")
+                if not stamp:
+                    continue
+                entry = self._entries.get(d)
+                if not entry or entry.stamp != stamp:
+                    entry = _SidebarEntry(d, stamp)
+                entries[d] = entry
+                if not include(entry.header):
+                    continue
+                try:
+                    s = entry.read(d)
+                except FileNotFoundError:        # moved to trash during this scan
+                    continue
+                if s.get("turns") or s.get("has_messages"):
+                    found.append(s)
+            self._entries = entries
+        return found
+
+
+def matching_sessions(prefix: str) -> list[Path]:
     root = sessions_dir()
-    matches = [d for d in root.iterdir() if d.is_dir() and d.name.startswith(prefix)] if root.is_dir() else []
+    return [d for d in root.iterdir() if d.is_dir() and d.name.startswith(prefix)] if root.is_dir() else []
+
+
+def find(prefix: str) -> Path | None:
+    matches = matching_sessions(prefix)
     return matches[0] if len(matches) == 1 else None
+
+
+def copy_journal(src: Path, new: Path) -> None:
+    """*src*'s journal into *new*, whole lines only and written in one step: another process may be appending to
+    it, and a trailing line caught mid-write would otherwise join the next record written here onto itself."""
+    try:
+        data = (src / "log" / "journal.jsonl").read_bytes()
+    except FileNotFoundError:
+        return
+    end = data.rfind(b"\n") + 1                    # a line without its newline is one still being written
+    if not end:
+        return
+    target = new / "log" / "journal.jsonl"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+    tmp.write_bytes(data[:end])
+    os.replace(tmp, target)
 
 
 def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict[str, Any]] | None = None,
@@ -712,8 +1070,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
         if (d / name).is_dir():
             shutil.copytree(d / name, new / name)
     (new / "log").mkdir(exist_ok=True)
-    if (d / "log" / "journal.jsonl").exists():
-        shutil.copy2(d / "log" / "journal.jsonl", new / "log" / "journal.jsonl")
+    copy_journal(d, new)
     meta = {}
     try:
         meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
@@ -870,7 +1227,7 @@ def clean_title(reply: str) -> str:
 
 
 def export_markdown(d: Path, max_output_lines: int = 60) -> str:
-    """The whole session as Markdown, from its journal: every message, command, output, patch and context edit,
+    """The conversation after rewinds as Markdown: every message, command, output, patch and context edit,
     including what the model later removed from its own context."""
     s = info(d)
     meta = s.get("meta") or {}
@@ -886,15 +1243,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     open_console = False
     from freehand import export
     known = export._known_calls(d)
-    try:
-        lines = (d / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        lines = []
-    for raw in lines:
-        try:
-            ev = json.loads(raw)
-        except ValueError:
-            continue
+    for ev in export.after_rewinds(export.journal(d)):
         kind = ev.get("kind")
         if open_console and kind in ("user", "assistant", "tool_call", "transcript_edit", "interrupt"):
             out += [fence, ""]
@@ -983,10 +1332,11 @@ def project_key(cwd: Path) -> str:
     return str(git_root(cwd.resolve()) or cwd.resolve())
 
 
-def trust(cwd: Path) -> bool | None:
-    """True or False once the person has said whether they trust this folder (`projects` in config.json), else None."""
+def trust(cwd: Path, key: str | None = None) -> bool | None:
+    """True or False once the person has said whether they trust this folder (`projects` in config.json), else None.
+    `key` is project_key(cwd) from a caller that has it already: finding it starts a git process."""
     projects = load_settings().get("projects")
-    level = projects.get(project_key(cwd)) if isinstance(projects, dict) else None
+    level = projects.get(key or project_key(cwd)) if isinstance(projects, dict) else None
     # a value edited by hand into something else is asked about again, rather than stopping every session
     return {"trusted": True, "untrusted": False}.get(level) if isinstance(level, str) else None
 
@@ -1006,7 +1356,11 @@ def project_files(cwd: Path) -> list[Path]:
     root = git_root(cwd) or cwd
     dirs = [cwd] + [p for p in cwd.parents if root == p or root in p.parents]
     found = []
-    fallbacks = read_settings().get("instruction_fallbacks", INSTRUCTION_FALLBACKS)
+    try:
+        fallbacks = read_settings().get("instruction_fallbacks", INSTRUCTION_FALLBACKS)
+    except SettingsError:
+        # An unreadable setting may have disabled optional instructions. AGENTS.md still applies.
+        fallbacks = []
     if not isinstance(fallbacks, list):
         fallbacks = INSTRUCTION_FALLBACKS
     names = ["AGENTS.md"]
@@ -1043,14 +1397,18 @@ def user_file() -> Path | None:
 def front_matter(text: str) -> dict[str, str]:
     """The `key: value` lines between the two `---` lines that open a SKILL.md; a value may be quoted, or run over
     indented lines after `>` or `|`. Nothing else of YAML is read: a skill needs its name and description only."""
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}
+    return _parse_header(iter(text.splitlines()))[0]
+
+
+def _parse_header(lines: Iterator[str]) -> tuple[dict[str, str], bool]:
+    """Return the fields and whether we saw a complete header (or no header at all)."""
+    if next(lines, "").strip() != "---":
+        return {}, True
     out: dict[str, str] = {}
     key = None
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
+    for line in lines:
+        if line.rstrip() == "---":
+            return out, True
         if key and line[:1] in (" ", "\t"):
             out[key] = (out[key] + " " + line.strip()).strip()
             continue
@@ -1058,33 +1416,73 @@ def front_matter(text: str) -> dict[str, str]:
         if not sep or not name.strip() or name.lstrip().startswith("#"):
             continue
         key, value = name.strip(), value.strip()
-        out[key] = "" if value in (">", "|", ">-", "|-") else value.strip("\"'")
-    return out
+        if value in (">", "|", ">-", "|-"):
+            value = ""
+        elif len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+            value = value[1:-1]
+        out[key] = value
+    # A later disable-model-invocation may be outside the scan budget. Keep the slash command only.
+    return out, False
 
 
-def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
-    """Where skills are looked for: the person's own, then (in a folder they trust) the repository's and cwd's."""
-    dirs = [auth.home() / "skills"]
+def skill_dirs(cwd: Path, project: bool = True) -> dict[Path, str]:
+    """Skill roots in increasing order of precedence, with their source for Settings."""
+    home = Path.home()
+    managed = auth.home().absolute()
+    dirs = {}
+    if managed == home / ".freehand":
+        dirs[home / ".agents" / "skills"] = "shared"
+    dirs[managed / "skills"] = "freehand"
     if project:
         cwd = cwd.resolve()
         for base in dict.fromkeys([git_root(cwd) or cwd, cwd]):
-            dirs += [base / ".agents" / "skills", base / ".freehand" / "skills"]
+            # A trusted home is not a project override, even when using an isolated profile.
+            if base == home.resolve():
+                continue
+            for folder in (".agents", ".freehand"):
+                dirs.setdefault(base / folder / "skills", "project")
     return dirs
 
 
-def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
+def _skill_lines(source: BinaryIO) -> Iterator[str]:
+    remaining = 64 * 1024
+    encoding = "utf-8-sig"
+    while remaining:
+        # Limit readline itself so a single long line cannot exceed the scan budget.
+        line = source.readline(remaining)
+        if not line:
+            return
+        remaining -= len(line)
+        if not remaining and not line.endswith(b"\n"):
+            return  # A truncated field could give the skill a different name.
+        yield line.decode(encoding, errors="replace")
+        encoding = "utf-8"
+
+
+def skills(cwd: Path, project: bool = True) -> list[dict[str, Any]]:
     """Skills as the Agent Skills format has them: a directory with a SKILL.md that opens with a name and a
     description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
-    found: dict[str, dict[str, str]] = {}
-    for root in skill_dirs(cwd, project):
-        for f in sorted(root.glob("*/SKILL.md")) if root.is_dir() else []:
+    found: dict[str, dict[str, Any]] = {}
+    for root, source in skill_dirs(cwd, project).items():
+        try:
+            entries = sorted(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            f = entry / "SKILL.md"
             try:
-                meta = front_matter(f.read_text(encoding="utf-8", errors="replace")[:8000])
+                if not f.is_file():
+                    continue
+                with f.open("rb") as stream:
+                    meta, complete = _parse_header(_skill_lines(stream))
             except OSError:
                 continue
             name = meta.get("name") or f.parent.name
-            found[name] = {"name": name, "description": " ".join((meta.get("description") or "").split())[:500],
-                           "path": str(f), "model_invocation": _model_invocation(meta.get("disable-model-invocation"))}
+            found[name] = {
+                "name": name, "description": " ".join((meta.get("description") or "").split())[:500],
+                "path": str(f), "source": source,
+                "model_invocation": complete and _model_invocation(meta.get("disable-model-invocation")),
+            }
     return list(found.values())
 
 

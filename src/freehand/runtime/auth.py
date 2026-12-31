@@ -185,7 +185,7 @@ class Store:
 
     def _write_private(self, path: Path, text: str) -> None:
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
@@ -344,7 +344,8 @@ class _Callback:
                     self._page(400, "The callback did not contain an authorization code.")
                     q = {"error": "missing_code"}
                 else:
-                    self._page(200, "Signed in. You can close this window and return to the terminal.")
+                    # The code still has to be exchanged and the account saved after this callback.
+                    self._page(200, "You can close this window. Return to Freehand to check your sign-in status.")
                 cb.result = q
                 cb.done.set()
 

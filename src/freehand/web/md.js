@@ -323,12 +323,21 @@ function highlight(code, lang) {
   return out.join("");
 }
 
-function codeBlock(code, lang) {
-  return `<div class="code"><div class="code-bar"><span>${esc(lang || "")}</span>`
-    + `<span class="code-tools"><button type="button" data-wrap title="Wrap lines" aria-label="Wrap lines"`
-    + ` aria-pressed="false">${glyph("wrap")}</button><button type="button" data-copy title="Copy code"`
-    + ` aria-label="Copy code">${glyph("copy")}</button></span></div>`
-    + `<pre><code>${highlight(code, lang)}</code></pre></div>`;
+function codeBlock(code, lang, previewFences = false) {
+  const preview = previewFences && /^(md|markdown)$/i.test(lang);
+  const modes = preview
+    ? '<button type="button" data-md-view="preview" aria-pressed="true">Preview</button>'
+      + '<button type="button" data-md-view="source" aria-pressed="false">Source</button>'
+    : "";
+  const wrap = preview ? "Unwrap lines" : "Wrap lines";
+  const copy = preview ? "Copy Markdown" : "Copy code";
+  // A Markdown example inside the document is literal code, not another preview inside this one.
+  const rendered = preview ? `<div class="md-preview">${markdown(code, false)}</div>` : "";
+  return `<div class="code${preview ? " wrap" : ""}"><div class="code-bar"><span>${esc(lang || "")}</span>`
+    + `<span class="code-tools">${modes}<button type="button" data-wrap title="${wrap}" aria-label="${wrap}"`
+    + ` aria-pressed="${preview}"${preview ? " hidden" : ""}>${glyph("wrap")}</button>`
+    + `<button type="button" data-copy title="${copy}" aria-label="${copy}">${glyph("copy")}</button></span></div>`
+    + `<pre${preview ? " hidden" : ""}><code>${highlight(code, lang)}</code></pre>${rendered}</div>`;
 }
 
 // ---- math -----------------------------------------------------------------------------------------------------------
@@ -793,6 +802,11 @@ function bareWebLinks(source, link) {
   });
 }
 
+function fileLabel(key, escapedValue) {
+  const label = globalThis.freehandI18n?.translate(key) ?? key;
+  return esc(label).replace("$1", () => escapedValue);
+}
+
 function inline(source) {
   // code first, then math: a $ in `code` is code; both are put back once the rest is marked up
   const codes = [], maths = [];
@@ -806,12 +820,26 @@ function inline(source) {
     return `\u0002${maths.length - 1}\u0002`;
   });
   s = esc(s);
+  // A picture may be a link's label. Keep its path out of emphasis and wait for the enclosing link
+  // before deciding whether a remote image needs a link of its own.
+  const images = [];
+  s = s.replace(/!\[([^\]\n]*)\]\(([^\s)]+)\)/g, (_, alt, src) => {
+    images.push({ alt, src });
+    return `\u0003${images.length - 1}\u0003`;
+  });
+  const formatText = (text, inLink = false) => text
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^_\w])__([^_\n]+)__(?![_\w])/g, "$1<strong>$2</strong>")
+    .replace(/(^|[^*\w])\*([^*\s][^*\n]*)\*(?![*\w])/g, "$1<em>$2</em>")
+    .replace(/(^|[^_\w])_([^_\s][^_\n]*)_(?![_\w])/g, "$1<em>$2</em>")
+    .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
+    .replace(/\u0003(\d+)\u0003/g, (_, i) => {
+      const { alt, src } = images[i];
+      if (/^https?:\/\//i.test(src)) return inLink ? alt || src : webLink(src, alt || src);
+      return `<img class="md-img" alt="${alt}" data-path="${src}">`;
+    });
   const links = [];
   const hold = (html) => { links.push(html); return `\u0001${links.length - 1}\u0001`; };
-  // an image of the machine's own (a path) is shown, fetched through the session; one on the web stays a link
-  s = s.replace(/!\[([^\]\n]*)\]\(([^\s)]+)\)/g, (_, alt, src) => hold(/^https?:\/\//.test(src)
-    ? webLink(src, alt || src)
-    : `<img class="md-img" alt="${alt}" data-path="${src}">`));
   // an address may hold parentheses of its own (Wikipedia's do): a pair inside it is part of it
   const link = (href, text) => hold(webLink(href, text));
   const destination = new RegExp(/\[([^\]\n]+)\]\([ \t]*/.source
@@ -820,27 +848,23 @@ function inline(source) {
   s = s.replace(destination, (whole, text, raw) => {
     const href = raw.startsWith("&lt;") ? raw.slice(4, -4) : raw;
     if (!href || /[\u0000-\u0003]/.test(href)) return whole;
-    if (/^https?:\/\//i.test(href)) return link(href, text);
+    if (/^https?:\/\//i.test(href)) return link(href, formatText(text, true));
     if (/^(?:[a-z][a-z0-9+.-]*:|[?#]|\/\/|\\)/i.test(href)
         && !/^file:\/\//i.test(href) && !/^[a-z]:[/\\]/i.test(href)) return whole;
     return hold(`<span class="file-link"><button type="button" class="file-open" data-file="${href}"`
-      + ` title="Preview ${href}">${fileIcon(href)}${text}</button>`
+      + ` title="${fileLabel("Preview $1", href)}">${fileIcon(href)}${formatText(text, true)}</button>`
       + `<button type="button" class="file-more" data-file="${href}"`
-      + ` aria-label="File actions: ${href}" title="File actions" aria-haspopup="menu">⋯</button></span>`);
+      + ` aria-label="${fileLabel("File actions: $1", href)}" title="${fileLabel("File actions")}"`
+      + ` aria-haspopup="menu">⋯</button></span>`);
   }).replace(/&lt;(https?:\/\/(?:(?!&(?:lt|gt);)[^\s\u0000-\u0003])+)&gt;/gi, (_, href) => link(href, href));
-  s = bareWebLinks(s, link)
-       .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
-       .replace(/(^|[^_\w])__([^_\n]+)__(?![_\w])/g, "$1<strong>$2</strong>")
-       .replace(/(^|[^*\w])\*([^*\s][^*\n]*)\*(?![*\w])/g, "$1<em>$2</em>")
-       .replace(/(^|[^_\w])_([^_\s][^_\n]*)_(?![_\w])/g, "$1<em>$2</em>")
-       .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
-       .replace(/\n/g, "<br>")
-       .replace(/\u0001(\d+)\u0001/g, (_, i) => links[i])
-       .replace(/\u0002(\d+)\u0002/g, (_, i) => maths[i]);
+  s = formatText(bareWebLinks(s, link))
+    .replace(/\n/g, "<br>")
+    .replace(/\u0001(\d+)\u0001/g, (_, i) => links[i])
+    .replace(/\u0002(\d+)\u0002/g, (_, i) => maths[i]);
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
 }
 
-function markdown(source) {
+function markdown(source, previewFences = true) {
   const lines = String(source).replace(/\r\n?/g, "\n").split("\n");
   const out = [];
   let para = [];
@@ -886,7 +910,7 @@ function markdown(source) {
       flush();
       const body = [];
       for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) body.push(lines[i]);
-      out.push(codeBlock(body.join("\n"), fence[2]));
+      out.push(codeBlock(body.join("\n"), fence[2], previewFences));
     } else if (display && display.html) {
       flush();
       out.push(display.html);
@@ -905,7 +929,12 @@ function markdown(source) {
       flush();
       const head = cells(line);
       const rows = [];
-      for (i += 2; i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]); i++) rows.push(cells(lines[i]));
+      for (i += 2; i < lines.length && lines[i].includes("|"); i++) {
+        const row = cells(lines[i]);
+        // Outer pipes are optional. A pipe inside code or math alone does not make a row.
+        if (row.length === 1 && !/^\s*\|.*\|\s*$/.test(lines[i])) break;
+        rows.push(row);
+      }
       i--;
       out.push('<div class="table"><table><thead><tr>' + head.map((c) => `<th>${inline(c)}</th>`).join("")
                + "</tr></thead><tbody>"
@@ -930,7 +959,7 @@ function markdown(source) {
             for (i++; i < lines.length && !lines[i].trim().startsWith(inner[2]); i++) {
               body.push(lines[i].startsWith(inner[1]) ? lines[i].slice(inner[1].length) : lines[i].trimStart());
             }
-            html += codeBlock(body.join("\n"), inner[3]);
+            html += codeBlock(body.join("\n"), inner[3], previewFences);
             continue;
           }
           const shown = displayMath(i);               // display math in an item, indented with it
@@ -959,7 +988,7 @@ function markdown(source) {
       const quote = [];
       for (; i < lines.length && /^\s*>/.test(lines[i]); i++) quote.push(lines[i].replace(/^\s*>\s?/, ""));
       i--;
-      out.push(`<blockquote>${markdown(quote.join("\n"))}</blockquote>`);
+      out.push(`<blockquote>${markdown(quote.join("\n"), previewFences)}</blockquote>`);
     } else if (!line.trim()) {
       flush();
     } else {
@@ -1006,9 +1035,11 @@ function diffHtml(patch, split = false) {
     const cls = line.startsWith("@@") ? "d-hunk" : line.startsWith("+") ? "d-add"
       : line.startsWith("-") ? "d-del" : "d-ctx";
     if (line.startsWith("Binary files")) return '<div class="d-note">Binary file</div>';
+    if (line.startsWith("\\ ")) return `<div class="d-note">${esc(line.slice(2))}</div>`;
     const text = cls === "d-hunk" ? line : line.slice(1);
     const body = cls === "d-hunk" ? esc(text) : lang ? highlight(text, lang) : esc(text);
-    const number = cls === "d-hunk" ? "" : `<span class="d-num" data-line="${num}" title="Comment on line ${num}"`
+    const number = cls === "d-hunk" ? "" : `<span class="d-num" data-line="${num}"`
+      + ` title="${fileLabel("Comment on line $1", num)}"`
       + ` role="button" tabindex="-1">${num}</span>`;
     return `<div class="${cls}">${number}<span class="d-sign">${cls === "d-add" ? "+" : cls === "d-del" ? "−" : ""}`
       + `</span><span class="d-text">${body || " "}</span></div>`;
@@ -1042,7 +1073,9 @@ function diffHtml(patch, split = false) {
     }
     const width = f.rows.reduce((longest, line) => Math.max(longest, [...line.slice(1)]
       .reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0)), 12) + 10;
-    return `<details class="d-file" data-path="${esc(f.path)}" open><summary>${fileIcon(f.path)}${esc(f.path)}`
+    // a path that needs two lines breaks after a folder, not in the middle of a name
+    const path = esc(f.path).replace(/\//g, "/<wbr>");
+    return `<details class="d-file" data-path="${esc(f.path)}" open><summary>${fileIcon(f.path)}<span>${path}</span>`
       + `</summary><div class="d-body${split ? " split" : ""}" style="--split-width:${width}ch">`
       + `${rows.join("")}</div></details>`;
   }).join("");

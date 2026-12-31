@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from freehand import server, session
 from test_server import Client
 import test_web_e2e as e2e
@@ -18,6 +20,62 @@ client = wb.client
 def start(page, client, sid):
     page.navigate(server.address(client.httpd, client.hub) + "#" + sid)
     page.wait_for(f"view.session === {json.dumps(sid)} && Boolean(view.state) && Boolean(window.freehandWorkbench)")
+
+
+def test_sidebar_updates_skip_translated_history(client, chrome_page):
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("""freehandLanguage('zh');
+        const turn = el('details', 'turn'), summary = el('summary', '', 'Worked');
+        turn.append(summary);
+        log.replaceChildren(turn, el('div', 'foot', 'Copy'));
+        const badge = el('span', '', 'Search');
+        $('side').append(badge);
+        new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))""")
+    page.wait_for("summary.textContent === '已完成' && log.lastChild.textContent === '复制' && badge.textContent === '搜索'")
+
+    # Count walks instead of timing a long chat. The translated badge confirms the observer actually ran.
+    page.eval("""window.historyWalks = 0;
+        const walk = document.createTreeWalker.bind(document);
+        document.createTreeWalker = (root, ...args) => {
+            if (log.contains(root)) window.historyWalks++;
+            return walk(root, ...args);
+        };
+        badge.firstChild.data = 'Settings';""")
+    page.wait_for("badge.textContent === '设置'")
+    assert page.eval("window.historyWalks") == 0
+
+    page.eval("badge.title = 'Copy'")
+    page.wait_for("badge.title === '复制'")
+    page.eval("badge.title = 'Close'")
+    page.wait_for("badge.title === '关闭'")
+    assert page.eval("window.historyWalks") == 0
+    page.eval("freehandLanguage('en')")
+    assert page.eval("[summary.textContent, log.lastChild.textContent, badge.title]") == ["Worked", "Copy", "Close"]
+
+
+def test_closed_csv_preview_skips_localization_until_reopened(client, chrome_page):
+    page = chrome_page
+    sid = create(client)
+    (client.hub.cwd / 'data.csv').write_text('name,value\nsample,42\n')
+    start(page, client, sid)
+    page.eval("previewFile(view.session, 'data.csv')")
+    page.wait_for("Boolean(document.querySelector('#drawer .data-table'))")
+    page.eval("$('drawer-close').click()")
+    assert page.eval("$('drawer').hidden && Boolean(document.querySelector('#drawer .data-table'))")
+
+    # Count walks rather than timing them: even a tiny table exposes the extra work on every UI update.
+    page.eval("""window.drawerWalks = 0;
+        const walk = document.createTreeWalker.bind(document);
+        document.createTreeWalker = (root, ...args) => {
+            if (root === $('drawer')) window.drawerWalks++;
+            return walk(root, ...args);
+        };
+        freehandLanguage('zh')""")
+    assert page.eval('window.drawerWalks') == 0
+    page.eval("previewFile(view.session, 'data.csv')")
+    page.wait_for("$('drawer-title').textContent === '文件预览'")
+    assert page.eval("document.querySelector('#drawer .data-table td').textContent") == 'sample'
 
 
 def test_workbench_panels_file_csv_git_and_safe_review(client, chrome_page):
@@ -55,6 +113,36 @@ def test_workbench_panels_file_csv_git_and_safe_review(client, chrome_page):
     assert not chrome_page.exceptions
 
 
+@pytest.mark.parametrize("staged", [False, True])
+def test_git_line_feedback_quotes_the_selected_line_in_the_draft(client, chrome_page, staged):
+    page, cwd = chrome_page, client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "a.txt").write_text("old\n")
+    git(cwd, "add", "a.txt")
+    git(cwd, "commit", "-m", "initial")
+    (cwd / "a.txt").write_text("new\n")
+    if staged:
+        git(cwd, "add", "a.txt")
+    sid = create(client)
+    start(page, client, sid)
+    page.eval("freehandWorkbench.open('git')")
+    if staged:
+        page.wait_for("Boolean(document.querySelector('.wb-review .git-patch'))")
+        page.eval("document.querySelector('.git-files .wb-row button:last-child').click()")
+    page.wait_for("Boolean(document.querySelector('.git-patch .d-add .d-num'))")
+    number = "document.querySelector('.git-patch .d-add .d-num')"
+    if staged:
+        page.eval(number + ".dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))")
+    else:
+        page.eval(number + ".click()")
+    assert page.eval("$('dialog').open")
+    page.eval("$('dialog').querySelector('input').value = 'Check this'; "
+              "$('dialog').querySelector('form').requestSubmit()")
+    page.wait_for("input.value.includes('Check this')")
+    assert "Review: a.txt:1\n```\nnew\n```\nCheck this" in page.eval("input.value")
+    assert client.hub.controller(sid).agent.meta["model_calls"] == 0
+
+
 def test_port_change_restores_text_attachments_preferences_and_session(client, chrome_page, tmp_path):
     sid = create(client, True)
     start(chrome_page, client, sid)
@@ -73,6 +161,34 @@ def test_port_change_restores_text_attachments_preferences_and_session(client, c
         assert not chrome_page.exceptions
     finally:
         second.close()
+
+
+def test_more_terminals_than_fit_keep_the_one_in_use_in_sight_and_show_no_scrollbar(client, chrome_page):
+    sid = create(client)
+    start(chrome_page, client, sid)
+    chrome_page.set_viewport(390, 844)
+    chrome_page.eval("freehandWorkbench.open('terminal')")
+    chrome_page.wait_for("Boolean(document.querySelector('.term-tab')) && !document.querySelector('.termdock').hidden")
+    for count in range(2, 7):
+        chrome_page.eval("document.querySelector('.termdock [title=\"New terminal\"]').click()")
+        chrome_page.wait_for(f"document.querySelectorAll('.term-tab').length === {count}")
+    chrome_page.wait_for("document.querySelector('.term-tab:last-child').classList.contains('on')")
+    tabs = chrome_page.eval("""(() => { const tabs = document.querySelector('.term-tabs');
+      const bar = tabs.getBoundingClientRect(), on = tabs.querySelector('.on').getBoundingClientRect();
+      return {scrolls: tabs.scrollWidth > tabs.clientWidth, scrollbar: tabs.offsetHeight - tabs.clientHeight,
+              seen: on.left >= bar.left - 1 && on.right <= bar.right + 1,
+              whole: [...tabs.children].every(tab => tab.getBoundingClientRect().width >= 60)}; })()""")
+    assert tabs == {"scrolls": True, "scrollbar": 0, "seen": True, "whole": True}
+    # choosing the first brings it back into sight
+    chrome_page.eval("document.querySelector('.term-tab > button').click()")
+    chrome_page.wait_for("document.querySelector('.term-tab').classList.contains('on') && "
+                         "document.querySelector('.term-tabs').scrollLeft === 0")
+    # a folder too long for the line under the screen is whole in its hint, and a short one has none
+    hint = ("(() => { const s = document.querySelector('.term-status'); s.textContent = TEXT; "
+            "s.dispatchEvent(new MouseEvent('mouseenter')); return s.title; })()")
+    assert chrome_page.eval(hint.replace("TEXT", "'/a/very/long/folder'.repeat(12)")) == "/a/very/long/folder" * 12
+    assert chrome_page.eval(hint.replace("TEXT", "'~/shop'")) == ""
+    assert not chrome_page.exceptions
 
 
 def test_terminal_does_not_send_model_messages_and_appearance_survives_reload(client, chrome_page):
@@ -162,6 +278,70 @@ def test_delayed_stream_greeting_does_not_steal_workbench_focus(client, chrome_p
     chrome_page.eval("window.EventSource = originalEvents")
 
 
+@pytest.mark.parametrize("destination", ["files", "history", "closed", "conversation"])
+def test_late_stage_response_leaves_the_current_view_alone(client, chrome_page, destination):
+    page, cwd = chrome_page, client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "a.txt").write_text("new\n")
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("window.realApi = api; api = async (path, body) => { "
+              "const data = await realApi(path, body); "
+              "if (body?.action === 'stage') await new Promise(go => window.releaseStage = go); "
+              "return data; }")
+    page.eval("document.querySelector('.git-files input').click(); "
+              "document.querySelector('.git-selection button').click()")
+    page.wait_for("Boolean(window.releaseStage)")
+    assert git(cwd, "diff", "--cached", "--name-only").strip() == "a.txt"
+    if destination == "files":
+        page.eval("freehandWorkbench.open('files')")
+    elif destination == "history":
+        page.eval("document.querySelector('.git-tabs [data-name=History]').click()")
+    elif destination == "closed":
+        page.eval("closeDrawer()")
+    else:
+        page.eval(f"openSession({json.dumps(create(client))})")
+    page.eval("releaseStage()")
+    if destination == "files":
+        assert page.eval("Boolean(document.querySelector('.file-tree'))")
+    elif destination == "history":
+        assert page.eval("document.querySelector('.git-tabs .on')?.dataset.name") == "History"
+    else:
+        assert page.eval("$('drawer').hidden")
+
+
+def test_history_opened_during_a_commit_shows_the_new_commit(client, chrome_page):
+    page, cwd = chrome_page, client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    git(cwd, "config", "user.name", "Test")             # the page commits without the helper's identity
+    git(cwd, "config", "user.email", "test@example.com")
+    (cwd / "a.txt").write_text("one\n")
+    git(cwd, "add", "a.txt")
+    git(cwd, "commit", "-m", "first")
+    (cwd / "a.txt").write_text("two\n")
+    git(cwd, "add", "a.txt")
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.wait_for("Boolean(document.querySelector('.git-message input'))")
+    page.eval("window.realApi = api; api = async (path, body) => { "
+              "const data = await realApi(path, body); "
+              "if (body?.action === 'commit') await new Promise(go => window.releaseCommit = go); "
+              "return data; }")
+    page.eval("window.message = document.querySelector('.git-message input'); message.value = 'second'; "
+              "message.dispatchEvent(new Event('input')); document.querySelector('.git-commit button').click()")
+    page.wait_for("dialog.open")
+    page.eval("dialog.querySelector('.ink').click()")
+    page.wait_for("Boolean(window.releaseCommit)")
+    page.eval("document.querySelector('.git-tabs [data-name=History]').click()")
+    assert page.eval("document.querySelectorAll('.commit-row').length") == 1
+    page.eval("releaseCommit()")
+    page.wait_for("document.querySelectorAll('.commit-row').length === 2")
+    assert page.eval("document.querySelector('.git-tabs .on').dataset.name") == "History"
+    assert page.eval("document.querySelector('.commit-row').textContent").endswith("second")
+    page.eval("document.querySelector('.git-tabs [data-name=Changes]').click()")
+    assert page.eval("document.querySelector('.git-files').textContent.includes('Nothing to commit')")
+
+
 def test_overview_commits_shows_the_branch_and_settings_is_one_window(client, chrome_page):
     sid = create(client)
     cwd = client.hub.cwd
@@ -201,6 +381,26 @@ def test_overview_commits_shows_the_branch_and_settings_is_one_window(client, ch
     assert not chrome_page.exceptions
 
 
+def test_skill_settings_keep_shared_skills_read_only_and_separate_from_project(default_profile, client, chrome_page):
+    for root, name in [(default_profile, "managed-notes"), (default_profile.parent / ".agents", "shared-notes"),
+                       (client.hub.cwd / ".agents", "project-notes")]:
+        skill = root / "skills" / name / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text(f"---\nname: {name}\ndescription: Example skill\n---\n", encoding="utf-8")
+    start(chrome_page, client, create(client))
+    chrome_page.eval("void openSettings('skills')")
+    chrome_page.wait_for("document.body.innerText.includes('shared-notes')")
+    groups = chrome_page.eval("""Array.from(document.querySelectorAll('.pane > h3'), h => {
+        const card = h.nextElementSibling;
+        return [h.innerText, card.innerText.split('\\n')[0], card.querySelectorAll('button').length];
+    })""")
+    assert ["Shared personal skills (read-only)", "shared-notes", 0] in groups
+    assert ["From this project", "project-notes", 0] in groups
+    # The workbench fetches managed skills separately after Settings renders the other groups.
+    chrome_page.wait_for("document.querySelector('.pane .settings-more')?.innerText.includes('managed-notes')")
+    assert chrome_page.eval("document.body.innerText.split('managed-notes').length === 2")
+
+
 def test_context_settings_are_opt_in_and_save_current_or_new_defaults(client, chrome_page):
     sid = create(client)
     start(chrome_page, client, sid)
@@ -227,6 +427,88 @@ def test_context_settings_are_opt_in_and_save_current_or_new_defaults(client, ch
     assert client.hub.controller(sid).agent.cfg["compaction"]["enabled"]
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
     assert not chrome_page.exceptions
+
+
+@pytest.mark.parametrize("history", [False, True])
+def test_late_git_patches_do_not_replace_the_last_file_or_commit(client, chrome_page, history):
+    page, cwd = chrome_page, client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    for name in ("a.txt", "b.txt"):
+        (cwd / name).write_text("original\n")
+        git(cwd, "add", name)
+        git(cwd, "commit", "-m", f"Add {name}")
+        (cwd / name).write_text(f"edited {name}\n")
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.wait_for("document.querySelector('.git-patch')?.textContent.includes('edited a.txt')")
+    if history:
+        page.eval("document.querySelector('.git-tabs [data-name=History]').click()")
+        first, second = ".commit-row:nth-child(2)", ".commit-row:first-child"
+    else:
+        first, second = '[data-path="a.txt"] .file-name', '[data-path="b.txt"] .file-name'
+    page.eval("window.realApi = api; api = async (path, body) => { "
+              "const data = await realApi(path, body); "
+              "if (data?.patch && !window.release) await new Promise(go => window.release = go); "
+              "return data; }")
+    page.eval(f"document.querySelector('{first}').click()")
+    page.wait_for("Boolean(window.release)")
+    page.eval(f"document.querySelector('{second}').click()")
+    expected = "Add b.txt" if history else "edited b.txt"
+    patch = f"document.querySelector('.git-patch').textContent.includes('{expected}')"
+    page.wait_for(patch)
+    page.eval("release()")
+    assert page.eval(patch)
+    if not history:
+        assert page.eval("document.querySelector('.git-files .on').dataset.path") == "b.txt"
+
+
+def test_unstage_a_rename_restores_both_paths_and_keeps_other_files_staged(client, chrome_page):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "old.txt").write_text("original content\n")
+    git(cwd, "add", "old.txt")
+    git(cwd, "commit", "-m", "initial")
+    git(cwd, "mv", "old.txt", "new.txt")
+    (cwd / "other.txt").write_text("unrelated\n")
+    git(cwd, "add", "other.txt")
+
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+    rename = '.git-files [data-path="new.txt"]'
+    chrome_page.wait_for(f"Boolean(document.querySelector('{rename} .st-R'))")
+    chrome_page.eval(f"document.querySelector('{rename} input').click()")
+    chrome_page.eval("[...document.querySelectorAll('.git-selection button')].find(b => b.textContent === 'Unstage')"
+                     ".click()")
+    chrome_page.wait_for(f"Boolean(document.querySelector('{rename} .st-U'))")
+    assert git(cwd, "diff", "--cached", "--name-status").splitlines() == ["A\tother.txt"]
+    assert (cwd / "new.txt").read_text() == "original content\n"
+    assert not (cwd / "old.txt").exists()
+
+
+def test_failed_commit_keeps_edits_made_while_waiting(client, chrome_page):
+    page, cwd = chrome_page, client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "notes.md").write_text("one\n")
+    git(cwd, "add", "notes.md")
+    git(cwd, "commit", "-m", "initial")
+    (cwd / "notes.md").write_text("two\n")  # Nothing staged: the real commit will fail.
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("window.realApi = api; api = async (path, body) => { "
+              "if (body?.action === 'commit') await new Promise(go => window.resumeCommit = go); "
+              "return realApi(path, body); }")
+    page.eval("window.message = document.querySelector('.git-message input'); "
+              "message.value = 'first'; message.dispatchEvent(new Event('input')); "
+              "document.querySelector('.git-commit button').click()")
+    page.wait_for("dialog.open")
+    page.eval("dialog.querySelector('.ink').click()")
+    page.wait_for("Boolean(window.resumeCommit)")
+    page.eval("message.value = 'replacement'; message.dispatchEvent(new Event('input')); resumeCommit()")
+    page.wait_for("!$('notice').hidden && !document.querySelector('.git-commit button').disabled")
+    page.eval("closeDrawer(); freehandWorkbench.open('git')")
+    assert page.eval("document.querySelector('.git-message input').value") == "replacement"
+    assert git(cwd, "log", "-1", "--format=%s").strip() == "initial"
 
 
 def test_a_commit_message_being_written_survives_staging_and_goes_once_committed(client, chrome_page):
@@ -276,6 +558,8 @@ def test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_
     chrome_page.wait_for("Boolean(document.querySelector('#drawer .file-row'))")
     folder = "[...document.querySelectorAll('#drawer .file-row .file-name')].find(b => b.textContent.trim() === %s)"
     chrome_page.eval(f"{folder % json.dumps('src')}.click()")
+    # a file has the mark of its type here too, as where a reply names it
+    chrome_page.wait_for(f"Boolean({folder % json.dumps('app.js')}?.querySelector('.file-type.fi-javascript'))")
     crumbs = "[...document.querySelectorAll('#drawer .crumb')].map(c => c.textContent).join('/')"
     chrome_page.wait_for(f"{crumbs}.endsWith('/src')")
     # the list's options are in its menu, not three pop-up menus above it
@@ -290,6 +574,160 @@ def test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_
     chrome_page.wait_for("document.querySelectorAll('#drawer .crumb').length === 1")
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
     assert not chrome_page.exceptions
+
+
+def test_files_keeps_the_last_folder_when_an_earlier_listing_arrives_late(client, chrome_page):
+    page = chrome_page
+    for name in ("first", "second"):
+        folder = client.hub.cwd / name
+        folder.mkdir()
+        (folder / f"{name}.txt").write_text(name)
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('files')")
+    page.eval("window.realApi = api; api = async (path, body) => { "
+              "const data = await realApi(path, body); "
+              "if (data?.folder?.endsWith('first')) await new Promise(go => window.release = go); "
+              "return data; }")
+    click = "[...document.querySelectorAll('.file-row .folder')].find(b => b.textContent.trim() === '%s').click()"
+    page.eval(click % "first")
+    page.wait_for("Boolean(window.release)")
+    page.eval(click % "second")
+    listing = "document.querySelector('.file-tree').textContent.includes('second.txt')"
+    page.wait_for(listing)
+    page.eval("release()")
+    assert page.eval(listing)
+    page.eval("api = realApi; closeDrawer(); freehandWorkbench.open('files')")
+    assert page.eval(listing)
+    assert page.eval("document.querySelector('.crumb:last-child').textContent") == "second"
+
+
+def test_activity_finds_questions_even_in_folded_and_pinned_conversations(client, chrome_page):
+    from test_no_project import record
+
+    page = chrome_page
+    run, idle, other = (create(client, True) for _ in range(3))
+    for sid, title in ((run, "Export"), (idle, "Edit"), (other, "Build")):
+        record(client.hub.controller(sid).dir, title)
+    client.hub.flag(run, "pinned", True)
+    busy, draft = (client.hub.controller(sid) for sid in (run, idle))
+    busy.busy = True
+    try:
+        questions = [{"title": "Format?"}, {"title": "File name?"}]
+        busy.questions({"questions": questions}, lambda: None)
+        draft.questions({"questions": questions[:1]}, lambda: None)
+        start(page, client, other)
+        page.wait_for("document.querySelectorAll('#sessions .asks').length === 3")
+        page.eval("$('pinned-heading').click(); $('conversations-heading').click()")
+        assert page.eval("$('pinned').classList.contains('folded') && $('conversations').classList.contains('folded')")
+        badge = "document.querySelector('#inbox .badge.asks')"
+        assert page.eval(f"{badge}?.getAttribute('aria-label')") == "To answer: 2"
+        assert page.eval("document.querySelector('#inbox .running').textContent") == "1"
+        page.eval("$('inbox').click()")
+        page.wait_for("document.querySelector('.act-tabs .on')?.dataset.filter === 'answers'")
+        assert page.eval("document.querySelector('.act-tabs .on .count').textContent") == "2"
+        assert page.eval("[...document.querySelectorAll('.act-card .act-side')].map(b => b.innerText).sort()") == [
+            "1 question", "2 questions"]
+        assert page.eval(f"{badge}.querySelector('path').getAttribute('d') === ICONS.questionCircle")
+        assert page.eval("[...document.querySelectorAll('.act-card')].every(c => "
+                         "c.querySelector('.act-dot path')?.getAttribute('d') === ICONS.questionCircle)")
+        page.eval("document.querySelector('.act-tabs [data-filter=running]').click()")
+        page.wait_for("!!document.querySelector('.act-stop')")
+        page.eval("document.querySelector('.act-tabs [data-filter=answers]').click()")
+        page.wait_for("document.querySelectorAll('.act-card').length === 2")
+        page.call("Emulation.setDeviceMetricsOverride", {"width": 375, "height": 820, "deviceScaleFactor": 1,
+                                                         "mobile": False})
+        assert page.eval("""(() => {
+            const tabs = document.querySelector('.act-tabs');
+            return tabs.scrollWidth === tabs.clientWidth;
+        })()""")
+        page.eval(f"document.querySelector('.act-card[data-id=\"{run}\"]').click()")
+        page.wait_for(f"view.session === {run!r} && !$('questions').hidden")
+        busy.questions.clear()
+        draft.questions.clear()
+        page.wait_for(f"{badge}.hidden")
+        assert not page.exceptions
+    finally:
+        busy.busy = False
+
+
+def test_activity_waits_for_first_load_and_switches_tabs_without_another_request(client, chrome_page):
+    from test_no_project import record
+
+    sid = create(client)
+    record(client.hub.controller(sid).dir, "Check the documentation")
+    record(session.create(client.hub.cwd, interactive=False), "Automated report")
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("""const originalFetch = window.fetch;
+        window.taskRequests = 0;
+        window.fetch = (url, ...args) => {
+            if (!String(url).includes('/workbench/tasks')) return originalFetch(url, ...args);
+            taskRequests++;
+            return new Promise(resolve => {
+                window.releaseTasks = () => resolve(originalFetch(url, ...args));
+                window.failTasks = () => resolve(new Response('{"error":"Unavailable"}', {status: 503}));
+            });
+        };
+        void freehandWorkbench.open('tasks')""")
+    page.wait_for("Boolean(window.releaseTasks)")
+    assert page.eval("document.querySelector('.workbench').innerText.trim()") == "Loading…"
+    # Drive the one-second Activity clock without depending on browser scheduling.
+    page.eval("""const interval = window.setInterval;
+        window.setInterval = (fn, ms, ...args) => {
+            if (ms !== 1000) return interval(fn, ms, ...args);
+            window.tickActivity = () => { fn(); fn(); fn(); };
+            window.setInterval = interval;
+            return 0;
+        };
+        void releaseTasks()""")
+    page.wait_for("Boolean(document.querySelector('.act-tabs .on'))")
+    assert page.eval("""document.querySelector('.act-tabs [data-filter=all]').click();
+        [...document.querySelectorAll('.act-card')].map(c => c.dataset.id)""") == [sid]
+    assert page.eval("taskRequests") == 1
+    assert page.eval("tickActivity(); tickActivity(); taskRequests") == 2
+    page.eval("void failTasks()")
+    page.wait_for("document.querySelector('.workbench .wb-error')?.innerText === 'Unavailable'")
+    assert page.eval("document.querySelector('.act-card').dataset.id") == sid
+    page.eval("tickActivity(); void releaseTasks()")
+    page.wait_for("taskRequests === 3 && !document.querySelector('.workbench .wb-error')")
+
+
+def test_activity_shows_known_work_before_history_and_expands_long_lists(client, chrome_page):
+    from test_no_project import record
+
+    page = chrome_page
+    sid = create(client)
+    record(client.hub.controller(sid).dir, "Focus")
+    run = client.hub.controller(create(client))
+    record(run.dir, "Running now", 2)
+    run.busy = True
+    try:
+        start(page, client, sid)
+        page.wait_for("document.querySelector('#inbox .running').textContent === '1'")
+        page.eval("""const fetchOriginal = window.fetch;
+            const historyRows = Array.from({length: 5000}, (_, i) => ({id: `job-${i}`, updated: 1,
+                busy: false, title: `Job ${i}`, seen: 2, status: 'done'}));
+            window.fetch = (url, ...args) => {
+                if (!String(url).includes('/workbench/tasks')) return fetchOriginal(url, ...args);
+                return new Promise(resolve => window.finishHistory = () => resolve(new Response(
+                    JSON.stringify({items: historyRows}))))
+            };
+            void freehandWorkbench.open('tasks')""")
+        page.wait_for("Boolean(window.finishHistory)")
+        assert page.eval("document.querySelector('.act-card .act-title')?.textContent") == "Running now"
+        page.eval("void finishHistory()")
+        page.wait_for("Boolean(document.querySelector('.act-empty'))")
+        page.eval("document.querySelector('.act-tabs [data-filter=all]').click()")
+        count = "document.querySelectorAll('.act-card').length"
+        first = page.eval(count)
+        assert 0 < first <= 100
+        page.eval("document.querySelector('.act-more').click()")
+        assert first < page.eval(count) <= 2 * first
+        page.eval("document.querySelector('.act-tabs [data-filter=running]').click()")
+        assert page.eval(count) == 0
+        assert page.eval("document.querySelector('.act-more').hidden")
+    finally:
+        run.busy = False
 
 
 def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(client, chrome_page):
@@ -310,27 +748,32 @@ def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(clien
     badges = "[...document.querySelectorAll('#inbox .badge:not([hidden])')].map(b => [b.textContent, b.title])"
     try:
         assert page.eval(badges) == [["1", "Running: 1"], ["2", "Needs review: 2"]]
-        assert page.eval("new Set([...document.querySelectorAll('#inbox .badge')].map(b => b.offsetTop)).size") == 1
+        assert page.eval("new Set([...document.querySelectorAll('#inbox .badge:not([hidden])')]"
+                         ".map(b => b.offsetTop)).size") == 1
         page.eval("freehandWorkbench.open('tasks')")
         page.wait_for("Boolean(document.querySelector('.act-card'))")
         # running: what it is doing now, and for how long
         assert page.eval("[...document.querySelectorAll('.act-card')].map(c => c.dataset.id)") == [run]
-        assert page.eval("document.querySelector('.act-now.cmd code').textContent") == "npm test -- --watch=false"
+        assert page.eval("document.querySelector('.act-now').textContent") == "Working"
+        assert not page.eval("document.querySelector('.act-now').title")
         assert page.eval("/^1:1\\d$/.test(document.querySelector('.act-clock').textContent)")
         assert page.eval("document.querySelector('.act-dot').classList.contains('working')")
         # stopping is a small square button named for a screen reader, there while the row is pointed at
         assert page.eval("document.querySelector('.act-stop').getAttribute('aria-label')") == "Stop"
         page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 1, "y": 1})
         page.wait_for("getComputedStyle(document.querySelector('.act-stop')).opacity === '0'")
-        # a described step says what the conversation says, and keeps saying it while the model thinks after it
+        # a described step says what the conversation says, until the command finishes
         c.emit({"type": "tool_start", "name": "bash", "args": {"command": "ls", "description": "List the brand icons"}})
+        page.wait_for("document.querySelector('.act-now').textContent === 'List the brand icons'")
         c.emit({"type": "tool_end", "name": "bash", "ok": True})
         c.emit({"type": "model_call"})
-        page.wait_for("document.querySelector('.act-now').textContent === 'List the brand icons'")
+        page.wait_for("document.querySelector('.act-now').textContent === 'Thinking'")
+        c.emit({"type": "text", "delta": "Done"})
+        page.wait_for("document.querySelector('.act-now').textContent === 'Writing'")
         assert not page.eval("document.querySelector('.act-now').classList.contains('cmd')")
         counts = "Object.fromEntries([...document.querySelectorAll('.act-tabs button')].map(b => " \
                  "[b.dataset.filter, b.querySelector('.count').textContent]))"
-        assert page.eval(counts) == {"running": "1", "failed": "1", "unread": "2", "all": ""}
+        assert page.eval(counts) == {"answers": "", "running": "1", "failed": "1", "unread": "2", "all": ""}
         # failed: reviewed, the card folds away; Undo brings it back
         page.eval("document.querySelector('.act-tabs [data-filter=failed]').click()")
         page.wait_for(f"document.querySelector('.act-card')?.dataset.id === {bad!r}")
@@ -366,13 +809,12 @@ def test_a_turn_says_what_it_is_doing():
     assert doing({"type": "text", "delta": "."}, now) is now and now["kind"] == "writing"
     assert doing({"type": "tool_start", "name": "read_image", "args": {}}, now) == {"kind": "tool", "text": "read_image"}
     assert doing({"type": "turn_end", "status": "replied"}, now) is None
-    # a described step: its description is what Activity says, and it stays while the model thinks after it,
-    # as the conversation's own live line does
+    # A described step belongs only to the running command.
     step = {"type": "tool_start", "name": "bash", "args": {"command": "make", "description": "Build the site"}}
     now = doing(step, None)
     assert now == {"kind": "command", "text": "Build the site", "label": "Build the site"}
     now = doing({"type": "model_call"}, doing({"type": "tool_end"}, now))
-    assert now == {"kind": "thinking", "label": "Build the site"}
+    assert now == {"kind": "thinking"}
     assert doing({"type": "turn_end"}, now) is None
 
 
@@ -409,3 +851,56 @@ def test_drive_paths_are_navigable_and_match_git_in_changed_files(client, chrome
     page.eval("document.querySelectorAll('.files-bar .crumb')[1].click()")
     wait_until(lambda: visited[-1] == root + r'\src', what='native parent path')
     assert not page.exceptions and not client.hub.controller(sid).agent.meta['model_calls']
+
+
+def test_git_diff_header_uses_the_filename_even_when_git_quotes_non_ascii_paths(client, chrome_page):
+    page, cwd = chrome_page, client.hub.cwd
+    name = "файл проверки.txt"
+    git(cwd, "init", "-b", "main")
+    git(cwd, "config", "core.quotePath", "true")
+    (cwd / name).write_text("old\n")
+    git(cwd, "add", name)
+    git(cwd, "commit", "-m", "initial")
+    (cwd / name).write_text("new\n")
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.wait_for("Boolean(document.querySelector('.git-patch .d-file'))")
+    assert page.eval("document.querySelector('.git-patch summary span').textContent") == name
+    assert page.eval("document.querySelector('.git-patch .d-file').dataset.path") == name
+    page.eval("document.querySelector('.git-tabs [data-name=History]').click(); "
+              "document.querySelector('.commit-row').click()")
+    page.wait_for("document.querySelector('.git-patch').textContent.includes('diff --git')")
+    assert f"diff --git a/{name} b/{name}" in page.eval("document.querySelector('.git-patch').textContent")
+    assert git(cwd, "config", "core.quotePath").strip() == "true"
+
+
+def test_the_git_panel_of_a_folder_outside_a_repository_explains_and_offers_nothing_to_retry(client, chrome_page):
+    sid = create(client)
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+    chrome_page.wait_for("Boolean(document.querySelector('#drawer-body .panel-empty'))")
+    said = chrome_page.eval("document.querySelector('#drawer-body .workbench').textContent")
+    assert said.startswith("Not a Git repository") and "fatal" not in said
+    assert not chrome_page.eval("Boolean(document.querySelector('#drawer-body .workbench :is(button, .wb-error)'))")
+    assert not chrome_page.exceptions
+
+
+def test_git_names_an_untracked_file_as_a_person_would_and_offers_the_commit_once_something_is_staged(
+        client, chrome_page):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "new.md").write_text("one\n")
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+    chrome_page.wait_for("Boolean(document.querySelector('.git-files .git-st'))")
+    assert chrome_page.eval("(s => [s.textContent, s.title])(document.querySelector('.git-files .git-st'))") == [
+        "U", "Untracked"]
+    commit = "[...document.querySelectorAll('.git-commit .btn')].find(b => b.textContent === 'Commit staged')"
+    assert not chrome_page.eval(f"{commit}.classList.contains('ink')")
+    assert chrome_page.eval("document.querySelector('.git-message input').placeholder") == "Commit message"
+    git(cwd, "add", ".")
+    chrome_page.eval("freehandWorkbench.open('git')")
+    chrome_page.wait_for(f"{commit}?.classList.contains('ink')")
+    assert chrome_page.eval("document.querySelector('.git-files .git-st').textContent") == "A"
+    assert not chrome_page.exceptions

@@ -1,0 +1,332 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/microsoft/FreeHand/main/docs/config.schema.json",
+  "title": "Freehand user settings",
+  "description": "Optional settings in FREEHAND_HOME/config.json, not a session's config.json.",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string", "description": "Optional schema URL for your editor." },
+    "web_sidebar_limits": {
+      "description": "Recent items shown before View all in the web and desktop sidebar. Pinned items are separate.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "conversations": {
+          "description": "Conversations without a project.",
+          "type": "integer", "minimum": 1, "maximum": 60, "default": 8
+        },
+        "sessions": {
+          "description": "Sessions per expanded project.",
+          "type": "integer", "minimum": 1, "maximum": 60, "default": 8
+        },
+        "projects": {
+          "description": "Projects in the sidebar.",
+          "type": "integer", "minimum": 1, "maximum": 60, "default": 8
+        }
+      }
+    },
+    "web_theme": {
+      "description": "Web and desktop appearance.", "enum": ["dark", "light", "system"], "default": "dark"
+    },
+    "web_projects": {
+      "description": "Project folders and display names in the web and desktop sidebar.",
+      "type": "object",
+      "properties": {
+        "added": { "$ref": "#/definitions/strings" },
+        "hidden": { "$ref": "#/definitions/strings" },
+        "names": {
+          "description": "Custom project display names keyed by absolute folder path.",
+          "type": "object", "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "theme": { "description": "Terminal appearance.", "enum": ["dark", "light", "auto"] },
+    "editor_mode": {
+      "description": "Terminal input key bindings.", "enum": ["emacs", "vim"], "default": "emacs"
+    },
+    "mouse": { "description": "Enable mouse support in the terminal.", "type": "boolean", "default": true },
+    "keys": {
+      "description": "Terminal shortcuts that can be changed.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "description": "Leaves a pending question and returns to it: a function key other than F3, or Ctrl-letter.",
+          "type": "string", "default": "f2",
+          "pattern": "^([Ff]([124-9]|1[0-9]|2[0-4])|([Cc]trl|[Cc]ontrol|[Cc])[-+][ABE-GKLN-Zabe-gkln-z])$"
+        }
+      }
+    },
+    "show_thinking": {
+      "description": "Reasoning display in the terminal.", "enum": ["titles", "full", "off"], "default": "titles"
+    },
+    "context_bar": {
+      "description": "Shape of the context bar in the footer.", "enum": ["line", "wide", "block"], "default": "wide"
+    },
+    "notify": { "description": "How to signal a completed reply.", "enum": ["bell", "system", "off"] },
+    "session_titles": {
+      "description": "Use a model call to name new sessions after the first exchange.",
+      "enum": ["auto", "off"], "default": "auto"
+    },
+    "update_check": {
+      "description": "Check for newer releases at terminal startup.", "type": "boolean", "default": true
+    },
+    "auto_update": {
+      "description": "Install updates in the background on eligible pip, uv tool, pipx or install.sh installs.",
+      "type": "boolean", "default": true
+    },
+    "progress_updates": {
+      "description": "Brief progress reports. On by default in interactive sessions, off in headless runs.",
+      "type": "boolean"
+    },
+    "request_user_input": {
+      "description": "Let the model ask structured questions in the terminal, browser and desktop app.",
+      "type": "boolean", "default": true
+    },
+    "next_question": {
+      "description": "Suggest a follow-up question in web and desktop with an extra model call.",
+      "type": "boolean", "default": false
+    },
+    "status_line": {
+      "description": "User command whose first output line appears above the terminal footer.",
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object", "required": ["command"],
+          "properties": {
+            "command": { "type": "string" },
+            "timeout_s": { "type": "number", "default": 5 },
+            "refresh_s": { "type": ["number", "null"], "minimum": 0 }
+          }
+        }
+      ]
+    },
+    "footer_command": { "$ref": "#/properties/status_line" },
+    "provider": {
+      "description": "API for new sessions.",
+      "enum": ["openai-responses", "anthropic", "openai-chat", "copilot"], "default": "openai-responses"
+    },
+    "model": { "description": "Model ID for new sessions on the selected provider.", "type": "string" },
+    "reasoning_effort": {
+      "description": "Reasoning level or mode supported by the selected model.",
+      "enum": ["none", "low", "medium", "high", "xhigh", "max", "persistent"], "default": "high"
+    },
+    "service_tier": {
+      "description": "Responses processing tier. Omit to use the server default.", "type": ["string", "null"]
+    },
+    "api_base": { "description": "Final API endpoint URL, including /v1 where needed.", "type": "string" },
+    "api_key_env": { "description": "Environment variable name, not the key itself.", "type": "string" },
+    "auth": {
+      "description": "Authentication method.",
+      "enum": ["auto", "chatgpt", "api_key", "none", "google"], "default": "auto"
+    },
+    "request_extra": { "description": "Extra Chat Completions request fields.", "type": "object" },
+    "send_reasoning": {
+      "description": "Include earlier reasoning in Chat Completions requests when the model expects it.",
+      "enum": ["auto", true, false], "default": "auto"
+    },
+    "mid_turn_steering": {
+      "description": "Steer a running response in supported WebSocket sessions.",
+      "enum": ["auto", true, false], "default": "auto"
+    },
+    "context_window": { "description": "Model context size in tokens.", "type": ["integer", "null"], "minimum": 1 },
+    "max_output_tokens": {
+      "description": "Requested output token limit.", "type": ["integer", "null"], "minimum": 1
+    },
+    "image_max_bytes": {
+      "description": "Image size limit in bytes.", "type": "integer", "minimum": 1024, "maximum": 4000000
+    },
+    "model_options": {
+      "description": "Overrides by exact model ID.", "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "context_window": { "$ref": "#/properties/context_window" },
+          "max_output_tokens": { "$ref": "#/properties/max_output_tokens" },
+          "image_max_bytes": { "$ref": "#/properties/image_max_bytes" },
+          "reasoning_effort": { "$ref": "#/properties/reasoning_effort" },
+          "service_tier": { "$ref": "#/properties/service_tier" },
+          "request_extra": { "$ref": "#/properties/request_extra" }
+        }
+      }
+    },
+    "model_catalog_url": {
+      "description": "Model metadata catalog. Set to null to disable sync.",
+      "type": ["string", "null"], "default": "https://models.dev/api.json"
+    },
+    "gateway": {
+      "description": "Route multiple model families through one service.", "type": "object",
+      "properties": {
+        "api_base": { "$ref": "#/properties/api_base" },
+        "api_key_env": { "$ref": "#/properties/api_key_env" },
+        "anthropic_api_base": { "type": "string" },
+        "accounts": { "$ref": "#/definitions/stringMap" },
+        "model_providers": {
+          "description": "API by exact model ID or longest matching prefix ending in *.",
+          "type": "object",
+          "propertyNames": { "minLength": 1, "maxLength": 1000, "pattern": "^(?!\\s)(?!.*\\s$)[^*]*\\*?$" },
+          "additionalProperties": { "enum": ["openai-responses", "openai-chat", "anthropic"] }
+        }
+      }
+    },
+    "active_connection": { "description": "ID of the active saved connection.", "type": "string" },
+    "connections": {
+      "description": "Named connections managed in Settings → Models, indexed by ID.", "type": "object",
+      "additionalProperties": {
+        "type": "object", "required": ["name", "config"],
+        "properties": {
+          "name": { "type": "string" },
+          "models": { "$ref": "#/definitions/strings" },
+          "config": {
+            "type": "object",
+            "properties": {
+              "provider": { "$ref": "#/properties/provider" },
+              "model": { "$ref": "#/properties/model" },
+              "gateway": { "$ref": "#/properties/gateway" },
+              "reasoning_effort": { "$ref": "#/properties/reasoning_effort" },
+              "api_base": { "$ref": "#/properties/api_base" },
+              "api_key_env": { "$ref": "#/properties/api_key_env" },
+              "auth": { "$ref": "#/properties/auth" },
+              "request_extra": { "$ref": "#/properties/request_extra" },
+              "context_window": { "$ref": "#/properties/context_window" },
+              "max_output_tokens": { "$ref": "#/properties/max_output_tokens" },
+              "image_max_bytes": { "$ref": "#/properties/image_max_bytes" },
+              "model_options": { "$ref": "#/properties/model_options" },
+              "service_tier": { "$ref": "#/properties/service_tier" }
+            }
+          }
+        }
+      }
+    },
+    "cache_keepalive_s": {
+      "description": "Anthropic cache refresh interval during commands. Zero or null disables it.",
+      "type": ["number", "null"], "minimum": 0, "default": 240
+    },
+    "cache_keepalive_max": {
+      "description": "Maximum refreshes per command.", "type": ["integer", "null"], "minimum": 0, "default": null
+    },
+    "request_max_retries": {
+      "description": "Retries for server errors and failed connections.",
+      "type": "integer", "minimum": 0, "maximum": 100, "default": 4
+    },
+    "stream_max_retries": {
+      "description": "Retries for interrupted responses per transport.",
+      "type": "integer", "minimum": 0, "maximum": 100, "default": 5
+    },
+    "unbounded_connection_retries": {
+      "description": "Keep waiting for a lost remote network until stopped.", "type": "boolean", "default": true
+    },
+    "stream_idle_timeout_ms": {
+      "description": "Time to wait for response data in milliseconds.",
+      "type": "integer", "minimum": 1, "default": 300000
+    },
+    "retry_budget_s": {
+      "description": "Cap accumulated retry waits in seconds.",
+      "type": ["number", "null"], "minimum": 0, "default": null
+    },
+    "compaction": {
+      "description": "Optional context compaction and token budgets.", "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "threshold_tokens": { "type": ["integer", "null"], "minimum": 1, "default": null },
+        "reserve_tokens": { "type": "integer", "minimum": 0, "default": 16384 },
+        "keep_recent_tokens": { "type": "integer", "minimum": 0, "default": 20000 },
+        "model_overrides": {
+          "description": "Budget overrides keyed by provider/model.", "type": "object",
+          "additionalProperties": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "threshold_tokens": { "$ref": "#/properties/compaction/properties/threshold_tokens" },
+              "reserve_tokens": { "$ref": "#/properties/compaction/properties/reserve_tokens" },
+              "keep_recent_tokens": { "$ref": "#/properties/compaction/properties/keep_recent_tokens" }
+            }
+          }
+        }
+      }
+    },
+    "instruction_fallbacks": {
+      "description": "Alternative instruction files if AGENTS.md is absent. Use [] to disable.",
+      "type": "array", "items": { "type": "string" }, "default": ["CLAUDE.md"]
+    },
+    "projects": {
+      "description": "Trust decisions by project path.", "type": "object",
+      "additionalProperties": { "enum": ["trusted", "untrusted"] }
+    },
+    "additional_directories": {
+      "description": "Additional folders for file completion by project path.", "type": "object",
+      "additionalProperties": { "$ref": "#/definitions/strings" }
+    },
+    "project_scripts": {
+      "description": "Saved Run menu commands by project path.", "type": "object",
+      "additionalProperties": {
+        "type": "array", "items": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "command": { "type": "string" },
+            "setup": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "bash_timeout_s": {
+      "description": "Default shell command timeout in seconds.", "type": "number",
+      "minimum": 1, "maximum": 86400, "default": 120
+    },
+    "shell_environment_policy": {
+      "description": "Environment passed to subprocesses.", "type": "object",
+      "properties": {
+        "inherit": { "enum": ["all", "core", "none"], "default": "all" },
+        "ignore_default_excludes": { "type": "boolean", "default": true },
+        "exclude": { "$ref": "#/definitions/strings" },
+        "include_only": { "$ref": "#/definitions/strings" },
+        "set": { "$ref": "#/definitions/stringMap" }
+      }
+    },
+    "hooks": {
+      "description": "User-defined lifecycle commands.", "type": "object",
+      "properties": {
+        "on_session_start": { "$ref": "#/definitions/hook" },
+        "on_session_end": { "$ref": "#/definitions/hook" },
+        "pre_bash": { "$ref": "#/definitions/hook" },
+        "post_bash": { "$ref": "#/definitions/hook" },
+        "post_turn": { "$ref": "#/definitions/hook" }
+      }
+    },
+    "mcp_servers": {
+      "description": "Local or HTTP MCP servers by name.", "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "command": { "type": "string" },
+          "args": { "$ref": "#/definitions/strings" },
+          "cwd": { "type": "string" },
+          "env": { "$ref": "#/definitions/stringMap" },
+          "persistent": { "type": "boolean" },
+          "url": { "type": "string" },
+          "headers": { "$ref": "#/definitions/stringMap" }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "stringMap": { "type": "object", "additionalProperties": { "type": "string" } },
+    "hook": {
+      "anyOf": [
+        { "$ref": "#/definitions/hookCommand" },
+        { "type": "array", "items": { "$ref": "#/definitions/hookCommand" } }
+      ]
+    },
+    "hookCommand": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object", "required": ["command"],
+          "properties": { "command": { "type": "string" }, "timeout_s": { "type": "number" } }
+        }
+      ]
+    }
+  }
+}

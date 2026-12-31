@@ -14,13 +14,30 @@ function deferred() {
   return { promise, resolve };
 }
 
-function harness(first) {
+function harness(first, installed = false, profile = ["state.json"]) {
   const h = { outputs: [first], starts: [], loads: [], notices: [], events: [], pings: 0,
     health: { busy: true }, recovery: {}, saved: {}, flush: async () => true };
+  h.persisted = {};
+  h.reads = [];
+  const handlers = {};
   const renderer = vm.createContext({
-    document: { body: { inert: false }, documentElement: { lang: "en" } }, notice: (text) => h.notices.push(text),
+    canSaveForUpdate: () => !h.dialog && !h.reads.length,
+    confirmDesktopUpdate: () => {
+      h.warned = (h.warned || 0) + 1;
+      h.answer = deferred();
+      return h.answer.promise;
+    },
+    async prepareDesktopUpdate() {
+      if (h.dialog || h.reads.length) return false;
+      h.events.push("keep", "save", "flush");
+      const result = await h.flush();
+      h.events.push("flushed");
+      return result;
+    },
+    document: { querySelector: () => h.dialog, body: { inert: false }, documentElement: { lang: "en" } },
+    notice: (text) => h.notices.push(text),
     keepDraft() { h.events.push("keep"); },
-    saveDrafts() { h.events.push("save"); h.recovery = { "freehand.drafts": { s1: "unsent draft" } }; },
+    saveDrafts() { h.events.push("save"); h.recovery = { "freehand.drafts": { s1: "unsent draft" } }; return true; },
     window: { freehandStorage: { async flush() {
       h.events.push("flush");
       const result = await h.flush();
@@ -33,6 +50,9 @@ function harness(first) {
       super();
       h.window = this;
       this.webContents = new EventEmitter();
+      this.webContents.send = (_, command) => {
+        if (command === 'cancel-update') h.answer?.resolve('cancel');
+      };
       this.webContents.setWindowOpenHandler = () => {};
       this.webContents.getURL = () => this.url;
       this.webContents.executeJavaScript = async (script) => vm.runInContext(script, renderer);
@@ -45,12 +65,25 @@ function harness(first) {
       this.url = page.href;
       this.webContents.emit("did-finish-load");
     }
-    show() {}
+    show() { h.shown = 'normal'; }
+    flashFrame() {}
+    focus() {}
+    showInactive() { h.shown = 'inactive'; }
+    minimize() { h.shown = 'minimized'; }
+    isMaximized() { return false; }
+    isMinimized() { return Boolean(h.minimized); }
+    isFocused() { return Boolean(h.focused); }
+    isVisible() { return !h.hidden; }
+    getNormalBounds() { return { width: 900, height: 650 }; }
+    setEnabled(value) { h.enabled = value; }
     isDestroyed() { return false; }
   }
+  h.now = 1000;
+  h.checks = [];
   const context = vm.createContext({
+    Date: class extends Date { static now() { return h.now; } },
     __dirname: root, URL, AbortSignal, process: { env: { FREEHAND_BIN: "/fake/freehand" }, platform: "darwin" },
-    setTimeout() { return 1; }, clearTimeout() {},
+    setTimeout(fn, ms) { if (ms === 15000) h.startup = fn; return 1; }, clearTimeout() {},
     setInterval(fn, ms) { assert.equal(ms, 60_000); h.tick = fn; },
     async fetch(url, options) {
       const route = new URL(url).pathname;
@@ -60,6 +93,13 @@ function harness(first) {
         if (h.health instanceof Error) throw h.health;
         return { ok: !h.unavailable, json: async () => h.health };
       }
+      if (route === '/api/shutdown' && h.ready) {
+        const expected = { only_if_idle: true };
+        if (!h.systemPackage) expected.update_ticket = h.health.update_ticket;
+        assert.deepEqual(JSON.parse(options.body), expected);
+        if (!h.refuse) h.events.push('stop');
+        return { ok: !h.refuse, json: async () => ({ ok: !h.refuse }) };
+      }
       assert.equal(route, "/api/workbench/state", "automatic replacement must use ensure, not force a shutdown");
       h.events.push("replay");
       h.saved = JSON.parse(options.body).changes;
@@ -67,17 +107,56 @@ function harness(first) {
     },
     require(name) {
       if (name === "electron") return {
-        app: { isPackaged: true, getPath: () => "/unused", requestSingleInstanceLock: () => false, quit() {} },
-        BrowserWindow: FakeWindow, ipcMain: { on() {}, handle() {} },
+        app: { isPackaged: true, getVersion: () => "0.2.0", getPath: () => "/unused",
+          getLocale: () => 'en', requestSingleInstanceLock: () => false, quit() { if (h.window) h.quit = true; },
+          relaunch(opts) { h.relaunch = opts; } },
+        Menu: { buildFromTemplate: items => ({ popup({ window }) {
+          assert.equal(window, h.window);
+          h.menu = Array.from(items, item => item.role ? [item.role, item.enabled !== false] : item.type);
+        } }) },
+        dialog: { showMessageBox: async (_, options) => h.notices.push(options.message) },
+        BrowserWindow: FakeWindow,
+        ipcMain: { on(key, cb) { handlers[key] = cb; }, handle(key, cb) { handlers[key] = cb; } },
       };
-      if (name === "node:fs") return { readFileSync(file) {
+      if (name === "node:fs") return { readdirSync(dir) {
+        assert.equal(dir, '/unused');
+        if (typeof profile === 'string') throw Object.assign(new Error('profile'), { code: profile });
+        return profile;
+      }, readFileSync(file) {
         assert.equal(file, "/unused/state.json");
-        return JSON.stringify({ session: "#session/s1" });
+        return JSON.stringify({ session: "#session/s1", automaticUpdates: h.auto, ...h.persisted });
+      }, mkdirSync() {}, writeFileSync(file, text, options) {
+        if (options?.flag === 'wx' && (h.failState || h.collision)) throw new Error('cannot create');
+        if (!h.failState) h.persisted = JSON.parse(text);
       } };
       if (name === "node:os") return { homedir: () => "/home" };
       if (name === "node:path") return path.posix;      // the paths below are POSIX ones wherever the test runs
-      if (name === "./package.json") return { freehandDevelopment: true };
-      if (name === "./notice") return { createNotices: () => ({ close() {} }) };
+      if (name === "./package.json") return { freehandDevelopment: !installed };
+      if (name === "./updates") return { createUpdates: () => {
+        const manual = async () => { h.checks.push("ask"); };
+        manual.ready = () => false;
+        return manual;
+      } };
+      if (name === "./background-updates") return { createBackground: options => ({
+        async check() {
+          assert.ok(options.enabled());
+          h.checks.push("download");
+          if (h.checkGate) await h.checkGate.promise;
+        },
+        clear: () => { h.ready = false; },
+        showDownloaded: async () => false, ready: () => Boolean(h.ready), version: () => '0.2.0',
+        async apply({ serviceStopped }) {
+          assert.ok(h.systemPackage && serviceStopped);
+          h.events.push('install');
+        },
+        async installAndRestart(stop, relaunch) {
+          await stop('0.2.0');
+          if (h.failInstall) throw new Error('installer failed');
+          if (context.process.platform === 'linux') relaunch();
+          h.events.push('install');
+        },
+      }) };
+      if (name === "./notice") return { createNotices: () => ({ close() {}, clear() {} }) };
       if (name === "./recovery") return {
         read: () => h.recovery, ack: () => { h.recovery = {}; },
       };
@@ -111,6 +190,18 @@ function harness(first) {
     context.setTimeout = setImmediate;
     return context.smokeFrame({ capturePage, executeJavaScript });
   };
+  const trusted = () => ({ sender: h.window.webContents, senderFrame: { url: h.window.url } });
+  h.mode = mode => handlers['update-settings'](trusted(), mode);
+  h.finished = () => handlers["work-finished"](trusted());
+  h.installNow = () => handlers['install-update'](trusted());
+  h.setPlatform = value => {
+    context.process.platform = value;
+    context.process.env.APPIMAGE = h.systemPackage ? '' : '/home/current.AppImage';
+  };
+  h.restore = () => { context.process.argv = ['--updated']; context.revealAfterUpdate(); };
+  h.tray = () => vm.runInContext('tray = {};', context);
+  h.saveForUpdate = () => context.updateOptions().saveDrafts();
+  h.manual = () => context.checkUpdates();
   h.launch = () => context.launchWithRecovery();
   h.restart = () => context.restartService(false);
   h.state = () => vm.runInContext("({address, allowedOrigin, serviceStale, restarting})", context);
@@ -119,7 +210,276 @@ function harness(first) {
   return h;
 }
 
+async function stagedDesktop(options = {}) {
+  const h = harness({ url: NEW }, true, options.profile);
+  h.systemPackage = options.systemPackage;
+  h.setPlatform(options.platform || 'linux');
+  h.ready = true;
+  h.health = { busy: false, update_ticket: 'first' };
+  Object.assign(h, options);
+  await h.launch();
+  await h.startup();
+  h.minutes = async n => {
+    for (let i = 0; i < n; ++i) { h.now += 60000; await h.tick(); await settle(); }
+  };
+  return h;
+}
+
+async function restartChecks() {
+  for (const platform of ['win32', 'linux']) {
+    const profile = platform === 'linux' ? [] : 'ENOENT';
+    const h = await stagedDesktop({ profile, platform, focused: true });
+    await settle();
+    const first = h.mode();
+    assert.equal(first.mode, 'auto', 'fresh profile defaults to automatic restarts');
+    assert.equal(h.persisted.updateMode, 'auto');
+    assert.equal(first.intro, true);
+    assert.equal(h.mode().intro, false, 'do not repeat on a page reload');
+    assert.equal(h.warned, 1);
+    h.mode('off');
+    assert.ok(!h.mode().intro && !h.quit);
+    const background = await stagedDesktop({ platform, profile, hidden: true });
+    await settle();
+    assert.ok(background.quit && background.events.includes('install'));
+    const again = await stagedDesktop({ platform, persisted: h.persisted });
+    assert.equal(again.mode().mode, 'off');
+    assert.deepEqual(again.checks, []);
+    assert.ok(!again.mode().intro);
+  }
+  for (const options of [{ profile: ['Preferences'] }, { profile: 'EACCES' }, { profile: [], collision: true },
+                         { profile: [], failState: true }, { persisted: { automaticUpdates: true } }]) {
+    const h = await stagedDesktop(options);
+    assert.equal(h.mode().mode, 'quit');
+    assert.ok(!h.mode().intro && !h.quit);
+  }
+  for (const options of [{ platform: 'darwin' }, { systemPackage: true }]) {
+    const h = await stagedDesktop({ profile: [], ...options });
+    assert.ok(!h.mode().restart && !h.mode().intro && !h.quit);
+    assert.equal(h.persisted.updateMode, undefined);
+  }
+  {
+    const h = await stagedDesktop({ systemPackage: true });
+    assert.equal(h.mode().restart, false);
+    h.health.busy = true;
+    await h.installNow();
+    assert.ok(!h.quit && !h.events.includes('stop'));
+    h.health.busy = false;
+    h.flush = async () => false;
+    await h.installNow();
+    assert.ok(!h.quit && !h.events.includes('stop'));
+    h.flush = async () => true;
+    await h.installNow();
+    assert.ok(h.quit && !h.relaunch);
+    assert.deepEqual(h.events.slice(-6), ['keep', 'save', 'flush', 'flushed', 'stop', 'install']);
+  }
+  {
+    const h = await stagedDesktop();
+    assert.equal(h.mode().mode, 'quit', 'the legacy default grants no restart permission');
+    await h.minutes(17);
+    assert.ok(!h.quit);
+    h.mode('auto');
+    await settle();
+    assert.ok(h.quit && !h.warned, 'no 15-minute idle requirement in the background');
+    assert.deepEqual(h.events.slice(-6), ['keep', 'save', 'flush', 'flushed', 'stop', 'install']);
+    assert.equal(h.relaunch.execPath, '/home/current.AppImage');
+    assert.equal(h.relaunch.args[0], '--updated');
+    assert.equal(h.persisted.session, '#session/s1');
+    assert.ok(h.persisted.resume.inactive);
+    h.restore();
+    assert.equal(h.shown, 'inactive');
+    assert.equal(h.persisted.resume, null);
+  }
+  {
+    const h = await stagedDesktop({ focused: true });
+    h.mode('auto');
+    await settle();
+    assert.equal(h.warned, 1);
+    await h.minutes(1);
+    assert.equal(h.warned, 1, 'there is only one countdown');
+    h.answer.resolve('later');
+    await settle();
+    assert.equal(h.mode().held, 'later');
+    await h.minutes(359);
+    assert.equal(h.warned, 1);
+    await h.minutes(1);
+    assert.equal(h.warned, 2);
+    h.answer.resolve('timeout');
+    await settle();
+    assert.ok(h.quit && !h.persisted.resume.inactive);
+  }
+  {
+    const h = await stagedDesktop({ focused: true, persisted: { updateMode: 'auto' } });
+    await settle();
+    assert.equal(h.warned, 1, 'a ready update is considered immediately at startup');
+    h.mode('off');
+    await h.minutes(721);
+    assert.deepEqual(h.checks, ['download']);
+    assert.equal(h.mode().mode, 'off');
+    assert.ok(!h.quit);
+    await h.manual();
+    assert.deepEqual(h.checks, ['download', 'ask']);
+    h.mode('notify');
+    await settle();
+    assert.equal(h.checks.at(-1), 'ask');
+  }
+  {
+    const h = await stagedDesktop({ focused: true });
+    h.mode('auto');
+    await settle();
+    h.answer.resolve('later');
+    await settle();
+    assert.equal(await h.installNow(), true, 'explicit install overrides Later');
+  }
+  {
+    const h = await stagedDesktop({ health: { busy: true, update_blocked: 'terminal' } });
+    h.mode('auto');
+    await settle();
+    assert.equal(h.mode().held, 'terminal');
+    h.health = { busy: false }; // older service
+    await h.minutes(2);
+    assert.ok(!h.quit);
+    h.health.update_ticket = 'safe-again';
+    h.finished();
+    await settle();
+    assert.ok(h.quit, 'work completion need not wait for a polling interval');
+  }
+  {
+    const h = await stagedDesktop({ focused: true, refuse: true });
+    h.mode('auto');
+    await settle();
+    h.answer.resolve('now');
+    await settle();
+    assert.ok(!h.quit && !h.events.includes('install'), 'late work vetoes even explicit confirmation');
+    h.focused = h.refuse = false;
+    await h.minutes(1);
+    assert.ok(h.quit, 'heartbeat catches missed task events');
+  }
+  for (const reason of ['write', 'refuse', 'activity', 'draft', 'dialog', 'attachments', 'launch']) {
+    const h = await stagedDesktop();
+    if (reason === 'write') h.failState = true;
+    if (reason === 'refuse') h.refuse = true;
+    if (reason === 'draft') h.flush = async () => false;
+    if (reason === 'dialog') h.dialog = true;
+    if (reason === 'attachments') h.reads.push({});
+    if (reason === 'activity') h.flush = async () => { h.focused = true; return true; };
+    if (reason === 'launch') { h.failInstall = true; h.outputs.push({ url: OLD }); }
+    if (reason === 'write') h.persisted.updateMode = 'auto';
+    h.mode('auto');
+    await settle();
+    assert.ok(!h.quit && h.enabled !== false && !h.relaunch, reason);
+    assert.ok(!h.events.includes('install'), reason);
+    if (reason === 'launch') {
+      assert.ok(h.events.includes('stop'));
+      assert.equal(h.loads.at(-1), OLD + '#session/s1');
+    } else assert.ok(!h.events.includes('stop'), reason);
+  }
+  {
+    const h = await stagedDesktop({ minimized: true });
+    assert.equal(await h.installNow(), true);
+    h.restore();
+    assert.equal(h.shown, 'minimized');
+  }
+  {
+    const h = await stagedDesktop({ platform: 'win32', hidden: true });
+    h.tray();
+    h.mode('auto');
+    await settle();
+    assert.ok(h.quit && !h.relaunch, 'only NSIS should relaunch on Windows');
+    assert.ok(h.persisted.resume.hidden);
+    h.shown = null;
+    h.restore();
+    assert.equal(h.shown, null, 'tray-only update must not reveal the main window');
+  }
+  {
+    const h = await stagedDesktop({ platform: 'darwin' });
+    assert.throws(() => h.mode('idle'), /Invalid/);
+    assert.equal(await h.installNow(), false);
+    assert.ok(!h.quit);
+  }
+}
+
 async function check() {
+  await restartChecks();
+  {
+    const h = harness({ url: NEW });
+    await h.launch();
+    h.flush = async () => false;
+    await assert.rejects(h.saveForUpdate(), /draft/i);
+    h.flush = async () => true;
+    await h.saveForUpdate();
+    assert.equal(h.startup, undefined);
+    await h.tick();
+    assert.deepEqual(h.checks, [], "development builds never poll");
+  }
+  for (const value of [undefined, null, false, "true", 1, true]) {
+    const h = harness({ url: NEW }, true);
+    h.auto = value;
+    await h.launch();
+    assert.deepEqual(h.checks, []);
+    await h.startup();
+    const mode = value === undefined || value === true ? "download" : "ask";
+    assert.deepEqual(h.checks, [mode], "default on; respect explicit opt-out and reject malformed preferences");
+    h.now += 6 * 3600_000 - 1;
+    await h.tick();
+    assert.deepEqual(h.checks, [mode]);
+    h.now += 1;
+    await h.tick();
+    await settle();
+    assert.deepEqual(h.checks, [mode, mode]);
+    h.now += 3 * 24 * 3600_000;
+    await h.tick();
+    await settle();
+    await h.tick();
+    assert.deepEqual(h.checks, [mode, mode, mode], "one check after sleep, not a burst");
+  }
+  {
+    const h = harness({ url: NEW }, true);
+    await h.launch();
+    await h.manual();
+    await h.startup();
+    assert.deepEqual(h.checks, ["ask"], "manual check covers startup");
+    h.now += 6 * 3600_000;
+    h.checkGate = deferred();
+    await h.tick();
+    h.now += 6 * 3600_000;
+    await h.tick();
+    assert.deepEqual(h.checks, ["ask", "download"], "no overlap or permanent manual-only mode");
+    h.checkGate.resolve();
+    await settle();
+    h.auto = false;
+    h.now += 6 * 3600_000;
+    await h.tick();
+    await settle();
+    assert.equal(h.checks.at(-1), "ask");
+    h.close();
+    h.now += 6 * 3600_000;
+    await h.tick();
+    assert.equal(h.checks.length, 3);
+  }
+  {
+    const h = harness({ url: NEW });
+    await h.launch();
+    const rightClick = (isEditable, selectionText, flags) => {
+      h.menu = null;
+      const editFlags = { canUndo: false, canRedo: false, canCut: false, canCopy: false,
+        canPaste: false, canSelectAll: false, ...flags };
+      h.window.webContents.emit("context-menu", {}, { isEditable, selectionText, editFlags });
+      return h.menu;
+    };
+    assert.deepEqual(rightClick(true, "", { canPaste: true }), [
+      ["undo", false], ["redo", false], "separator", ["cut", false], ["copy", false],
+      ["paste", true], "separator", ["selectAll", false],
+    ]);
+    const selected = { canUndo: true, canCut: true, canCopy: true, canSelectAll: true };
+    assert.deepEqual(rightClick(true, "draft", selected), [
+      ["undo", true], ["redo", false], "separator", ["cut", true], ["copy", true],
+      ["paste", false], "separator", ["selectAll", true],
+    ]);
+    assert.deepEqual(rightClick(false, "reply", { canCopy: true }), [["copy", true]]);
+    assert.equal(rightClick(false, "reply", {}), null);
+    assert.equal(rightClick(false, "", { canCopy: true }), null);
+  }
+
   {
     const h = harness();
     const blank = { resize: () => ({ toBitmap: () => Buffer.from([15, 15, 17, 255, 15, 15, 17, 255]) }) };

@@ -51,6 +51,13 @@ COPILOT = "copilot"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
 
+def context_exhausted(resp: dict[str, Any]) -> bool:
+    """A full input window cannot be fixed by continuing an answer as for max_tokens."""
+    reason = (resp.get("incomplete_details") or {}).get("reason")
+    return resp.get("status") == "incomplete" and reason in (
+        "model_context_window_exceeded", "context_window_exceeded", "context_length_exceeded")
+
+
 class StreamFailure(Exception):
     """The stream reported a failure (`response.failed` or an `error` event) after the HTTP 200."""
 
@@ -228,6 +235,8 @@ class Responses:
     """OpenAI Responses API (also the ChatGPT sign-in route). The transcript is the `input` item list."""
 
     name = RESPONSES
+    PERSISTENT_MODELS = {"gpt-6.3-astra"}
+    TIMING = ("reasoning_deadline", "current_time_reminder", "clock_call", "clock_call_output")
     api_base = "https://api.openai.com/v1"
     api_key_env = "OPENAI_API_KEY"
     image_part = "an input_image part"
@@ -273,8 +282,11 @@ class Responses:
             elif t == "message" and it.get("role") == "user":     # steered in mid-turn: the person's words
                 kept.append(it)
             elif t == "message":
-                kept.append({"type": "message", "role": it.get("role", "assistant"), "id": it.get("id"),
-                             "content": it.get("content", [])})
+                msg = {"type": "message", "role": it.get("role", "assistant"), "id": it.get("id"),
+                       "content": it.get("content", [])}
+                if isinstance(it.get("phase"), str) and it["phase"]:
+                    msg["phase"] = it["phase"]
+                kept.append(msg)
                 text += _text(it.get("content"))
             elif t == "function_call":
                 kept.append({k: it[k] for k in ("type", "id", "call_id", "name", "arguments") if k in it})
@@ -310,6 +322,26 @@ class Responses:
         items[:] = kept
         return removed
 
+    @staticmethod
+    def prune_transformations(items: list[dict[str, Any]], entries: list[Any],
+                              keep_ids: set[str] | None = None) -> int:
+        """Drop reasoning items the API already removed from the request (prefix or organization mismatch)."""
+        removed_ids = {
+            e["id"] for e in entries
+            if isinstance(e, dict) and e.get("type") == "reasoning" and e.get("action") == "removed"
+            and isinstance(e.get("id"), str) and e["id"]
+        }
+        if keep_ids:
+            removed_ids -= keep_ids
+        if not removed_ids:
+            return 0
+        kept = [it for it in items
+                if not (isinstance(it, dict) and it.get("type") == "reasoning" and it.get("id") in removed_ids)]
+        dropped = len(items) - len(kept)
+        if dropped:
+            items[:] = kept
+        return dropped
+
     # Output items go back without their IDs: with store=false nothing refers to them, and an
     # upstream that pools connections rejects an ID minted on another connection
     # ("input item ID does not belong to this connection", 2 of 6 replays of one request, 0 of 6 without IDs).
@@ -324,9 +356,11 @@ class Responses:
 
     def body(self, agent: Any, plan: bool) -> dict[str, Any]:
         cfg = agent.cfg
-        items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
-                 for it in self.sendable(imagefiles.outgoing(agent, self.name))]
         effort = cfg.get("reasoning_effort") or "medium"
+        persistent = effort == "persistent"
+        items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
+                 for it in self.sendable(imagefiles.outgoing(agent, self.name))
+                 if persistent or it.get("type") not in self.TIMING]
         body: dict[str, Any] = {
             "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),
@@ -334,9 +368,22 @@ class Responses:
             "store": False, "include": ["reasoning.encrypted_content"],
             "stream": bool(cfg.get("stream", True)) or plan,       # a ChatGPT sign-in requires streaming
         }
+        # Astra renders top-level instructions after the last cacheable message. Keep the prefix off the transcript.
+        if (body["model"] == "gpt-6.3-astra" and agent.prompt and not cfg.get("gateway")
+                and str(cfg.get("api_base", self.api_base)).rstrip("/") == self.api_base
+                and not persistent and not getattr(agent, "_compacting", False)):
+            items.insert(0, self.note(agent.prompt))
+            body["instructions"] = ""
+        if persistent:
+            # A separate summary request must not start its own clock. The task replays its original cutoff.
+            if getattr(agent, "_compacting", False):
+                body.pop("reasoning")
+            else:
+                body["reasoning"] = {"experimental": {"persistent": {"deadline": "24h"}}}
+                body["tools"] = [*agent.tools, {"type": "clock"}]
         if cfg.get("service_tier") is not None:
             body["service_tier"] = cfg["service_tier"]
-        if cfg.get("reasoning_summary"):
+        if cfg.get("reasoning_summary") and "reasoning" in body:
             body["reasoning"]["summary"] = cfg["reasoning_summary"]
         if cfg.get("prompt_cache_key", True):
             body["prompt_cache_key"] = agent.meta["session_id"]
@@ -736,6 +783,10 @@ def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[s
     return interleaved or "openrouter.ai" in host, fill_empty
 
 
+def _domain_matches(host: str, domain: str) -> bool:
+    return host == domain or host.endswith("." + domain)
+
+
 def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
     """Use the provider's field names without changing effort levels. `request_extra` overrides these fields."""
     if not effort:
@@ -747,7 +798,8 @@ def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
     if host.endswith(".mistral.ai") and slug.startswith("deepseek-v4"):
         # Hosted DeepSeek takes Mistral's effort field, not the native DeepSeek thinking toggle.
         return {"reasoning_effort": "none" if off else eff}
-    if host.endswith("deepseek.com") or slug.startswith(("deepseek-reasoner", "deepseek-v3.2", "deepseek-v4")):
+    if _domain_matches(host, "deepseek.com") or slug.startswith(("deepseek-reasoner", "deepseek-v3.2",
+                                                                 "deepseek-v4")):
         if off:
             return {"thinking": {"type": "disabled"}}
         out: dict[str, Any] = {"thinking": {"type": "enabled"}}
@@ -791,14 +843,14 @@ def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
         if slug.startswith(("mistral-medium-26", "mistral-medium-3")):
             return {"reasoning_effort": "none" if off else eff}
         return {}
-    if host.endswith("groq.com") and slug.startswith(("gpt-oss", "qwen3")):
+    if _domain_matches(host, "groq.com") and slug.startswith(("gpt-oss", "qwen3")):
         if off:
             return {"reasoning_effort": "none"} if slug.startswith("qwen3") else {}
         return {"reasoning_effort": eff}
-    if ("generativelanguage.googleapis.com" in host or slug.startswith(("gemini-2.5", "gemini-3", "gemini-4",
-                                                                         "o1", "o3", "o4", "gpt-5", "gpt-6",
-                                                                         "grok-3-mini", "grok-4", "qwen3", "qwen4"))):
-        if off and "generativelanguage.googleapis.com" in host:
+    google = _domain_matches(host, "generativelanguage.googleapis.com")
+    if google or slug.startswith(("gemini-2.5", "gemini-3", "gemini-4", "o1", "o3", "o4", "gpt-5", "gpt-6",
+                                  "grok-3-mini", "grok-4", "qwen3", "qwen4")):
+        if off and google:
             return {}
         return {"reasoning_effort": eff}
     return {}
@@ -835,6 +887,140 @@ def _merge_stream_list(acc: list[dict[str, Any]], incoming: Any) -> None:
                     cur[k] = v
         else:
             acc.append(dict(item))
+
+
+def _chat_used_call_ids(agent: Any) -> set[str]:
+    """Tool-call IDs already in the transcript, so synthetic fallback IDs never collide across turns."""
+    return {
+        c["id"]
+        for it in (getattr(agent, "items", None) or ())
+        if isinstance(it, dict) and it.get("role") == "assistant"
+        for c in (it.get("tool_calls") or ())
+        if isinstance(c, dict) and isinstance(c.get("id"), str) and c["id"]
+    }
+
+
+def _fill_chat_call_ids(tool_calls: list[dict[str, Any]], used: set[str] | None = None) -> list[dict[str, Any]]:
+    """Assign unique fallback IDs (`call_N`) to Chat tool calls whose ID was omitted or empty."""
+    seen = set(used or ()) | {c["id"] for c in tool_calls if isinstance(c.get("id"), str) and c["id"]}
+    out: list[dict[str, Any]] = []
+    for n, raw in enumerate(tool_calls):
+        tc = dict(raw)
+        if not (isinstance(tc.get("id"), str) and tc["id"]):
+            k = n
+            while f"call_{k}" in seen:
+                k += 1
+            tc["id"] = f"call_{k}"
+            seen.add(tc["id"])
+        out.append(tc)
+    return out
+
+
+class _ChatCallAssembler:
+    """Assemble streamed Chat Completions tool_calls deltas when `index` is omitted, null, or reused."""
+
+    def __init__(self) -> None:
+        self._slots: list[tuple[tuple[int, int], dict[str, Any]]] = []
+        self._by_index: dict[int, dict[str, Any]] = {}
+        self._by_id: dict[str, dict[str, Any]] = {}
+        self._reused: set[int] = set()
+        self._last: dict[str, Any] | None = None
+
+    @staticmethod
+    def _parse_index(raw: Any) -> int | None:
+        if raw is None or isinstance(raw, bool):
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _complete_json(text: str) -> bool:
+        if not text or not text.strip():
+            return False
+        try:
+            json.loads(text)
+            return True
+        except ValueError:
+            return False
+
+    def _new_slot(self, idx: int | None, tc_id: str | None) -> dict[str, Any]:
+        next_idx = max((k[0] for k, _ in self._slots), default=-1) + 1 if idx is None else idx
+        slot: dict[str, Any] = {"id": None, "type": "function", "function": {"name": "", "arguments": ""}}
+        self._slots.append(((next_idx, len(self._slots)), slot))
+        if idx is not None:
+            self._by_index[idx] = slot
+        if tc_id:
+            self._by_id[tc_id] = slot
+        return slot
+
+    def _pick_slot(self, idx: int | None, tc_id: str | None, fn_name: str) -> dict[str, Any]:
+        # A continuation without an ID must not complete a different parallel command by accident.
+        if not tc_id and len(self._slots) > 1 and (idx is None or idx in self._reused):
+            pending = [slot for (index, _), slot in self._slots if (idx is None or index == idx)
+                       and not self._complete_json(slot["function"]["arguments"])]
+            if len(pending) > 1:
+                raise StreamInterrupted("ambiguous tool-call continuation without a unique index or ID")
+            if pending:
+                return pending[0]
+        if idx is not None:
+            existing = self._by_index.get(idx)
+            if existing is not None:
+                if tc_id and existing["id"] and tc_id != existing["id"]:
+                    self._reused.add(idx)
+                    # Reused index with a new id (e.g. Ollama legacy path): start a separate call unless seen.
+                    slot = self._by_id.get(tc_id) or self._new_slot(idx, tc_id)
+                    self._by_index[idx] = slot
+                    return slot
+                if tc_id:
+                    self._by_id[tc_id] = existing
+                return existing
+            if tc_id and tc_id in self._by_id:
+                slot = self._by_id[tc_id]
+                self._by_index[idx] = slot
+                return slot
+            return self._new_slot(idx, tc_id)
+        if tc_id:
+            if tc_id in self._by_id:
+                return self._by_id[tc_id]
+            if self._last is not None and self._last["id"] is None and not fn_name:
+                self._by_id[tc_id] = self._last
+                return self._last
+            return self._new_slot(None, tc_id)
+        if self._last is not None:
+            # Start a new slot only when an unindexed, un-ID'd delta starts a new call after complete JSON args.
+            if fn_name and self._last["function"]["name"] and self._complete_json(self._last["function"]["arguments"]):
+                return self._new_slot(None, None)
+            return self._last
+        return self._new_slot(None, None)
+
+    def add(self, tc: Any) -> None:
+        if not isinstance(tc, dict):
+            return
+        idx = self._parse_index(tc.get("index"))
+        raw_id = tc.get("id")
+        tc_id = raw_id if isinstance(raw_id, str) and raw_id else None
+        fn = tc.get("function") or {}
+        if not isinstance(fn, dict):
+            fn = {}
+        fn_name = fn.get("name") or ""
+        slot = self._pick_slot(idx, tc_id, fn_name)
+        self._last = slot
+        slot["id"] = tc_id or slot["id"]
+        slot["function"]["name"] += fn_name
+        slot["function"]["arguments"] += fn.get("arguments") or ""
+        # Keep vendor tool-call fields (e.g. Gemini 2.5/3 `extra_content.google.thought_signature`).
+        for k, v in tc.items():
+            if k not in ("index", "id", "type", "function") and v is not None:
+                if isinstance(v, dict) and isinstance(slot.get(k), dict):
+                    slot[k] = {**slot[k], **v}
+                else:
+                    slot[k] = v
+
+    def finish(self, used_ids: set[str] | None = None) -> list[dict[str, Any]]:
+        ordered = [slot for _, slot in sorted(self._slots, key=lambda pair: pair[0])]
+        return _fill_chat_call_ids(ordered, used_ids)
 
 
 def _chat_mark_anthropic_cache(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1046,15 +1232,16 @@ class Chat:
         if isinstance(out, dict) and "output" in out and "usage" in out:   # assembled by read_stream
             return out
         # A service that ignored "stream" answers with one JSON response, which must be a finished one.
-        return self.from_json(check_json_reply(out, lambda d: bool(d.get("choices")) and isinstance(
-            (d["choices"][0] or {}).get("message"), dict) and (d["choices"][0] or {}).get("finish_reason") is not None))
+        reply = check_json_reply(out, lambda d: bool(d.get("choices")) and isinstance(
+            (d["choices"][0] or {}).get("message"), dict) and (d["choices"][0] or {}).get("finish_reason") is not None)
+        return self.from_json(reply, used_ids=_chat_used_call_ids(agent))
 
-    def from_json(self, data: dict[str, Any]) -> dict[str, Any]:
+    def from_json(self, data: dict[str, Any], used_ids: set[str] | None = None) -> dict[str, Any]:
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         out: dict[str, Any] = {"role": "assistant", "content": msg.get("content") or ""}
         if msg.get("tool_calls"):
-            out["tool_calls"] = msg["tool_calls"]
+            out["tool_calls"] = _fill_chat_call_ids(msg["tool_calls"], used_ids)
         if msg.get("reasoning_content") or msg.get("reasoning"):
             out["reasoning_content"] = msg.get("reasoning_content") or msg.get("reasoning")
         if msg.get("reasoning_details"):
@@ -1077,14 +1264,21 @@ class Chat:
             "output_tokens_details": {"reasoning_tokens": int(
                 (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)},
         }
-        if isinstance(u.get("cost"), (int, float)):
-            out["cost_usd"] = float(u["cost"])
+        cost = u.get("cost")
+        if isinstance(cost, (int, float)):
+            out["cost_usd"] = float(cost)
+        if u.get("is_byok") is True:
+            breakdown = u.get("cost_details")
+            upstream = breakdown.get("upstream_inference_cost") if isinstance(breakdown, dict) else None
+            # The router fee alone is not the total on a bring-your-own-key call.
+            out["byok_cost_usd"] = out.get("cost_usd", 0.0) + upstream if (
+                type(upstream) in (int, float) and 0 <= upstream < float("inf")) else None
         return out
 
     def read_stream(self, lines: Any, agent: Any) -> dict[str, Any]:
         content, reasoning, model, finish = "", "", None, None
         reasoning_details: list[dict[str, Any]] = []
-        calls: dict[int, dict[str, Any]] = {}
+        calls = _ChatCallAssembler()
         usage: dict[str, Any] = {}
         done = False
         started_reasoning = False
@@ -1120,19 +1314,7 @@ class Chat:
                     content += delta["content"]
                     agent._on_stream("response.output_text.delta", {"delta": delta["content"]})
                 for tc in delta.get("tool_calls") or []:
-                    slot = calls.setdefault(int(tc.get("index", len(calls))),
-                                            {"id": None, "type": "function", "function": {"name": "", "arguments": ""}})
-                    slot["id"] = tc.get("id") or slot["id"]
-                    fn = tc.get("function") or {}
-                    slot["function"]["name"] += fn.get("name") or ""
-                    slot["function"]["arguments"] += fn.get("arguments") or ""
-                    # Keep vendor tool-call fields (e.g. Gemini 2.5/3 `extra_content.google.thought_signature`).
-                    for k, v in tc.items():
-                        if k not in ("index", "id", "type", "function") and v is not None:
-                            if isinstance(v, dict) and isinstance(slot.get(k), dict):
-                                slot[k] = {**slot[k], **v}
-                            else:
-                                slot[k] = v
+                    calls.add(tc)
                 finish = choice.get("finish_reason") or finish
         if not done and finish is None:
             raise StreamInterrupted("the stream ended before its final chunk")
@@ -1140,11 +1322,10 @@ class Chat:
             agent._on_stream("response.reasoning_summary_part.done", {})
         agent._on_stream("response.output_item.done", {})
         agent._on_stream("response.completed", {})
-        msg: dict[str, Any] = {"role": "assistant", "content": content or ("" if calls else None)}
-        if calls:
-            msg["tool_calls"] = [calls[i] for i in sorted(calls)]
-            for n, c in enumerate(msg["tool_calls"]):
-                c["id"] = c["id"] or f"call_{n}"
+        tool_calls = calls.finish(_chat_used_call_ids(agent))
+        msg: dict[str, Any] = {"role": "assistant", "content": content or ("" if tool_calls else None)}
+        if tool_calls:
+            msg["tool_calls"] = tool_calls
         if reasoning:
             msg["reasoning_content"] = reasoning
         if reasoning_details:
@@ -1323,7 +1504,7 @@ class Anthropic:
                   if keep_reasoning or b.get("type") not in ("thinking", "redacted_thinking")]
         text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
         calls = []
-        cut = resp.get("stop_reason") in ("max_tokens", "refusal")
+        cut = resp.get("stop_reason") in ("max_tokens", "refusal", "model_context_window_exceeded")
         for b in blocks:
             if b.get("type") == "tool_use":
                 calls.append({"call_id": b.get("id"), "name": b.get("name"), "arguments": json.dumps(b.get("input")),
@@ -1497,6 +1678,7 @@ class Anthropic:
     def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
         try:
             import anthropic
+            import httpx2
         except ImportError:
             raise HTTPStatusError(400, json.dumps({"error": {"message": "the Anthropic provider needs the anthropic "
                                                              "package: pip install anthropic"}})) from None
@@ -1540,8 +1722,11 @@ class Anthropic:
             agent._check_cancel()
             cause = f" ({exc.__cause__})" if exc.__cause__ else ""     # "Connection refused" is said only there
             raise ConnectionError(f"Anthropic API connection failed: {exc}{cause}") from None
-        except Exception:
+        except Exception as exc:
             agent._check_cancel()                 # a stream closed by cancel() surfaces as some transport error
+            # Once the SDK has returned the stream, its reads can fail without an APIConnectionError wrapper.
+            if isinstance(exc, (httpx2.ReadError, httpx2.ReadTimeout, httpx2.RemoteProtocolError)):
+                raise StreamInterrupted(f"{type(exc).__name__}: {exc}") from None
             raise
         finally:
             try:

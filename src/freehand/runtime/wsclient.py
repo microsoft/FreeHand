@@ -45,6 +45,16 @@ def _proxy_for(scheme: str, host: str) -> str | None:
     return proxy if proxy and proxy.startswith(("http://", "https://")) else None
 
 
+def _tls_context() -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    # Set an explicit floor even on Python 3.9, preserving stricter defaults before any socket uses it.
+    default_minimum = context.minimum_version
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    if default_minimum > ssl.TLSVersion.TLSv1_2:
+        context.minimum_version = default_minimum
+    return context
+
+
 def _connect(host: str, port: int, scheme: str, timeout: float,
              on_socket: Callable[[socket.socket], Any] | None = None,
              check_cancel: Callable[[], None] | None = None) -> socket.socket:
@@ -60,7 +70,7 @@ def _connect(host: str, port: int, scheme: str, timeout: float,
     if on_socket is not None:
         on_socket(raw)
     if p.scheme == "https":
-        raw = ssl.create_default_context().wrap_socket(raw, server_hostname=phost)
+        raw = _tls_context().wrap_socket(raw, server_hostname=phost)
         if on_socket is not None:
             on_socket(raw)
     authority = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
@@ -99,7 +109,7 @@ class WebSocket:
         host, port = u.hostname or "", u.port or (443 if secure else 80)
         ht = min(timeout, handshake_timeout)
         raw = _connect(host, port, u.scheme, ht, on_socket=on_socket, check_cancel=check_cancel)
-        self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host) if secure else raw
+        self.sock = _tls_context().wrap_socket(raw, server_hostname=host) if secure else raw
         if secure and on_socket is not None:
             on_socket(self.sock)
         self.sock.settimeout(ht)

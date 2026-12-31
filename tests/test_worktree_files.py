@@ -4,7 +4,9 @@ from __future__ import annotations
 import os
 import base64
 import json
+import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 from urllib.parse import quote
 
 import pytest
@@ -20,6 +22,8 @@ from test_workbench import git
 
 chrome_page = e2e.chrome_page
 launches = files.launches
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
 
 
 @pytest.fixture()
@@ -58,6 +62,88 @@ def endpoint(sid, route, path):
     return f"/api/sessions/{sid}/{route}?path=" + quote(str(path), safe="")
 
 
+def test_session_relative_links_survive_reload_and_use_the_same_file_for_actions(project, launches):
+    client, sid = project
+    report = client.hub.controller(sid).dir / "report.md"
+    report.write_bytes(b"# Session report")
+    raw = f"../{sid}/report.md"
+    client.hub.controllers.pop(sid)
+    for link in (raw, "report.md", "./report.md"):
+        status, data = client.request(endpoint(sid, "file-preview", link))
+        assert status == 200, data
+        assert data["text"] == "# Session report" and data["path"] == str(report.resolve())
+    assert client.request(endpoint(sid, "file-info", raw))[1]["path"] == str(report.resolve())
+    assert client.raw(endpoint(sid, "download", raw))[1] == report.read_bytes()
+    for action in ("open", "editor", "reveal"):
+        assert client.request(f"/api/sessions/{sid}/file-action", {"path": raw, "action": action})[0] == 200
+        assert launches[-1][0][-1] == str(report.resolve())
+
+
+def test_saved_session_relative_markdown_opens_in_preview(project, chrome_page):
+    client, sid = project
+    c = client.hub.controller(sid)
+    (c.dir / "report.md").write_bytes(b"# Session report")
+    c.agent.journal("user", text="Show me the report.")
+    c.agent.journal("assistant", text=f"[Read report](../{sid}/report.md)")
+    c.mine()
+    client.hub.controllers.pop(sid)
+    page = chrome_page
+    page.navigate(server.address(client.httpd, client.hub))
+    page.eval(f"openSession({json.dumps(sid)})")
+    page.wait_for("Boolean(log.querySelector('.file-open'))")
+    click(page, ".file-open")
+    page.wait_for("document.querySelector('.preview-markdown h1')?.textContent === 'Session report'")
+
+
+def test_session_relative_media_and_project_precedence(project):
+    client, sid = project
+    folder = client.hub.controller(sid).dir / "reports"
+    folder.mkdir()
+    (folder / "chart.png").write_bytes(PNG)
+    assert client.raw(endpoint(sid, "file", "reports/chart.png"))[1] == PNG
+    pdf = folder / "chart.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n%%EOF")
+    assert client.raw(endpoint(sid, "pdf", "reports/chart.pdf"))[1] == pdf.read_bytes()
+    (folder / "chart.html").write_bytes(b"<h1>Chart</h1>")
+    assert client.request(endpoint(sid, "file-preview", "reports/chart.html"))[1]["preview_url"]
+    local = client.hub.cwd / "reports"
+    local.mkdir()
+    (local / "chart.png").write_bytes(b"not an image")
+    assert client.raw(endpoint(sid, "download", "reports/chart.png"))[1] == b"not an image"
+    assert client.request(endpoint(sid, "file", "reports/chart.png"))[0] == 404
+
+
+def test_session_fallback_only_accepts_plain_descendants_or_the_current_session_prefix(project):
+    client, sid = project
+    folder = client.hub.controller(sid).dir
+    reports = folder / "reports"
+    reports.mkdir()
+    (reports / "report.md").write_bytes(b"Session report")
+    for prefix in ("", f"../{sid}/"):
+        link = prefix + "reports/report.md"
+        assert client.raw(endpoint(sid, "download", link))[1] == b"Session report"
+        for parent in ("..", "%2E%2E"):
+            link = prefix + f"reports/{parent}/reports/report.md"
+            assert client.request(endpoint(sid, "file-preview", link))[0] == 404
+
+
+def test_session_fallback_never_leaves_this_session_or_guesses_by_name(project, launches):
+    client, sid = project
+    folder = client.hub.controller(sid).dir
+    other = client.request("/api/sessions", {})[1]["id"]
+    outside = client.hub.controller(other).dir / "report.md"
+    outside.write_bytes(b"Other session")
+    (folder / "report.md").write_bytes(b"Same name")
+    (folder / "alias.md").symlink_to(outside)
+    # Even an otherwise permitted project file cannot be reached through a session fallback.
+    (folder / "project.md").symlink_to(client.hub.cwd / "a.txt")
+    for link in (f"../{other}/report.md", "alias.md", "project.md", "missing/report.md", client.hub.cwd / "report.md"):
+        for route in ("file-preview", "file-info", "download"):
+            assert client.request(endpoint(sid, route, link))[0] == 404
+        assert client.request(f"/api/sessions/{sid}/file-action", {"path": str(link), "action": "reveal"})[0] == 404
+    assert not launches
+
+
 def test_worktree_file_links_preview_download_and_reload(project, tmp_path, launches):
     client, sid = project
     notes = add_worktree(client, tmp_path / "release worktree 中文")
@@ -80,11 +166,9 @@ def test_worktree_images_use_the_same_boundary(project, tmp_path):
     client, sid = project
     notes = add_worktree(client, tmp_path / "release")
     image = notes.with_suffix(".png")
-    png = base64.b64decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
-    image.write_bytes(png)
+    image.write_bytes(PNG)
     headers, body = client.raw(endpoint(sid, "file", image))
-    assert body == png and headers["Content-Type"] == "image/png"
+    assert body == PNG and headers["Content-Type"] == "image/png"
     assert client.request(endpoint(sid, "file", notes))[0] == 404
 
 
@@ -108,6 +192,105 @@ def test_unrelated_repositories_parent_paths_and_symlink_escapes_stay_blocked(pr
             assert status == 404, data
         assert client.request(f"/api/sessions/{sid}/file-action", {"path": str(path), "action": "open"})[0] == 404
     assert not launches
+
+
+def test_external_file_can_only_be_revealed_by_its_explicit_path(project, tmp_path, launches, monkeypatch):
+    client, sid = project
+    monkeypatch.setenv("USERPROFILE" if os.name == "nt" else "HOME", str(tmp_path.resolve()))
+    file = tmp_path.resolve() / "Downloads" / "评审稿 (final).md"
+    file.parent.mkdir()
+    file.write_text("External document", encoding="utf-8")
+    at = f"/api/sessions/{sid}/file-action"
+    for route in ("file-info", "file-preview", "download", "file", "pdf"):
+        status, error = client.request(endpoint(sid, route, file))
+        assert status == 404
+        assert ("location" in error) == (route == "file-info")
+    for name in (file.name, "missing.md"):
+        status, data = client.request(endpoint(sid, "file-info", "~/Downloads/" + name))
+        assert status == 404
+        assert data["location"] == {"name": name, "path": str(file.parent / name), "reveal_label": "Show in Finder"}
+    for action in ("open", "preview", "browser", "editor"):
+        status, error = client.request(at, {"path": str(file), "action": action})
+        assert status == 404 and "location" not in error
+    alias = client.hub.cwd / "alias.md"
+    alias.symlink_to(file)
+    indirect = (alias, "../Downloads/" + file.name, client.hub.cwd / ".." / "Downloads" / file.name)
+    for path in indirect:
+        status, error = client.request(endpoint(sid, "file-info", path))
+        assert status == 404 and "location" not in error
+    for path in (*indirect, file.parent / "missing.zip", file.parent, "file://remote/a.zip"):
+        assert client.request(at, {"path": str(path), "action": "reveal"})[0] in (400, 404)
+    body = {"path": file.as_uri(), "action": "reveal"}
+    assert client.request(at, body, token=False)[0] == 403
+    assert not launches
+    assert client.request(at, body) == (200, {"ok": True})
+    assert [args for args, _ in launches] == [["/usr/bin/open", "-R", str(file)]]
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32", "linux"])
+def test_external_reveal_only_uses_the_file_manager(project, tmp_path, launches, monkeypatch, platform):
+    client, sid = project
+    archive = tmp_path.resolve() / "External file.zip"
+    archive.touch()
+    commands = {"darwin": ["/usr/bin/open", "-R", str(archive)],
+                "win32": f'explorer.exe /select,"{archive}"', "linux": ["xdg-open", str(archive.parent)]}
+    check = Mock(wraps=server.safepath.check_within)
+    monkeypatch.setattr(server.safepath, "check_within", check)
+    info = Mock(wraps=server.linked_file_info)
+    opener = Mock(wraps=server.linked_file_action)
+    run = Mock(wraps=server.run_file_command)
+    original_run = subprocess.run
+
+    def record(args, **kwargs):
+        if isinstance(args, str):
+            launches.append((args, kwargs))
+            return subprocess.CompletedProcess(args, 0)
+        return original_run(args, **kwargs)
+
+    monkeypatch.setattr(server.subprocess, "run", record)
+    monkeypatch.setattr(server.sys, "platform", platform)
+    monkeypatch.setattr(server, "linked_file_info", info)
+    monkeypatch.setattr(server, "linked_file_action", opener)
+    monkeypatch.setattr(server, "run_file_command", run)
+    at = f"/api/sessions/{sid}/file-action"
+    assert client.request(at, {"path": str(archive), "action": "reveal"})[0] == 200
+    # An explicit external filename never makes its parent a trusted directory.
+    assert all(call.args[0] != archive.parent for call in check.call_args_list)
+    info.assert_not_called()
+    opener.assert_not_called()
+    run.assert_called_once_with(archive, "reveal")
+    assert [args for args, _ in launches] == [commands[platform]]
+    assert not launches[0][1].get("shell")
+
+
+def test_external_zip_menu_offers_only_reveal_and_copy(project, tmp_path, launches, chrome_page):
+    client, sid = project
+    archive = tmp_path.resolve() / "Downloads" / "FreeHand Mac.zip"
+    archive.parent.mkdir()
+    archive.touch()
+    c = client.hub.controller(sid)
+    c.agent.journal("user", text="Package the project for another Mac.")
+    c.agent.journal("assistant", text=f"Ready in Downloads: [{archive.name}]({archive.as_uri()})")
+    c.mine()
+    page = chrome_page
+    page.navigate(server.address(client.httpd, client.hub))
+    page.eval(f"openSession({json.dumps(sid)})")
+    page.wait_for("Boolean(log.querySelector('.file-open'))")
+    page.eval("navigator.clipboard.writeText = async text => { window.copiedPath = text; }")
+    page.eval("log.querySelector('.file-more').click()")
+    page.wait_for("Boolean(document.querySelector('.pop, .toast-message'))")
+    items = page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)")
+    assert items == ["Show in Finder", "Copy path"]
+    click(page, ".pop button:last-of-type")
+    assert page.eval("window.copiedPath") == str(archive)
+    assert not launches
+    page.eval("log.querySelector('.file-open').dispatchEvent(new MouseEvent('contextmenu', "
+              "{bubbles: true, cancelable: true}))")
+    page.wait_for("Boolean(document.querySelector('.pop button'))")
+    click(page, ".pop button:first-of-type")
+    wait_until(lambda: len(launches) == 1, what="explicit reveal request")
+    assert launches[0][0] == ["/usr/bin/open", "-R", str(archive)]
+    assert not page.exceptions
 
 
 def test_removed_worktree_is_not_kept_in_an_allowlist(project, tmp_path):
