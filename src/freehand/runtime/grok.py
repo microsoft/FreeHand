@@ -82,7 +82,7 @@ def _client(on_request: Callable[[str, dict[str, Any]], Any] | None = None,
     return client
 
 
-def _identify(client: acp_client.Client, check: Callable[[], None] | None = None) -> list[str]:
+def _identify(client: acp_client.Client, check: Callable[[], None] | None = None) -> tuple[list[str], str]:
     result = client.request("initialize", {"protocolVersion": 1, "clientCapabilities": {}}, timeout=30, check=check)
     if not isinstance(result, dict) or result.get("protocolVersion") != 1:
         raise GrokError("Grok Build did not accept ACP v1.")
@@ -93,21 +93,31 @@ def _identify(client: acp_client.Client, check: Callable[[], None] | None = None
         raise GrokError("This Grok Build build cannot receive embedded text safely.")
     if meta.get("defaultAuthMethodId") != "cached_token":
         raise GrokError("Sign in with `grok` first. Freehand uses Grok's existing login and never reads its files.")
-    names = catalogue(meta.get("modelState"))
+    state = meta.get("modelState")
+    names = catalogue(state)
     status = client.request("_x.ai/auth/check_subscription", {}, timeout=30, check=check)
     auth = status.get("meta") if isinstance(status, dict) else None
     if (not isinstance(status, dict) or status.get("authenticated") is not True or not isinstance(auth, dict)
-            or auth.get("auth_mode") != "Oidc" or auth.get("backend_billed") is not False
-            or auth.get("gate") is not None or not isinstance(auth.get("subscription_tier"), str)):
-        raise GrokError("Grok Build must use an existing subscription login; API-key and billed modes are refused.")
-    return names
+            or auth.get("auth_mode") != "Oidc" or auth.get("gate") is not None):
+        raise GrokError("Grok Build must use its existing OIDC sign-in; API-key modes are refused.")
+    current = state.get("currentModelId")
+    return names, current if isinstance(current, str) else ""
 
 
 def list_models() -> list[str]:
     with tempfile.TemporaryDirectory(prefix="freehand-grok-list-") as cwd:
         client = _client(cwd=cwd)
         try:
-            return _identify(client)
+            names, current = _identify(client)
+            # Unified Grok Build reports "default" before a session and its real model list after session/new.
+            created = client.request("session/new", {
+                "cwd": cwd, "mcpServers": [], "_meta": {
+                    "askUserQuestion": False, "agentProfile": PROFILE, "modelId": current or names[0],
+                    "systemPromptOverride": "List the available models.", "verbatim": True,
+                }}, timeout=35)
+            if isinstance(created, dict) and isinstance(created.get("models"), dict):
+                names = catalogue(created["models"])
+            return names
         except acp_client.AcpError as exc:
             raise GrokError(str(exc)) from None
         finally:
@@ -384,14 +394,32 @@ class Session:
         self.mcp_count: int | None = None
         self.mcp_session: str | None = None
         self.reported_tools: list[tuple[str, dict[str, Any]]] = []
+        self.grants: list[tuple[str, dict[str, Any]]] = []
         self.cwd = tempfile.TemporaryDirectory(prefix="freehand-grok-cwd-")
         self.bridge = Bridge(agent, agent.tools, turn.before, turn.after)
         self.client = _client(self._request, self._notify, cwd=self.cwd.name)
 
     def _request(self, method: str, params: dict[str, Any]) -> Any:
         if method == "session/request_permission":
-            self.violation = "Grok Build asked for native tool permission; the turn was refused."
-            return {"outcome": {"outcome": "cancelled"}}
+            if params.get("sessionId") != self.session_id:
+                self.violation = "Grok Build asked for permission in another session."
+                return {"outcome": {"outcome": "cancelled"}}
+            call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+            raw = call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
+            title = call.get("title")
+            args = raw.get("tool_input") if raw.get("variant") == "MCPTool" else None
+            name = raw.get("tool_name") if raw.get("variant") == "MCPTool" else None
+            options = params.get("options") if isinstance(params.get("options"), list) else []
+            once = next((o.get("optionId") for o in options if isinstance(o, dict)
+                         and o.get("kind") == "allow_once" and isinstance(o.get("optionId"), str)), None)
+            if not (isinstance(title, str) and isinstance(name, str) and name == title
+                    and name.startswith("freehand__") and name.split("__", 1)[1] in self.bridge.names
+                    and isinstance(args, dict) and isinstance(args.get("command"), str) and args["command"].strip()
+                    and isinstance(once, str)):
+                self.violation = "Grok Build asked for native tool permission; the turn was refused."
+                return {"outcome": {"outcome": "cancelled"}}
+            self.grants.append((name.split("__", 1)[1], args))
+            return {"outcome": {"outcome": "selected", "optionId": once}}
         self.violation = f"Grok Build requested an unsupported client method: {method}"
         raise acp_client.RpcError("Client method not supported.", -32601)
 
@@ -435,7 +463,8 @@ class Session:
             if self.session_id and self.mcp_session != self.session_id:
                 self.violation = "Grok Build initialized tools for another session."
             count = params.get("mcpToolCount")
-            self.mcp_count = count if type(count) is int else -1
+            if type(count) is int:
+                self.mcp_count = count
         elif method == "_x.ai/session/prompt_complete":
             if params.get("sessionId") != self.session_id:
                 self.violation = "Grok Build completed another session."
@@ -467,19 +496,41 @@ class Session:
                     raise GrokError("Grok Build's model control did not confirm the selected model.")
 
     def _check_report(self) -> None:
-        if len(self.reported_tools) > len(self.bridge.executed):
-            raise GrokError("Grok Build reported a native tool call that Freehand did not authorize.")
+        def matches(name: str, args: dict[str, Any]) -> bool:
+            return any(executed_name == name and all(executed.get(k) == v for k, v in args.items())
+                       for executed_name, executed, _ in self.bridge.executed)
+
+        for name, args in self.grants:
+            if not matches(name, args):
+                raise GrokError("Grok Build did not deliver an approved Freehand tool call to its server.")
         for title, raw in self.reported_tools:
-            if not any(name in title and all(args.get(k) == v for k, v in raw.items())
-                       for name, args, _ in self.bridge.executed):
+            if title == "search_tool":
+                query = raw.get("query")
+                allowed = (isinstance(query, str) and query.startswith("freehand__")
+                           and query.split("__", 1)[1] in self.bridge.names)
+            elif title == "use_tool":
+                referred = raw.get("tool_name")
+                arguments = raw.get("tool_input") if isinstance(raw.get("tool_input"), dict) else {}
+                allowed = (isinstance(referred, str) and referred.startswith("freehand__")
+                           and referred.split("__", 1)[1] in self.bridge.names
+                           and matches(referred.split("__", 1)[1], arguments))
+            elif raw.get("variant") == "MCPTool":
+                referred = raw.get("tool_name")
+                arguments = raw.get("tool_input") if isinstance(raw.get("tool_input"), dict) else {}
+                allowed = (isinstance(referred, str) and referred.startswith("freehand__")
+                           and referred.split("__", 1)[1] in self.bridge.names
+                           and matches(referred.split("__", 1)[1], arguments))
+            else:
+                arguments = raw
+                name = title.split("__", 1)[1] if title.startswith("freehand__") else title
+                allowed = name in self.bridge.names and matches(name, arguments)
+            if not allowed:
                 raise GrokError("Grok Build reported a tool call that did not come through Freehand's server.")
 
     def run(self) -> None:
         try:
             try:
-                names = _identify(self.client, self.agent._check_cancel)
-                if self.selected not in names:
-                    raise GrokError(MODEL_MISSING, 400)
+                _identify(self.client, self.agent._check_cancel)
                 created = self.client.request("session/new", {
                     "cwd": self.cwd.name, "mcpServers": [self.bridge.spec()], "_meta": {
                         "askUserQuestion": False, "agentProfile": PROFILE, "modelId": self.selected,

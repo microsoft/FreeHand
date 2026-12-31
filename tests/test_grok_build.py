@@ -70,25 +70,45 @@ for raw in sys.stdin:
         emit(id=packet["id"], result={"authenticated": True, "meta": {
             "auth_mode": "Oidc", "subscription_tier": "SuperGrok", "backend_billed": False, "gate": None}})
     elif method == "session/new":
-        mcp_spec = p["mcpServers"][0]
         assert p["_meta"]["agentProfile"]["injectDefaultTools"] is False
         assert "read_file" in p["_meta"]["agentProfile"]["disallowedTools"]
-        assert p["_meta"]["modelId"] == model
-        note("_x.ai/mcp_initialized", sessionId=sid, mcpToolCount=1)
+        if p["mcpServers"]:
+            mcp_spec = p["mcpServers"][0]
+            assert p["_meta"]["modelId"] == model
+            note("_x.ai/mcp_initialized", sessionId=sid, mcpToolCount=1)
+        else:
+            assert p["_meta"]["modelId"] in ("default", model)
+        available = [{"modelId": model}] + ([] if p["mcpServers"] else [{"modelId": "grok-next"}])
         emit(id=packet["id"], result={"sessionId": sid,
-             "models": {"currentModelId": model, "availableModels": [{"modelId": model}]},
+             "models": {"currentModelId": model, "availableModels": available},
              "configOptions": [{"id": "model", "currentValue": model, "options": [{"value": model}]}],
              "_meta": {"x.ai/sessionDetail": {"sessionId": sid, "currentModelId": model}}})
     elif method == "session/prompt":
         assert p["sessionId"] == sid and len(p["prompt"]) == 1
         block = p["prompt"][0]
         assert block["type"] == "resource" and block["resource"]["text"].startswith("The following is Freehand")
-        if scenario in ("tool", "duplicate"):
+        if scenario in ("tool", "duplicate", "mcp_permission"):
+            if scenario == "mcp_permission":
+                args = {"command": "printf x >> count; printf result", "description": "Run one command"}
+                emit(id=78, method="session/request_permission", params={
+                    "sessionId": sid, "toolCall": {"title": "freehand__bash", "rawInput": {
+                        "variant": "MCPTool", "tool_name": "freehand__bash", "tool_input": args}},
+                    "options": [{"optionId": "always-allow", "kind": "allow_always"},
+                                {"optionId": "allow-once", "kind": "allow_once"}]})
+                reply = json.loads(sys.stdin.readline())
+                assert reply["result"]["outcome"] == {"outcome": "selected", "optionId": "allow-once"}
+                note("session/update", sessionId=sid, update={
+                    "sessionUpdate": "tool_call", "toolCallId": "s1", "title": "search_tool",
+                    "rawInput": {"query": "freehand__bash"}})
+                note("session/update", sessionId=sid, update={
+                    "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "use_tool",
+                    "rawInput": {"tool_name": "freehand__bash", "tool_input": args}})
             result = mcp(mcp_spec["args"][-2], mcp_spec["args"][-1], 9)
             assert "result" in result
-            note("session/update", sessionId=sid, update={
-                "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "bash",
-                "rawInput": {"command": "printf x >> count; printf result"}})
+            if scenario != "mcp_permission":
+                note("session/update", sessionId=sid, update={
+                    "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "bash",
+                    "rawInput": {"command": "printf x >> count; printf result"}})
             note("session/update", sessionId=sid, update={
                 "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "done"}})
         elif scenario == "native":
@@ -195,7 +215,7 @@ def test_text_turn_records_exact_model_and_no_title_request(fake):
     assert "say hello" in next(p for m, p in records if m == "session/prompt")["prompt"][0]["resource"]["text"]
 
 
-@pytest.mark.parametrize("scenario", ["tool", "duplicate"])
+@pytest.mark.parametrize("scenario", ["tool", "duplicate", "mcp_permission"])
 def test_freehand_bash_runs_once_and_result_is_recorded(fake, scenario):
     agent, items, calls, reply, records = fake(scenario)
     assert calls == [] and reply == "done"
@@ -207,7 +227,8 @@ def test_freehand_bash_runs_once_and_result_is_recorded(fake, scenario):
 
 
 @pytest.mark.parametrize("scenario, message", [
-    ("native", "native tool call"), ("permission", "native tool permission"), ("changed", "changed the selected model"),
+    ("native", "did not come through"), ("permission", "native tool permission"),
+    ("changed", "changed the selected model"),
 ])
 def test_native_tools_permission_and_model_changes_stop_the_turn(fake, scenario, message):
     with pytest.raises(providers.HTTPStatusError) as raised:
