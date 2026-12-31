@@ -105,6 +105,10 @@ A configured workflow is not evidence that a signed installer has shipped. See
    `rpm -q freehand-desktop`, launch from the application menu, upgrade and remove with dnf (see the
    [RPM instructions](../desktop/README.md#install-the-rpm-on-fedora)). On Windows, download the installer with a
    browser and check the SmartScreen steps in the [Windows guide](windows.md).
+8. Keep the release body under 10,000 characters and write download URLs inline in the installer table, not as
+   reference definitions at the end. The GitHub Releases list page, which the README links to, cuts longer bodies and
+   breaks every link defined after the cut; the page of a single release does not show the problem. After publishing,
+   open the [list page](https://github.com/microsoft/FreeHand/releases) and check every download link there.
 
 Do not treat local partial test results or dependency-audit success as a substitute for the complete release checks.
 
