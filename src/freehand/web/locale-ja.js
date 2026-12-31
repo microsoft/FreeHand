@@ -828,6 +828,8 @@ export default {
   "Nothing to go back to yet": "まだ戻れる履歴がありません",
   "Nothing to revert": "元に戻す変更はありません",
   "Nothing used on this plan in this period.": "この期間にこのプランの利用はありません。",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]: "何もコミットされていません：$1 に未解決の競合があります。競合を解決し、Git パネルでファイルをステージしてから、もう一度コミットしてください。",
   "Notifications": "通知",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:

@@ -7,7 +7,10 @@ import re
 import runpy
 import zlib
 
-from freehand import server
+import pytest
+
+from freehand import gitflow, server
+import test_gitflow as gitflow_tests
 import test_web_e2e as e2e
 import test_workbench as wb
 from test_web_workbench import start
@@ -231,3 +234,17 @@ def test_invalid_connection_region_shows_localized_example(client, chrome_page):
     }})()""")
     page.wait_for("$('notice').textContent.includes('Gib eine Region wie us-east-1 ein.')")
     assert page.eval(f"{region}.value") == 'nowhere'
+
+
+def test_unresolved_conflict_notice_is_translated(client, chrome_page, tmp_path):
+    cwd = client.hub.cwd
+    gitflow_tests.repo(cwd, tmp_path / "remote.git")
+    gitflow_tests.conflict(cwd, "merge")
+    with pytest.raises(gitflow.WorkbenchError) as error:
+        gitflow.commit_all(cwd, "mine")
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.documentElement.lang === 'zh-CN'")
+    page.eval(f"notice({json.dumps(str(error.value))})")
+    page.wait_for("$('notice').textContent.includes('未提交任何内容：a.txt 中还有未解决的冲突。')")

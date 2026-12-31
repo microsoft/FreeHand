@@ -827,6 +827,8 @@ export default {
   "Nothing to go back to yet": "아직 돌아갈 이전 상태 없음",
   "Nothing to revert": "되돌릴 변경 사항 없음",
   "Nothing used on this plan in this period.": "이 기간에 이 요금제로 사용한 내역이 없습니다.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]: "커밋된 내용이 없습니다. $1에 해결되지 않은 충돌이 있습니다. 충돌을 해결하고 Git 패널에서 파일을 스테이징한 다음 다시 커밋하세요.",
   "Notifications": "알림",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:

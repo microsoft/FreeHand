@@ -797,6 +797,8 @@ export default {
   "Nothing to go back to yet": "還沒有可回退的內容",
   "Nothing to revert": "沒有可還原的改動",
   "Nothing used on this plan in this period.": "這段時間沒有使用該訂閱。",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]: "未提交任何內容：$1 中仍有未解決的衝突。請先解決衝突，在 Git 面板中暫存這些檔案，然後重新提交。",
   "Notifications": "通知",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, then "
     + "choose Notify again."]: "此頁面的通知已被阻止：請在瀏覽器的網站設定中允許通知，然後再次選擇「通知」。",

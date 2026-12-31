@@ -910,6 +910,10 @@ export default {
   "Nothing to go back to yet": "Belum ada tujuan untuk kembali",
   "Nothing to revert": "Tidak ada perubahan yang bisa dibatalkan",
   "Nothing used on this plan in this period.": "Tidak ada penggunaan paket ini dalam periode ini.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]:
+    "Tidak ada yang di-commit: masih ada konflik yang belum diselesaikan di $1. Selesaikan konflik, "
+      + "stage file tersebut di panel Git, lalu commit lagi.",
   "Notifications": "Notifikasi",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:

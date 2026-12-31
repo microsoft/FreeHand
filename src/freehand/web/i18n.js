@@ -788,6 +788,8 @@
     "Nothing to go back to yet": "还没有可回退的内容",
     "Nothing to revert": "没有可还原的改动",
     "Nothing used on this plan in this period.": "这段时间没有使用该订阅。",
+    ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+      + "Git panel, then commit again."]: "未提交任何内容：$1 中还有未解决的冲突。请先解决冲突，在 Git 面板中暂存这些文件，然后重新提交。",
     "Notifications": "通知",
     ["Notifications are blocked for this page: allow them in the browser's settings for this site, then "
       + "choose Notify again."]: "此页面的通知已被阻止：请在浏览器的网站设置中允许通知，然后再次选择“通知”。",
@@ -1679,6 +1681,10 @@
     [/^Deleted “(.+)”$/, "Deleted “$1”"],
     [/^Restored “(.+)”$/, "Restored “$1”"],
     [/^(\d+) files? put back$/, "$1 files put back", "$1 file put back"],
+    [new RegExp("^Nothing was committed: there are unresolved conflicts in ([\\s\\S]+)\\. Resolve them, "
+      + "stage the files in the Git panel, then commit again\\.$"),
+      "Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the Git "
+      + "panel, then commit again."],
     [/^The files could not be restored: Cannot restore (.+): a folder is in the way\. No files were changed\.$/,
       "The files could not be restored: Cannot restore $1: a folder is in the way. No files were changed."],
     [/^Model: (.+), for this new session$/, "Model: $1, for this new session"],

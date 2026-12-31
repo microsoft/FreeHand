@@ -907,6 +907,10 @@ export default {
   "Nothing to go back to yet": "Henüz geri dönülecek bir yer yok",
   "Nothing to revert": "Geri alınacak değişiklik yok",
   "Nothing used on this plan in this period.": "Bu dönemde bu plan kapsamında kullanım olmadı.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]:
+    "Hiçbir şey commit edilmedi: $1 içinde çözülmemiş çakışmalar var. Çakışmaları çözün, dosyaları Git "
+      + "panelinde hazırlama alanına ekleyin ve yeniden commit edin.",
   "Notifications": "Bildirimler",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:

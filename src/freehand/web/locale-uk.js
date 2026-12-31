@@ -916,6 +916,10 @@ export default {
   "Nothing to go back to yet": "Поки немає до чого повернутися",
   "Nothing to revert": "Немає змін для скасування",
   "Nothing used on this plan in this period.": "За цей період на цьому тарифному плані нічого не використано.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]:
+    "Коміт не створено: є нерозв’язані конфлікти в $1. Розв’яжіть їх, додайте файли до індексу на панелі "
+      + "Git і створіть коміт знову.",
   "Notifications": "Сповіщення",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
