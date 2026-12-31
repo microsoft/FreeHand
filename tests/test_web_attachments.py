@@ -396,3 +396,40 @@ def test_slow_text_read_does_not_overwrite_new_image_from_another_tab(attachment
       [...document.querySelectorAll('#thumbs .image-preview img')].map(image => image.alt)
     ]""") == [["sample.txt"], ["square.png"]]
     page.eval("other.close()")
+
+
+
+def test_slow_text_read_preserves_other_tab_text_file(attachments):
+    page, _ = attachments
+    one, two = (page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2))
+    page.eval(f"openSession({json.dumps(one)}).then(() => true)")
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{two}'); void 0", "userGesture": True})
+    page.wait_for("other.document.readyState === 'complete' && Boolean(other.freehandStorage) "
+                  f"&& other.localStorage.getItem('freehand.lastSession') === {json.dumps(json.dumps(two))}")
+    page.eval("""(() => {
+      const file = new File(['first'], 'first.txt', {type: 'text/plain'});
+      file.text = () => new Promise(resolve => { window.finishTextRead = resolve; });
+      attach([file]);
+    })()""")
+    page.wait_for("typeof finishTextRead === 'function'")
+    page.eval(f"openSession({json.dumps(two)}).then(() => true)")
+    page.eval("""window.otherFileSeen = false;
+      addEventListener('storage', event => {
+        if (event.key === 'freehand.draftFiles' && event.newValue?.includes('second.txt')) {
+          window.otherFileSeen = true;
+        }
+      });""")
+    page.eval(f"other.openSession({json.dumps(one)}).then(() => true)")
+    page.eval("other.attach([new File(['second'], 'second.txt', {type: 'text/plain'})])")
+    page.wait_for("other.document.querySelector('#thumbs .file')?.textContent.includes('second.txt')")
+    page.eval("other.saveDrafts()")
+    page.wait_for("other.freehandStorage.flush()")
+    page.wait_for("otherFileSeen")
+    page.eval("finishTextRead('first')")
+    page.wait_for(f"JSON.parse(localStorage.getItem('freehand.draftFiles') || '{{}}')[{json.dumps(one)}]"
+                  "?.some(file => file.name === 'first.txt')")
+    page.wait_for("freehandStorage.flush()")
+    state = workbench_state.read()
+    names = sorted(item['name'] for item in json.loads(state['freehand.draftFiles'])[one])
+    page.eval("other.close()")
+    assert names == ['first.txt', 'second.txt']

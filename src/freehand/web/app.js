@@ -3822,8 +3822,7 @@ addEventListener("storage", (event) => {           // typed or attached in anoth
     const all = isImage ? draftImages : draftFiles;
     const saved = attachmentsSaved[event.key];
     const stored = JSON.parse(event.newValue || "{}");
-    const locked = (key) => !sameAttachments(all[key], saved[key])
-      || attachmentReads.some((r) => r.key === key && Boolean(r.image) === isImage);
+    const locked = (key) => !sameAttachments(all[key], saved[key]);
     for (const key of Object.keys(all)) {
       if (!(key in stored) && key !== draftKey() && !locked(key)) {
         delete all[key];
