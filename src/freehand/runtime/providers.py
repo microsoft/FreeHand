@@ -1713,19 +1713,12 @@ class Anthropic:
         except anthropic.APIStatusError as exc:
             if 300 <= exc.status_code < 400:
                 raise HTTPStatusError(exc.status_code, _REDIRECT_ERROR) from None
-            status = exc.status_code
-            if status == 200 and isinstance(exc.body, dict):
-                # errors like overloaded_error can arrive inside a 200 stream after message_start;
-                # the stream's 200 is not a reply status
-                err = exc.body.get("error")
-                err_type = err.get("type") if isinstance(err, dict) else None
-                if isinstance(err_type, str):
-                    status = {
-                        "overloaded_error": 529, "api_error": 500, "server_error": 500,
-                        "rate_limit_error": 429, "rate_limit_exceeded": 429, "timeout_error": 408,
-                    }.get(err_type, status)
             body = json.dumps(exc.body) if isinstance(exc.body, (dict, list)) else str(exc.body or exc.message)
-            raise HTTPStatusError(status, body, _retry_after(getattr(exc.response, "headers", None))) from None
+            retry_after = _retry_after(getattr(exc.response, "headers", None))
+            if exc.status_code == 200:
+                # An `error` event after the stream began: the 200 only says that the request was accepted.
+                raise StreamFailure(_auth.error_code(body), body, retry_after) from None
+            raise HTTPStatusError(exc.status_code, body, retry_after) from None
         except anthropic.APITimeoutError:
             agent._check_cancel()
             raise TimeoutError("the Anthropic API timed out") from None
