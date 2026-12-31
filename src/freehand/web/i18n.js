@@ -1879,6 +1879,7 @@
     document.documentElement.lang = code === "zh" ? "zh-CN" : code;
     const title = $("title");
     if (!view.state?.title && !title.isContentEditable) title.textContent = translate("New conversation");
+    title.title = translate("Rename (Enter or F2)");
     title.dataset.archived = pack ? translate("Archived") : "archived";
     if (changed) {
       // Only refresh controls inside rendered Markdown, never walk or translate the author's prose.

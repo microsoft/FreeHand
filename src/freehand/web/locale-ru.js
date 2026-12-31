@@ -1482,7 +1482,7 @@ export default {
   "Unarchived": "Извлечено из архива",
   "Undo": "Отменить",
   "Undo restore": "Отменить восстановление",
-  "Undo these": "Отменить выбранное",
+  "Undo these": "Отменить все изменения",
   "Undo those changes": "Отменить эти изменения",
   "Unknown model": "Неизвестная модель",
   "Unpin": "Открепить",

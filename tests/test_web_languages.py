@@ -147,6 +147,16 @@ def test_runtime_language_change_keeps_state_and_refreshes_dynamic_labels(client
     assert not page.exceptions
 
 
+def test_russian_localizes_conversation_title_tooltip(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('ru')")
+    page.wait_for("document.documentElement.lang === 'ru'")
+    assert page.eval("$('title').title") == 'Переименовать (Enter или F2)'
+    assert page.eval("freehandI18n.translate('Undo these')") == 'Отменить все изменения'
+    assert page.eval("freehandI18n.translate('path copied')") == 'путь скопирован'
+
+
 def test_first_visit_uses_browser_preference_but_saved_choice_wins(client, chrome_page):
     page = chrome_page
     page.call('Page.addScriptToEvaluateOnNewDocument', {'source':
