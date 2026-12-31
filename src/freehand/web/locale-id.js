@@ -1891,4 +1891,12 @@ export default {
   "Remove worktree?": "Hapus pohon kerja?",
   "Remove skill?": "Hapus keterampilan?",
   "restored": "Dipulihkan",
+  "$1 queues · Enter new line · Esc stops": "$1 mengantrekan · Enter membuat baris baru · Esc menghentikan",
+  "$1 sends · Enter new line": "$1 mengirim · Enter membuat baris baru",
+  "Enter inserts a new line instead of sending the draft.": "Enter menyisipkan baris baru, bukan mengirim draf.",
+  "Require $1 to send": "Wajibkan $1 untuk mengirim",
+  "Send ($1)": "Kirim ($1)",
+  "Steer": "Arahkan",
+  "send; while working, queue until the current turn finishes":
+    "kirim; saat model bekerja, antrekan hingga giliran saat ini selesai",
 };

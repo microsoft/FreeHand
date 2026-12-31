@@ -1870,4 +1870,12 @@ export default {
   "Remove worktree?": "Xóa cây làm việc?",
   "Remove skill?": "Xóa kỹ năng?",
   "restored": "Đã khôi phục",
+  "$1 queues · Enter new line · Esc stops": "$1 xếp vào hàng đợi · Enter xuống dòng · Esc dừng",
+  "$1 sends · Enter new line": "$1 gửi · Enter xuống dòng",
+  "Enter inserts a new line instead of sending the draft.": "Enter chèn dòng mới thay vì gửi bản nháp.",
+  "Require $1 to send": "Yêu cầu $1 để gửi",
+  "Send ($1)": "Gửi ($1)",
+  "Steer": "Điều hướng",
+  "send; while working, queue until the current turn finishes":
+    "gửi; khi mô hình đang làm việc, xếp vào hàng đợi đến khi lượt hiện tại kết thúc",
 };

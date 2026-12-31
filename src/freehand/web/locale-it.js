@@ -1925,4 +1925,13 @@ export default {
   "Remove worktree?": "Rimuovere l’albero di lavoro?",
   "Remove skill?": "Rimuovere la competenza?",
   "restored": "Ripristinato",
+  "$1 queues · Enter new line · Esc stops": "$1 accoda · Invio va a capo · Esc interrompe",
+  "$1 sends · Enter new line": "$1 invia · Invio va a capo",
+  "Enter inserts a new line instead of sending the draft.":
+    "Invio inserisce una nuova riga invece di inviare la bozza.",
+  "Require $1 to send": "Richiedi $1 per inviare",
+  "Send ($1)": "Invia ($1)",
+  "Steer": "Guida",
+  "send; while working, queue until the current turn finishes":
+    "invia; mentre il modello lavora, accoda fino alla fine del turno in corso",
 };

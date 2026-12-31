@@ -1702,4 +1702,11 @@ export default {
   "Remove worktree?": "ワークツリーを削除しますか？",
   "Remove skill?": "スキルを削除しますか？",
   "restored": "復元しました",
+  "$1 queues · Enter new line · Esc stops": "$1 で送信待ちに追加 · Enter で改行 · Esc で停止",
+  "$1 sends · Enter new line": "$1 で送信 · Enter で改行",
+  "Enter inserts a new line instead of sending the draft.": "Enter を押すと下書きは送信されず、改行が入ります。",
+  "Require $1 to send": "送信に $1 を使う",
+  "Send ($1)": "送信（$1）",
+  "Steer": "指示を送る",
+  "send; while working, queue until the current turn finishes": "送信；処理中は現在のターンが終わるまで送信待ちに追加",
 };

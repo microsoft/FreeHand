@@ -1941,4 +1941,13 @@ export default {
   "Remove worktree?": "Supprimer l’arbre de travail ?",
   "Remove skill?": "Supprimer la compétence ?",
   "restored": "Restauration effectuée",
+  "$1 queues · Enter new line · Esc stops": "$1 met en file d’attente · Entrée ajoute une ligne · Échap arrête",
+  "$1 sends · Enter new line": "$1 envoie · Entrée ajoute une ligne",
+  "Enter inserts a new line instead of sending the draft.":
+    "Entrée insère une nouvelle ligne au lieu d’envoyer le brouillon.",
+  "Require $1 to send": "Exiger $1 pour envoyer",
+  "Send ($1)": "Envoyer ($1)",
+  "Steer": "Orienter",
+  "send; while working, queue until the current turn finishes":
+    "envoyer ; pendant que le modèle travaille, mettre en file d’attente jusqu’à la fin du tour en cours",
 };

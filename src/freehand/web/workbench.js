@@ -2775,6 +2775,9 @@
     },
     async shortcuts(body) {
       body.replaceChildren();
+      const requireSend = tr("Require $1 to send", pretty("Mod+Enter"));
+      body.append(card(requireSend, tr("Enter inserts a new line instead of sending the draft."),
+        toggle(requireModifiedEnter(), setRequireModifiedEnter, requireSend)));
       const bindings = recall("freehand.keybindings", {});
       for (const [id, fallback] of Object.entries(defaultKeys)) {
         const title = { new: tr("New conversation"), switcher: tr("Go anywhere"),
@@ -2809,8 +2812,11 @@
         bind.title = tr("Choose, then press the new keys. Esc keeps this one.");
         body.append(card(title, "", bind));
       }
-      body.append(actions("", button(tr("Restore defaults"), () => { keep("freehand.keybindings", {});
-        syncKeys(); open("shortcuts"); }, "quiet-btn")));
+      body.append(actions("", button(tr("Restore defaults"), () => {
+        keep("freehand.keybindings", {});
+        setRequireModifiedEnter(false);
+        syncKeys(); open("shortcuts");
+      }, "quiet-btn")));
     },
     async health(body) {
       const data = await request("health");

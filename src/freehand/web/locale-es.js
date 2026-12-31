@@ -1902,4 +1902,13 @@ export default {
   "Remove worktree?": "¿Eliminar el árbol de trabajo?",
   "Remove skill?": "¿Eliminar la habilidad?",
   "restored": "Restaurado",
+  "$1 queues · Enter new line · Esc stops": "$1 pone en cola · Enter inserta una línea · Esc detiene",
+  "$1 sends · Enter new line": "$1 envía · Enter inserta una línea",
+  "Enter inserts a new line instead of sending the draft.":
+    "Enter inserta una línea nueva en vez de enviar el borrador.",
+  "Require $1 to send": "Requerir $1 para enviar",
+  "Send ($1)": "Enviar ($1)",
+  "Steer": "Guiar",
+  "send; while working, queue until the current turn finishes":
+    "enviar; mientras el modelo trabaja, poner en cola hasta que termine el turno actual",
 };

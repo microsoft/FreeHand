@@ -1706,4 +1706,11 @@ export default {
   "Remove worktree?": "작업 트리를 삭제할까요?",
   "Remove skill?": "스킬을 삭제할까요?",
   "restored": "복원됨",
+  "$1 queues · Enter new line · Esc stops": "$1로 대기열에 추가 · Enter로 줄바꿈 · Esc로 중지",
+  "$1 sends · Enter new line": "$1로 전송 · Enter로 줄바꿈",
+  "Enter inserts a new line instead of sending the draft.": "Enter를 누르면 초안을 보내지 않고 줄을 바꿉니다.",
+  "Require $1 to send": "전송에 $1 사용",
+  "Send ($1)": "전송 ($1)",
+  "Steer": "진행 방향 조정",
+  "send; while working, queue until the current turn finishes": "전송; 모델이 작업 중이면 현재 턴이 끝날 때까지 대기열에 추가",
 };

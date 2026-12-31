@@ -1891,4 +1891,12 @@ export default {
   "Remove worktree?": "Usunąć drzewo robocze?",
   "Remove skill?": "Usunąć umiejętność?",
   "restored": "Przywrócono",
+  "$1 queues · Enter new line · Esc stops": "$1 dodaje do kolejki · Enter wstawia nowy wiersz · Esc zatrzymuje",
+  "$1 sends · Enter new line": "$1 wysyła · Enter wstawia nowy wiersz",
+  "Enter inserts a new line instead of sending the draft.": "Enter wstawia nowy wiersz zamiast wysyłać szkic.",
+  "Require $1 to send": "Wymagaj $1 do wysłania",
+  "Send ($1)": "Wyślij ($1)",
+  "Steer": "Ukierunkuj",
+  "send; while working, queue until the current turn finishes":
+    "wyślij; gdy model pracuje, dodaj do kolejki do końca bieżącej tury",
 };

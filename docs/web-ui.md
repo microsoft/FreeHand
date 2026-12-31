@@ -12,6 +12,9 @@ add model tools, change messages, or introduce automatic agent workflows.
   until the current turn finishes. When idle, either sends immediately. **Shift-Enter** inserts a new line.
   The shortcuts appear beside the composer. Queued text and images can be taken back before delivery;
   stopping or a failed turn returns unstarted follow-ups to the input.
+- In **Settings → Shortcuts**, turn on **Require Ctrl+Enter to send** (**⌘Enter** on macOS) to make **Enter**
+  insert a new line. The modified shortcut still queues a follow-up while the model is working. You can still
+  use the Send button, including to steer the current turn.
 - Attach up to eight PNG, JPEG, GIF or WebP images per message, up to 20 MB each. The browser, desktop and
   terminal keep images within the 4 MB sending budget byte-for-byte. Larger images are optimized locally without
   changing the file on disk. Terminal resizing requires Python 3.11 or newer. On Python 3.10, use a smaller

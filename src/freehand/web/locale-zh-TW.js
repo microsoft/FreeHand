@@ -1646,4 +1646,11 @@ export default {
   "Remove worktree?": "移除工作樹？",
   "Remove skill?": "移除技能？",
   "restored": "已還原",
+  "$1 queues · Enter new line · Esc stops": "$1 排入佇列 · Enter 換行 · Esc 停止",
+  "$1 sends · Enter new line": "$1 傳送 · Enter 換行",
+  "Enter inserts a new line instead of sending the draft.": "按 Enter 會換行，而不會傳送草稿。",
+  "Require $1 to send": "須按 $1 才能傳送",
+  "Send ($1)": "傳送（$1）",
+  "Steer": "引導",
+  "send; while working, queue until the current turn finishes": "傳送；模型工作時排入佇列，等目前回合結束再傳送",
 };

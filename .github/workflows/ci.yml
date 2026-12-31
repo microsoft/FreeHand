@@ -44,6 +44,8 @@ jobs:
       - run: uv run --no-sync pyflakes src tests .github/scripts
       - name: Check JS syntax
         run: for file in desktop/*.js src/freehand/web/*.js; do node --check "$file"; done
+      - name: Test composer shortcuts
+        run: node --test tests/web_composer.js
       - name: Validate workflow syntax and expressions
         working-directory: ${{ runner.temp }}
         run: |

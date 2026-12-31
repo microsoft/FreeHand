@@ -2,6 +2,8 @@
 (() => {
   // Canonical English keys and Simplified Chinese. Keep the other packs in sync with scripts/web_locales.py.
   const zh = {
+    "$1 queues · Enter new line · Esc stops": "$1 排队 · Enter 换行 · Esc 停止",
+    "$1 sends · Enter new line": "$1 发送 · Enter 换行",
     "$1 d": "$1 天",
     "$1 turns · $2–$3 of $4": "$1 轮 · 第 $2–$3 轮，共 $4 轮",
     "Turn $1: $2": "第 $1 轮：$2",
@@ -458,6 +460,7 @@
     "Enter a resource name like my-resource.": "请输入资源名称，例如 my-resource。",
     "Enter a Google Cloud project ID like my-project.": "请输入 Google Cloud 项目 ID，例如 my-project。",
     "Enter code $1 on GitHub.": "在 GitHub 上输入设备码 $1。",
+    "Enter inserts a new line instead of sending the draft.": "Enter 换行，不发送草稿。",
     "Enter sends for the next step · Ctrl+Enter queues · Esc stops": "Enter 下一步读入 · Ctrl+Enter 排队 · Esc 停止",
     "Enter sends for the next step · ⌘Enter queues · Esc stops": "Enter 下一步读入 · ⌘Enter 排队 · Esc 停止",
     "Enter sends · $1Enter queues · Shift+Enter new line": "Enter 发送 · $1Enter 排队 · Shift+Enter 换行",
@@ -949,6 +952,7 @@
     "Request retries": "请求重试",
     "Requires a local file path": "需要本地文件路径",
     "Requires the optional official SDK; uses your Copilot subscription.": "需要安装可选的官方 SDK；使用你的 Copilot 订阅。",
+    "Require $1 to send": "使用 $1 发送",
     "Reset shortcuts": "重置快捷键",
     "Resets in $1": "$1 后重置",
     "Resize details panel": "调整侧边面板宽度",
@@ -1042,6 +1046,7 @@
     "Search sessions, projects and actions…": "搜索会话、项目和操作…",
     "Select a shortcut and press new keys. Esc cancels.": "选中一个快捷键后按下新的按键，Esc 取消。",
     "Send": "发送",
+    "Send ($1)": "发送（$1）",
     "Send (Enter)": "发送（Enter）",
     "Send Ctrl-C": "发送 Ctrl-C",
     "Send answer": "发送回答",
@@ -1142,6 +1147,7 @@
     "Stash (including untracked)": "贮藏（含未跟踪文件）",
     "Stashes": "贮藏",
     "Status": "状态",
+    "Steer": "引导",
     "Steer (Enter)": "引导（Enter）",
     "Still stopping — try again in a moment": "仍在停止中，请稍后再试",
     "Still working. Answer when you can.": "任务仍在进行，随时可以回答。",
@@ -1395,6 +1401,7 @@
     "queue until the current turn finishes": "排队，当前任务完成后发送",
     "remove an additional folder from @ file completion": "从 @ 文件补全中移除额外文件夹",
     "saved": "已保存",
+    "send; while working, queue until the current turn finishes": "发送；工作时排队，当前任务完成后发送",
     "send; while working, steer": "发送；工作时引导",
     "stopped": "已停止",
     "the 7 days before": "前 7 天",
@@ -1631,6 +1638,9 @@
 
   // Match preformatted UI labels only. New dynamic labels should use tr(key, ...values) directly.
   const patterns = [
+    [/^(⌘Enter|Ctrl\+Enter) queues · Enter new line · Esc stops$/, "$1 queues · Enter new line · Esc stops"],
+    [/^(⌘Enter|Ctrl\+Enter) sends · Enter new line$/, "$1 sends · Enter new line"],
+    [/^Send \((⌘Enter|Ctrl\+Enter)\)$/, "Send ($1)"],
     [/^Enter sends · (⌘|Ctrl\+)Enter queues · Shift\+Enter new line$/,
       "Enter sends · $1Enter queues · Shift+Enter new line"],
     [/^(\d+) of (\d+)$/, "$1 of $2"],

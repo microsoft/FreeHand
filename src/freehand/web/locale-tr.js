@@ -1876,4 +1876,12 @@ export default {
   "Remove worktree?": "Çalışma ağacı kaldırılsın mı?",
   "Remove skill?": "Beceri kaldırılsın mı?",
   "restored": "Geri yüklendi",
+  "$1 queues · Enter new line · Esc stops": "$1 sıraya alır · Enter yeni satır açar · Esc durdurur",
+  "$1 sends · Enter new line": "$1 gönderir · Enter yeni satır açar",
+  "Enter inserts a new line instead of sending the draft.": "Enter taslağı göndermek yerine yeni bir satır ekler.",
+  "Require $1 to send": "Göndermek için $1 gereksin",
+  "Send ($1)": "Gönder ($1)",
+  "Steer": "Yönlendir",
+  "send; while working, queue until the current turn finishes":
+    "gönder; model çalışırken mevcut tur bitene kadar sıraya al",
 };

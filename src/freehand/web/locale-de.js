@@ -1921,4 +1921,13 @@ export default {
   "Remove worktree?": "Worktree entfernen?",
   "Remove skill?": "Skill entfernen?",
   "restored": "Wiederhergestellt",
+  "$1 queues · Enter new line · Esc stops": "$1 stellt in die Warteschlange · Enter für neue Zeile · Esc stoppt",
+  "$1 sends · Enter new line": "$1 sendet · Enter für neue Zeile",
+  "Enter inserts a new line instead of sending the draft.":
+    "Enter fügt eine neue Zeile ein, statt den Entwurf zu senden.",
+  "Require $1 to send": "$1 zum Senden erforderlich",
+  "Send ($1)": "Senden ($1)",
+  "Steer": "Lenken",
+  "send; while working, queue until the current turn finishes":
+    "senden; während der Arbeit bis zum Ende des aktuellen Durchgangs in die Warteschlange stellen",
 };

@@ -1884,4 +1884,12 @@ export default {
   "Remove worktree?": "Удалить рабочее дерево?",
   "Remove skill?": "Удалить навык?",
   "restored": "Восстановлено",
+  "$1 queues · Enter new line · Esc stops": "$1 добавляет в очередь · Enter — новая строка · Esc останавливает",
+  "$1 sends · Enter new line": "$1 отправляет · Enter — новая строка",
+  "Enter inserts a new line instead of sending the draft.": "Enter вставляет новую строку вместо отправки черновика.",
+  "Require $1 to send": "Требовать $1 для отправки",
+  "Send ($1)": "Отправить ($1)",
+  "Steer": "Направить",
+  "send; while working, queue until the current turn finishes":
+    "отправить; пока модель работает, поставить в очередь до конца текущего хода",
 };

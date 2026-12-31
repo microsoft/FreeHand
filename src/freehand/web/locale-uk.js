@@ -1889,4 +1889,12 @@ export default {
   "Remove worktree?": "Видалити робоче дерево?",
   "Remove skill?": "Видалити навичку?",
   "restored": "Відновлено",
+  "$1 queues · Enter new line · Esc stops": "$1 додає до черги · Enter вставляє новий рядок · Esc зупиняє",
+  "$1 sends · Enter new line": "$1 надсилає · Enter вставляє новий рядок",
+  "Enter inserts a new line instead of sending the draft.": "Enter вставляє новий рядок замість надсилання чернетки.",
+  "Require $1 to send": "Вимагати $1 для надсилання",
+  "Send ($1)": "Надіслати ($1)",
+  "Steer": "Спрямувати",
+  "send; while working, queue until the current turn finishes":
+    "надіслати; поки модель працює, додати до черги до кінця поточного ходу",
 };
