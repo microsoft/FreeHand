@@ -104,6 +104,9 @@ function harness(first, installed = false, profile = ["state.json"]) {
       assert.equal(route, "/api/workbench/state", "automatic replacement must use ensure, not force a shutdown");
       h.events.push("replay");
       h.saved = JSON.parse(options.body).changes;
+      if (h.refuses?.(h.saved)) return { ok: false, status: 400, json: async () => ({ error: 'Draft rejected' }) };
+      if (h.saves) h.saves.push(h.saved);
+      if (h.rejected) return { ok: false, status: h.rejected, json: async () => ({ error: 'Draft rejected' }) };
       return { ok: true, json: async () => ({}) };
     },
     require(name) {
@@ -115,8 +118,7 @@ function harness(first, installed = false, profile = ["state.json"]) {
           assert.equal(window, h.window);
           h.menu = Array.from(items, item => item.role ? [item.role, item.enabled !== false] : item.type);
         } }) },
-        dialog: { showMessageBox: async (...args) => {
-          const options = args.length > 1 ? args[1] : args[0];
+        dialog: { showMessageBox: async (owner, options = owner) => {
           h.notices.push(options.message);
           return { response: 0 };
         } },
@@ -174,7 +176,11 @@ function harness(first, installed = false, profile = ["state.json"]) {
         },
       };
       if (name === "./recovery") return {
+        ...require("../desktop/recovery"),
+        fits: body => !h.serviceMax || JSON.stringify(body).length <= h.serviceMax,
         read: () => h.recovery, ack: () => { h.recovery = {}; },
+        // As read back from the file: deepEqual() tells objects of the app's own context apart from these.
+        preserve: (_, changes) => { h.backup = JSON.parse(JSON.stringify(changes)); return 'backup.json'; },
       };
       if (name === "node:child_process") return { spawn(bin, args, options) {
         assert.equal(bin, "/fake/freehand");
@@ -247,6 +253,49 @@ async function stagedDesktop(options = {}) {
 }
 
 async function restartChecks() {
+  {
+    const h = harness({ url: NEW });
+    h.recovery = { 'freehand.draftImages': { s1: [{ data: 'YWJj', url: 'data:image/png;base64,YWJj' }] } };
+    await h.launch();
+    assert.deepEqual(h.saved, { 'freehand.draftImages': { s1: [{ data: 'YWJj' }] } });
+    assert.deepEqual(h.loads, [NEW + '#session/s1']);
+    assert.deepEqual(h.recovery, {});
+  }
+  // Refused or too large to send at all: only the oversized draft leaves the app.
+  for (const oversized of ['refused', 'unsent']) {
+    const h = harness({ url: NEW });
+    const big = { s1: [{ data: 'x'.repeat(500) }] };
+    h.recovery = { 'freehand.draftImages': { ...big, s2: [{ data: 'YWJj' }] }, 'freehand.drafts': { s1: 'keep' } };
+    h.saves = [];
+    if (oversized === 'unsent') h.serviceMax = 400;
+    else h.refuses = changes => Boolean(changes['freehand.draftImages']?.s1);
+    await h.launch();
+    assert.deepEqual(h.saves, [{ 'freehand.drafts': { s1: 'keep' } },
+      { 'freehand.draftImages': { s2: [{ data: 'YWJj' }] } }]);
+    assert.deepEqual(h.backup, { 'freehand.draftImages': big });
+    assert.equal(h.notices.length, 1);
+    assert.deepEqual(h.loads, [NEW + '#session/s1']);
+  }
+  for (const status of [400, 413]) {
+    const h = harness({ url: NEW });
+    const pending = { 'freehand.drafts': { s1: 'keep this' } };
+    h.recovery = pending;
+    h.rejected = status;
+    await h.launch();
+    assert.deepEqual(h.loads, [NEW + '#session/s1']);
+    assert.deepEqual(h.backup, pending);
+    assert.deepEqual(h.recovery, {});
+    assert.equal(h.notices.length, 1);
+  }
+  {
+    const h = harness({ url: NEW });
+    await h.launch();
+    h.rejected = 503;
+    h.outputs.push({ url: OLD });
+    await assert.rejects(h.restart(), /Draft rejected/);
+    assert.ok(h.recovery['freehand.drafts']);
+    assert.equal(h.backup, undefined);
+  }
   for (const platform of ['win32', 'linux']) {
     const profile = platform === 'linux' ? [] : 'ENOENT';
     const h = await stagedDesktop({ profile, platform, focused: true });

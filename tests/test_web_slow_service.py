@@ -84,6 +84,25 @@ def test_a_refresh_waiting_for_one_project_follows_the_next_choice_too(page, tmp
     assert page.eval("view.cwd") == target
 
 
+def test_editing_a_reloaded_image_draft_does_not_store_a_second_copy_of_the_pixels(page):
+    def attach(name, count):
+        page.eval("document.createElement('canvas').toBlob(blob => "
+                  f"attach([new File([blob], '{name}.png', {{type:'image/png'}})]))")
+        page.wait_for(f"view.images.length === {count} && !pendingAttachments().length")
+        assert page.eval("saveDrafts(); freehandStorage.flush()")
+
+    attach('first', 1)
+    key = page.eval("draftKey()")
+    page.eval("window.beforeReload = true")
+    page.call("Page.reload")
+    page.wait_for("!window.beforeReload && document.querySelector('#thumbs img')?.naturalWidth > 0")
+    attach('second', 2)
+    saved = json.loads(workbench_state.read()['freehand.draftImages'])[key]
+    assert [image['name'] for image in saved] == ['first.png', 'second.png']
+    assert all(image['data'] and 'url' not in image for image in saved)
+    assert page.eval("view.images.every(image => Boolean(image.url))")
+
+
 @pytest.mark.parametrize("stage, existing", [
     ("creating", False), ("sending", False), ("accepted", False), ("sending", True), ("accepted", True),
 ])
@@ -562,6 +581,45 @@ def test_a_late_project_cannot_take_over_a_newer_draft(page, tmp_path, other, vi
     page.wait_for("!loadOverview.waiting.size && !view.opening")
     assert page.eval("[draftKey(), input.value]") == [key, "Home draft"]
     assert page.eval(f"drafts[{json.dumps('new:' + other)}]") == "Away draft"
+
+
+@pytest.mark.parametrize("stage", ["preview", "confirmation", "result"])
+def test_undo_stays_with_the_chat_that_requested_it(page, stage):
+    first, other = timeline.long_session(1), timeline.long_session(1)
+    page.eval(f"openSession('{first}')")
+    page.eval("""
+        window.originalApi = api;
+        window.posts = [];
+        const original = view.state;
+        api = async (path, body, signal) => {
+          if (path.endsWith('/changes') && !window.preview) {
+            return new Promise(resolve => window.preview = () => resolve({
+              files: [{status: 'A', path: 'first.txt'}], label: 'First change'
+            }));
+          }
+          if (path.endsWith('/undo')) {
+            posts.push(path);
+            return new Promise(resolve => window.result = () => resolve({state: original, files: [{}]}));
+          }
+          return originalApi(path, body, signal);
+        };
+        window.pendingUndo = undo().then(() => window.finishedUndo = true);
+        void 0;
+    """)
+    if stage != "preview":
+        page.eval("preview()")
+        page.wait_for("dialog.open && dialog.textContent.includes('first.txt')")
+    confirm = "dialog.querySelector('.row button:last-child').click()"
+    if stage == "result":
+        page.eval(confirm)
+        page.wait_for("Boolean(window.result)")
+    page.eval(f"openSession('{other}')")
+    page.eval({"preview": "preview()", "confirmation": confirm, "result": "result()"}[stage])
+    page.wait_for("window.finishedUndo || dialog.open || Boolean(window.result)")
+    assert not page.eval("dialog.open")
+    assert page.eval("posts") == ([f"/api/sessions/{first}/undo"] if stage == "result" else [])
+    assert page.eval("pendingUndo")
+    assert page.eval("view.state.id") == other
 
 
 def test_late_effort_response_does_not_replace_the_active_turn_in_another_chat(page):

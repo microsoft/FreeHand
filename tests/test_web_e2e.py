@@ -90,9 +90,9 @@ class CDPPage:
     def _wait_ws_url(self) -> str:
         # Chrome writes DevToolsActivePort inside user-data-dir once listening.
         port_file = Path(self.user_dir) / "DevToolsActivePort"
-        deadline = time.time() + 30.0
+        deadline = time.monotonic() + 30.0
         port = 0
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             if port_file.is_file():
                 try:
                     lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -162,8 +162,8 @@ class CDPPage:
         return (res.get("result") or {}).get("value")
 
     def wait_for(self, expr: str, timeout: float = 15.0) -> Any:
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             try:
                 val = self.eval(expr)
             except RuntimeError as exc:

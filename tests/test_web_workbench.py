@@ -191,6 +191,67 @@ def test_more_terminals_than_fit_keep_the_one_in_use_in_sight_and_show_no_scroll
     assert not chrome_page.exceptions
 
 
+def test_terminal_fits_once_when_scrollbars_take_up_room(client, chrome_page):
+    page = chrome_page
+    start(page, client, create(client))
+    page.set_viewport(1400, 900)
+    # Windows scrollbars take room from the text; styling them gives every system in CI the same 17 px ones.
+    # The page's CSP refuses an inline <style>, so the rule goes in as a constructed sheet.
+    page.eval("""(() => {
+        const bars = new CSSStyleSheet();
+        bars.replaceSync('.terminal-screen::-webkit-scrollbar { width: 17px; height: 17px; }');
+        document.adoptedStyleSheets.push(bars);
+        window.testErrors = []; window.testFits = [];
+        addEventListener('error', event => testErrors.push(event.message));
+        const send = window.fetch;
+        window.fetch = (url, options) => {
+            const body = typeof options?.body === 'string' ? JSON.parse(options.body) : {};
+            if (body.action === 'resize') testFits.push([body.cols, body.rows]);
+            return send(url, options);
+        };
+        window.testSettle = async () => { for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame); };
+    })()""")
+    page.eval("freehandWorkbench.open('terminal')")
+    page.wait_for("Boolean(document.querySelector('.term-tab')) && !$('termdock').hidden")
+    wait_until(lambda: client.hub.workbench.terminals, what="a terminal")
+    term = next(iter(client.hub.workbench.terminals.values()))
+
+    # A width that whole columns fill exactly leaves no slack for the first vertical scrollbar.
+    page.eval("""(async () => {
+        const screen = document.querySelector('.terminal-screen'), probe = el('div', '', 'W'.repeat(10));
+        probe.style.cssText = 'position:absolute;visibility:hidden;width:max-content';
+        screen.append(probe);
+        const cell = probe.getBoundingClientRect().width / 10;
+        probe.remove();
+        $('termdock').style.width = `${Math.ceil(20 + 60 * cell)}px`;
+        await testSettle();
+        testErrors.length = testFits.length = 0;
+    })()""")
+    assert page.eval("(s => s.scrollHeight <= s.clientHeight)(document.querySelector('.terminal-screen'))")
+    term.write("printf 'row-%s\\n' " + " ".join(map(str, range(60))) + "\n")
+    page.wait_for("[...document.querySelectorAll('.terminal-screen > div')]"
+                  ".some(row => row.textContent.trim() === 'row-59')")
+    page.eval("testSettle()")
+    assert page.eval("""(s => ({scrolls: s.scrollHeight > s.clientHeight, bar: s.offsetWidth - s.clientWidth,
+        wide: s.scrollWidth > s.clientWidth}))(document.querySelector('.terminal-screen'))""") == {
+            "scrolls": True, "bar": 17, "wide": False}
+    assert page.eval("[testErrors, testFits]") == [[], []]
+
+    # A window made narrower is fitted once, not first to the room left by a passing horizontal scrollbar.
+    page.eval("$('termdock').style.width = ''; testSettle()")
+    refitted = []
+    for width in range(1380, 1180, -20):
+        page.eval("testFits.length = 0")
+        page.set_viewport(width, 900)
+        page.eval("testSettle()")
+        fits = page.eval("testFits")
+        if len(fits) != 1:
+            refitted.append((width, fits))
+    assert refitted == []
+    assert page.eval("testErrors") == []
+    assert not page.exceptions
+
+
 def test_terminal_does_not_send_model_messages_and_appearance_survives_reload(client, chrome_page):
     sid = create(client)
     start(chrome_page, client, sid)

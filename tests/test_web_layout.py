@@ -98,6 +98,107 @@ def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, c
     assert not page.exceptions
 
 
+def open_review_queue(page, client, count):
+    from test_no_project import record
+
+    ids = [wb.create(client, True) for _ in range(count)]
+    for i, sid in enumerate(ids):
+        c = client.hub.controller(sid)
+        title = f"Check report {i}"
+        record(c.dir, title)
+        c.agent.journal("user", text=title)
+        c.agent.journal("assistant", text=f"Result for {sid}")
+        c.emit({"type": "turn_end", "status": "replied"})
+        c.mine()
+    start(page, client, wb.create(client, True))
+    page.set_viewport(1100, 800)
+    page.eval(f"for (const id of {json.dumps(ids)}) unmarkSeen(id, MANUAL_UNREAD); drawSessions()")
+    click_control(page, "#inbox")
+    page.wait_for("document.querySelector('.act-tabs .on')?.dataset.filter === 'unread' && "
+                  f"document.querySelectorAll('.act-card').length === {count}")
+
+
+@pytest.mark.parametrize("count, index", [(3, 0), (16, 6)])
+def test_activity_keeps_the_review_queue_beside_consecutive_conversations(client, chrome_page, count, index):
+    page = chrome_page
+    open_review_queue(page, client, count)
+    cards = "[...document.querySelectorAll('.act-card:not(.leaving)')].map(c => c.dataset.id)"
+    remaining = page.eval(cards)
+    page.eval(f"document.querySelectorAll('.act-card')[{index}].scrollIntoView({{block: 'center'}})")
+    position = page.eval("$('drawer-body').scrollTop")
+    if index:
+        assert position > 0
+    for _ in range(3):
+        sid = remaining.pop(index)
+        click_control(page, f'.act-card[data-id="{sid}"]')
+        page.wait_for(f"view.session === {sid!r} && log.textContent.includes('Result for {sid}')")
+        assert page.eval("$('drawer').checkVisibility() && $('side').inert")
+        assert page.eval("document.querySelector('.act-tabs .on').dataset.filter") == "unread"
+        assert page.eval(cards) == remaining
+        page.wait_for("!document.querySelector('.act-card.leaving')")
+        assert page.eval("$('drawer-body').scrollTop") == position
+    assert not page.exceptions
+
+
+def test_activity_closes_when_it_covers_the_opened_conversation(client, chrome_page):
+    page = chrome_page
+    open_review_queue(page, client, 1)
+    page.set_viewport(390, 844)
+    sid = page.eval("document.querySelector('.act-card').dataset.id")
+    click_control(page, ".act-card")
+    page.wait_for(f"view.session === {sid!r}")
+    assert page.eval("$('drawer').hidden && !view.drawer")
+    assert not page.exceptions
+
+
+def test_activity_does_not_keep_files_opened_while_a_conversation_loads(client, chrome_page):
+    page = chrome_page
+    open_review_queue(page, client, 1)
+    sid = page.eval("document.querySelector('.act-card').dataset.id")
+    page.eval("const readApi = api; api = async (path, ...args) => { const data = await readApi(path, ...args); "
+              "if (path.endsWith('?history=recent')) await new Promise(resolve => window.releaseRead = resolve); "
+              "return data; }")
+    click_control(page, ".act-card")
+    page.wait_for("typeof releaseRead === 'function'")
+    page.eval("freehandWorkbench.open('files')")
+    assert page.eval("document.querySelector('.workbench[data-section=files]').checkVisibility()")
+    page.eval("api = readApi; releaseRead()")
+    page.wait_for(f"view.session === {sid!r} && log.textContent.includes('Result for {sid}')")
+    assert page.eval("$('drawer').hidden && !view.drawer")
+    assert not page.exceptions
+
+
+@pytest.mark.parametrize("width", [1100, 390])
+def test_activity_cards_work_without_check_visibility(client, chrome_page, width):
+    page = chrome_page
+    open_review_queue(page, client, 1)
+    page.set_viewport(width, 844)
+    sid = page.eval("document.querySelector('.act-card').dataset.id")
+    assert page.eval("delete Element.prototype.checkVisibility")
+    click_control(page, ".act-card")
+    page.wait_for(f"view.session === {sid!r} && log.textContent.includes('Result for {sid}')")
+    assert page.eval("$('drawer').hidden") == (width == 390)
+    assert not page.exceptions
+
+
+def test_switching_conversations_closes_files_git_and_previews(client, chrome_page):
+    page = chrome_page
+    first, second = wb.create(client), wb.create(client)
+    (client.hub.cwd / "notes.txt").write_text("Notes")
+    start(page, client, first)
+    page.set_viewport(1100, 800)
+    for panel, target in (("files", second), ("git", first), ("preview", second)):
+        page.eval(f"freehandWorkbench.open({panel!r})")
+        assert page.eval(f"document.querySelector('.workbench[data-section={panel}]').checkVisibility()")
+        assert page.eval(f"openSession({target!r})")
+        assert page.eval("$('drawer').hidden && !view.drawer"), panel
+    page.eval("previewFile(view.session, 'notes.txt')")
+    page.wait_for("view.drawer === 'files' && $('drawer-body').textContent.includes('Notes')")
+    assert page.eval(f"openSession({first!r})")
+    assert page.eval("$('drawer').hidden && !view.drawer")
+    assert not page.exceptions
+
+
 def test_menu_triggers_toggle_with_real_pointer_and_keyboard_events(client, chrome_page):
     sid = wb.create(client)
     start(chrome_page, client, sid)

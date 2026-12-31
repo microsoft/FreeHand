@@ -13,6 +13,24 @@ from freehand import session, workbench_state
 page = timeline.page
 
 
+def test_new_session_carries_the_text_and_image_draft_and_calls_on_open_once(page, tmp_path):
+    session.set_trust(tmp_path, True)
+    page.eval("""
+        const originalDraft = draftKey(), openedIds = [];
+        const imageURL = document.createElement('canvas').toDataURL();
+        view.images = [{name: 'draft.png', url: imageURL, data: imageURL.split(',')[1]}];
+        setInput('Unsent draft'); grow();
+    """)
+    assert page.eval("!view.session && hasDraft(originalDraft)")
+    assert page.eval("ensureSession(id => openedIds.push(id))")
+    sid = page.eval("view.session")
+    assert sid and page.eval("openedIds") == [sid]
+    assert page.eval("input.value") == "Unsent draft"
+    assert page.eval("view.images.length === 1 && view.images[0].url === imageURL")
+    assert page.eval("drafts[view.session] === input.value && draftImages[view.session][0].url === imageURL")
+    assert not page.eval("hasDraft(originalDraft)")
+
+
 @pytest.mark.parametrize("reload_before_save", [False, True])
 def test_editing_the_oldest_draft_keeps_it_when_the_next_draft_is_saved(page, reload_before_save):
     first = page.eval("draftKey()")

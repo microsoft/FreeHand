@@ -1015,7 +1015,7 @@
         const actions = el("div", "act-actions");
         main.append(title, sub, now);
         card.append(dot, main, side, actions);
-        const go = () => openSession(s.id);
+        const go = () => openSession(s.id, { activityPanel: body });
         card.addEventListener("click", (event) => { if (!event.target.closest("button")) go(); });
         card.addEventListener("keydown", (event) => {
           if (event.key === "Enter" && event.target === card) { event.preventDefault(); go(); }

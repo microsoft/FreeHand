@@ -22,6 +22,7 @@ Standard library only, except the Anthropic provider, which imports the official
 from __future__ import annotations
 
 import base64
+import contextlib
 import copy
 import hashlib
 import json
@@ -83,6 +84,43 @@ class StreamStalled(TimeoutError):
     """The connection stayed alive on keep-alives, but no part of the reply came within the idle limit."""
 
 
+class UnreadableReply(ValueError):
+    """The service answered, but not in the shape its protocol gives a reply."""
+
+
+# What reading a field raises when a value has another type than the protocol's.
+_SHAPE_ERRORS = (AttributeError, TypeError, KeyError, IndexError)
+
+
+@contextlib.contextmanager
+def _reading(protocol: str) -> Iterator[None]:
+    """Custom services can send any JSON. What cannot be read as a reply is their fault to name, not a crash."""
+    try:
+        yield
+    except _SHAPE_ERRORS as exc:
+        raise _unreadable(protocol, exc) from exc
+
+
+def _unreadable(protocol: str, exc: Exception) -> UnreadableReply:
+    return UnreadableReply(f"it is not in the {protocol} format ({type(exc).__name__}: {exc})")
+
+
+def as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def count(value: Any) -> int:
+    """A token count. One that is missing or not a number is no reason to lose the answer it came with."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _error_dict(error: Any) -> dict[str, Any]:
+    return error if isinstance(error, dict) else {"message": str(error)} if error else {}
+
+
 def iter_sse(lines: Any) -> Iterator[tuple[str | None, str]]:
     """(event, data) pairs from a server-sent-events byte stream."""
     event: str | None = None
@@ -119,16 +157,33 @@ class _ResponseItems:
         self.items[position, index is not None] = event["item"]
 
     def finish(self, event: dict[str, Any]) -> dict[str, Any]:
-        final = dict(event.get("response") or {})
+        response = event.get("response") or {}
+        if not isinstance(response, dict):
+            raise _unreadable(RESPONSES, TypeError("the response is not an object"))
+        final = dict(response)
         if self.items:
             final["output"] = [self.items[key] for key in sorted(self.items, key=lambda k: k[0])]
-        return final
+        return _check_output(final)
+
+
+def _check_output(response: dict[str, Any]) -> dict[str, Any]:
+    """Kept output goes back with every later request, so what the next one could not send is refused here."""
+    with _reading(RESPONSES):
+        for item in response.get("output") or []:
+            if item.get("type") == "message" and not all(isinstance(part, dict) for part in item.get("content") or []):
+                raise TypeError("message content is not a list of objects")
+    return response
 
 
 def read_stream(lines: Any, listener: Callable[[str, dict[str, Any]], Any] | None = None) -> dict[str, Any]:
     """Assemble a streamed Responses API call into the response object a non-streamed call returns.
     Output items come from `response.output_item.done` (complete items, including encrypted reasoning); the final
     `response.completed` (or `response.incomplete`) supplies status and usage. Anything else is a failure."""
+    with _reading(RESPONSES):
+        return _read_responses(lines, listener)
+
+
+def _read_responses(lines: Any, listener: Callable[[str, dict[str, Any]], Any] | None) -> dict[str, Any]:
     items = _ResponseItems()
     for event, data in iter_sse(lines):
         if data.strip() == "[DONE]":
@@ -136,6 +191,8 @@ def read_stream(lines: Any, listener: Callable[[str, dict[str, Any]], Any] | Non
         try:
             d = json.loads(data)
         except json.JSONDecodeError:
+            continue
+        if not isinstance(d, dict):         # e.g. a gateway's `null` keep-alive
             continue
         kind = d.get("type") or event or ""
         if listener:
@@ -145,10 +202,10 @@ def read_stream(lines: Any, listener: Callable[[str, dict[str, Any]], Any] | Non
         elif kind in ("response.completed", "response.incomplete"):
             return items.finish(d)
         elif kind == "response.failed":
-            err = (d.get("response") or {}).get("error") or {}
+            err = _error_dict(as_dict(d.get("response")).get("error"))
             raise StreamFailure(err.get("code"), json.dumps({"error": err}))
         elif kind == "error":
-            raise StreamFailure(d.get("code") or (d.get("error") or {}).get("code"), data)
+            raise StreamFailure(d.get("code") or as_dict(d.get("error")).get("code"), data)
     raise StreamInterrupted("the stream ended before response.completed")
 
 
@@ -420,8 +477,8 @@ class Responses:
         out = _post(agent, url, headers, body, lambda resp: read_stream(resp, agent._on_stream))
         # read_stream returns only a completed or incomplete response; a service that ignored "stream" (or a JSON
         # route) answers with one object, which must be one too.
-        return check_json_reply(out, lambda d: d.get("status") in ("completed", "incomplete")
-                                and isinstance(d.get("output", []), list))
+        return _check_output(check_json_reply(out, lambda d: d.get("status") in ("completed", "incomplete")
+                                              and isinstance(d.get("output", []), list)))
 
 
     def steerable(self, agent: Any) -> bool:
@@ -530,10 +587,10 @@ class Responses:
                             last, streaming = final, False
                             ended = True
                         elif kind == "response.failed":
-                            err = (d.get("response") or {}).get("error") or {}
+                            err = _error_dict(as_dict(d.get("response")).get("error"))
                             raise StreamFailure(err.get("code"), json.dumps({"error": err}))
                         elif kind == "error":
-                            raise StreamFailure(d.get("code") or (d.get("error") or {}).get("code"), json.dumps(d))
+                            raise StreamFailure(d.get("code") or as_dict(d.get("error")).get("code"), json.dumps(d))
                     if not streaming and (ended or kind.startswith("response.steer.")):
                         with lock:
                             calls = any(it.get("type") == "function_call" for it in last.get("output") or [])
@@ -1232,9 +1289,11 @@ class Chat:
         if isinstance(out, dict) and "output" in out and "usage" in out:   # assembled by read_stream
             return out
         # A service that ignored "stream" answers with one JSON response, which must be a finished one.
-        reply = check_json_reply(out, lambda d: bool(d.get("choices")) and isinstance(
-            (d["choices"][0] or {}).get("message"), dict) and (d["choices"][0] or {}).get("finish_reason") is not None)
-        return self.from_json(reply, used_ids=_chat_used_call_ids(agent))
+        with _reading(self.name):
+            reply = check_json_reply(out, lambda d: bool(d.get("choices")) and isinstance(
+                (d["choices"][0] or {}).get("message"), dict)
+                and (d["choices"][0] or {}).get("finish_reason") is not None)
+            return self.from_json(reply, used_ids=_chat_used_call_ids(agent))
 
     def from_json(self, data: dict[str, Any], used_ids: set[str] | None = None) -> dict[str, Any]:
         choice = (data.get("choices") or [{}])[0]
@@ -1246,7 +1305,7 @@ class Chat:
             out["reasoning_content"] = msg.get("reasoning_content") or msg.get("reasoning")
         if msg.get("reasoning_details"):
             out["reasoning_details"] = msg["reasoning_details"]
-        return {"output": out, "usage": self.usage(data.get("usage") or {}), "model": data.get("model"),
+        return {"output": out, "usage": self.usage(as_dict(data.get("usage"))), "model": data.get("model"),
                 "status": "incomplete" if choice.get("finish_reason") == "length" else "completed",
                 "refusal": {"type": "refusal"} if msg.get("refusal") or choice.get("finish_reason") == "content_filter"
                 else None,
@@ -1254,15 +1313,15 @@ class Chat:
 
     @staticmethod
     def usage(u: dict[str, Any]) -> dict[str, Any]:
-        details = u.get("prompt_tokens_details") or {}
-        cached = int(details.get("cached_tokens") or u.get("prompt_cache_hit_tokens") or 0)
-        written = int(details.get("cache_write_tokens") or 0)
+        details = as_dict(u.get("prompt_tokens_details"))
+        cached = count(details.get("cached_tokens") or u.get("prompt_cache_hit_tokens"))
+        written = count(details.get("cache_write_tokens"))
         out: dict[str, Any] = {
-            "input_tokens": int(u.get("prompt_tokens") or 0),
+            "input_tokens": count(u.get("prompt_tokens")),
             "input_tokens_details": {"cached_tokens": cached, "cache_write_tokens": written},
-            "output_tokens": int(u.get("completion_tokens") or 0),
-            "output_tokens_details": {"reasoning_tokens": int(
-                (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)},
+            "output_tokens": count(u.get("completion_tokens")),
+            "output_tokens_details": {
+                "reasoning_tokens": count(as_dict(u.get("completion_tokens_details")).get("reasoning_tokens"))},
         }
         cost = u.get("cost")
         if isinstance(cost, (int, float)):
@@ -1276,6 +1335,10 @@ class Chat:
         return out
 
     def read_stream(self, lines: Any, agent: Any) -> dict[str, Any]:
+        with _reading(self.name):
+            return self._read_stream(lines, agent)
+
+    def _read_stream(self, lines: Any, agent: Any) -> dict[str, Any]:
         content, reasoning, model, finish = "", "", None, None
         reasoning_details: list[dict[str, Any]] = []
         calls = _ChatCallAssembler()
@@ -1291,13 +1354,16 @@ class Chat:
                 chunk = json.loads(data)
             except json.JSONDecodeError:
                 continue
+            if not isinstance(chunk, dict):     # e.g. a gateway's `null` keep-alive
+                continue
             if chunk.get("error"):
                 err = chunk["error"] if isinstance(chunk["error"], dict) else {"message": str(chunk["error"])}
                 raise StreamFailure(err.get("code") or err.get("type"), json.dumps({"error": err}))
             model = chunk.get("model") or model
-            if chunk.get("usage"):
-                usage = chunk["usage"]
+            usage = as_dict(chunk.get("usage")) or usage
             for choice in chunk.get("choices") or []:
+                if choice is None:
+                    continue
                 delta = choice.get("delta") or {}
                 refused = refused or bool(delta.get("refusal"))
                 if delta.get("reasoning_details"):
@@ -1404,6 +1470,31 @@ def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout:
         return anthropic.AnthropicVertex(access_token=api_key, project_id=vertex["project"],
                                          region=vertex["location"], **{**kwargs, "base_url": vertex["root"]})
     return anthropic.Anthropic(api_key=api_key, **kwargs)
+
+
+class _UsageFilled:
+    """The SDK's event stream with the token usage that some gateways leave out put in as zero: the SDK reads it
+    without checking, so the whole answer would be lost for its token count."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def __iter__(self) -> Iterator[Any]:
+        import anthropic
+        from anthropic.types.beta import BetaMessageDeltaUsage, BetaUsage
+        started = 0
+        for event in self._inner:
+            kind = getattr(event, "type", "")
+            if kind == "message_start" and event.message is not None:
+                if not isinstance(event.message.usage, anthropic.BaseModel):
+                    event.message.usage = BetaUsage.construct(input_tokens=0, output_tokens=0)
+                started = event.message.usage.output_tokens
+            elif kind == "message_delta" and not isinstance(event.usage, anthropic.BaseModel):
+                event.usage = BetaMessageDeltaUsage.construct(output_tokens=started)
+            yield event
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
 
 
 class Anthropic:
@@ -1699,6 +1790,8 @@ class Anthropic:
                 with client.beta.messages.stream(**wire) as stream:
                     agent._response_started = True
                     agent._resp = stream
+                    if hasattr(stream, "_raw_stream"):      # private to the SDK; without it only the filling is lost
+                        stream._raw_stream = _UsageFilled(stream._raw_stream)
                     try:
                         kinds: dict[int, str] = {}
                         # The SDK drops ping events and SSE comments, so only reply events reach this loop.
@@ -1707,14 +1800,24 @@ class Anthropic:
                                 watch.data()
                                 self.relay(agent, event, kinds)
                             watch.ended()
-                        msg = stream.get_final_message()
+                        try:
+                            msg = stream.get_final_message()
+                        except AssertionError:
+                            # The SDK asserts a non-None snapshot, which is only created on message_start; an empty
+                            # stream (0 events before EOF) is the same cut stream the no-stop_reason check retries.
+                            agent._check_cancel()
+                            raise StreamInterrupted("the stream ended before message_stop (no message)") from None
                     finally:
                         agent._resp = None
         except anthropic.APIStatusError as exc:
             if 300 <= exc.status_code < 400:
                 raise HTTPStatusError(exc.status_code, _REDIRECT_ERROR) from None
             body = json.dumps(exc.body) if isinstance(exc.body, (dict, list)) else str(exc.body or exc.message)
-            raise HTTPStatusError(exc.status_code, body, _retry_after(getattr(exc.response, "headers", None))) from None
+            retry_after = _retry_after(getattr(exc.response, "headers", None))
+            if exc.status_code == 200:
+                # An `error` event after the stream began: the 200 only says that the request was accepted.
+                raise StreamFailure(_auth.error_code(body), body, retry_after) from None
+            raise HTTPStatusError(exc.status_code, body, retry_after) from None
         except anthropic.APITimeoutError:
             agent._check_cancel()
             raise TimeoutError("the Anthropic API timed out") from None
@@ -1727,6 +1830,10 @@ class Anthropic:
             # Once the SDK has returned the stream, its reads can fail without an APIConnectionError wrapper.
             if isinstance(exc, (httpx2.ReadError, httpx2.ReadTimeout, httpx2.RemoteProtocolError)):
                 raise StreamInterrupted(f"{type(exc).__name__}: {exc}") from None
+            # The SDK reads events unchecked, and raises RuntimeError for one that comes before message_start.
+            if agent._response_started and isinstance(exc, (*_SHAPE_ERRORS, RuntimeError)) and not isinstance(
+                    exc, httpx2.StreamError):
+                raise _unreadable(self.name, exc) from exc
             raise
         finally:
             try:
@@ -1761,11 +1868,11 @@ class Anthropic:
 
     @staticmethod
     def usage(data: dict[str, Any]) -> dict[str, Any]:
-        u = data.get("usage") or {}
-        read, written = int(u.get("cache_read_input_tokens") or 0), int(u.get("cache_creation_input_tokens") or 0)
-        return {"input_tokens": int(u.get("input_tokens") or 0) + read + written,
+        u = as_dict(data.get("usage"))
+        read, written = count(u.get("cache_read_input_tokens")), count(u.get("cache_creation_input_tokens"))
+        return {"input_tokens": count(u.get("input_tokens")) + read + written,
                 "input_tokens_details": {"cached_tokens": read, "cache_write_tokens": written},
-                "output_tokens": int(u.get("output_tokens") or 0), "output_tokens_details": {"reasoning_tokens": 0}}
+                "output_tokens": count(u.get("output_tokens")), "output_tokens_details": {"reasoning_tokens": 0}}
 
     def keepalive(self, agent: Any, token: str, wire: dict[str, Any], tracker: _SocketTracker) -> dict[str, Any]:
         # The zero-output Messages API is non-streaming. Never fall back to generating a reply.

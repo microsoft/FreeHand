@@ -4637,14 +4637,14 @@ let pendingSendDraft = null;
 let draftReady = false;
 const draftsToRefresh = new Set();
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
-// The same for attachments. Their lists change in place, and a file's preview is added to it later, so what tells is a
-// copy of them as this tab last loaded or saved them.
+// Preview URLs are local to the page. After a reload a data URL would store the entire image twice.
+const storedAttachment = ({ url, ...item }) => item;
 const copyAttachments = (all) => Object.fromEntries(
-  Object.entries(all).map(([key, list]) => [key, list.map((item) => ({ ...item }))]));
+  Object.entries(all).map(([key, list]) => [key, list.map(storedAttachment)]));
 const attachmentsSaved = { "freehand.draftImages": copyAttachments(draftImages),
                            "freehand.draftFiles": copyAttachments(draftFiles) };
 const sameAttachments = (a = [], b = []) => a.length === b.length
-  && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => item[k] === b[i][k]));
+  && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => k === "url" || item[k] === b[i][k]));
 function saveAttachments(name, all, accepted) {
   const before = attachmentsSaved[name], now = copyAttachments(all);
   const changed = Object.keys({ ...before, ...now }).filter((key) => !sameAttachments(before[key], now[key]));
@@ -4760,7 +4760,7 @@ function applyAttachments(name, key, list) {
   if (list?.length) {
     if (all === draftImages) restoreImageURLs(list);
     all[key] = list;
-    saved[key] = list.map((item) => ({ ...item }));  // a later save here must not write it back
+    saved[key] = list.map(storedAttachment);  // a later save here must not write it back
   } else {
     delete all[key];
     delete saved[key];
@@ -4895,7 +4895,7 @@ function restoreFollowups(events, opened = false) {
   const texts = unseen.filter((ev) => !imported(ev, "freehand.drafts", input.value)).flatMap((ev) => ev.texts);
   if (texts.length) restoreUserMessage(texts.join("\n\n"));
   for (const ev of unseen) {
-    if (!ev.images?.length || imported(ev, "freehand.draftImages", view.images)) continue;
+    if (!ev.images?.length || imported(ev, "freehand.draftImages", view.images.map(storedAttachment))) continue;
     for (const image of ev.images) {
       view.images.push({ ...image, url: image.url || `data:image/png;base64,${image.data}` });
     }
@@ -4906,7 +4906,7 @@ function restoreFollowups(events, opened = false) {
     for (const id of ids) restoredReturns.add(id);
     saveDrafts();
     window.freehandStorage.ackReturns(view.session, ids, {
-      "freehand.drafts": input.value, "freehand.draftImages": view.images,
+      "freehand.drafts": input.value, "freehand.draftImages": view.images.map(storedAttachment),
     });
   }
   notice("Queued messages were not sent; they are back in the input.");
@@ -4927,7 +4927,8 @@ function drawOpening(data, opened = false) {
 
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
-async function openSession(id, carry = false, onOpen) {
+// activityPanel: the Activity queue whose card asked for this; it stays open while it is beside the conversation
+async function openSession(id, { carry = false, onOpen, activityPanel } = {}) {
   window.freehandSuggestions?.leave();
   const focusStart = typeof document === "undefined" ? null : document.activeElement;
   const controller = new AbortController();
@@ -4959,8 +4960,12 @@ async function openSession(id, carry = false, onOpen) {
   view.assetTicket = String(data.asset_ticket);
   scheduleAssetTicket(id, data.asset_ticket_expires_in);
   const switching = view.session !== id;
+  // The drawer may have changed while loading: another panel replaces the queue's own node, closing hides it.
+  // Element.checkVisibility would say the same, but WebKit before Safari 17.4 does not have it.
+  const reviewing = view.drawer === "workbench" && activityPanel?.getClientRects().length;
+  const keepActivity = reviewing && getComputedStyle($("drawer")).position !== "fixed";
+  if ((switching || reviewing) && !keepActivity) closeDrawer();
   if (switching) {
-    closeDrawer();
     if (carry) {
       const from = draftKey();
       delete drafts[from];
@@ -4990,6 +4995,7 @@ async function openSession(id, carry = false, onOpen) {
   const project = data.state.project === undefined ? data.state.cwd : data.state.project;
   loadCommands(project);
   drawSessions();  // A slow or missing folder must not delay the selection.
+  if (keepActivity) dispatchEvent(new Event("freehand-read-change"));
   // A slow project list must not delay the first live reply. Refreshes meanwhile need the new folder too.
   if (project !== view.cwd) {
     const target = view.sessionProject = { path: project };
@@ -5105,7 +5111,7 @@ async function ensureSession(onOpen, selection) {
   if (load !== sessionLoad) return false;                 // navigation while waiting must not redirect this send
   const id = await createSession(selection?.picker);
   if (!id || load !== sessionLoad) return false;   // Navigation must not carry a different conversation's draft.
-  if (!(await openSession(id, true, onOpen))) return false;
+  if (!(await openSession(id, { carry: true, onOpen }))) return false;
   const chosen = selection?.next || view.next || {};
   view.next = null;
   keep("next", null);
@@ -6702,8 +6708,9 @@ function closeDrawer() {
   restoreReading(reading);
   drawSideButtons();
   if (returnFocus) {
-    const target = drawerFocusFrom?.isConnected && drawerFocusFrom.checkVisibility()
-      && drawerFocusFrom !== document.body ? drawerFocusFrom : document.querySelector(".panel-toggle");
+    // Not checkVisibility, which older WebKit lacks: a detached or hidden control has no client rects either.
+    const target = drawerFocusFrom?.getClientRects().length && drawerFocusFrom !== document.body
+      ? drawerFocusFrom : document.querySelector(".panel-toggle");
     target?.focus({ preventScroll: true });
   }
   drawerFocusFrom = null;
@@ -6900,7 +6907,10 @@ function drawChanges(preserve = true) {
 const undo = guard(async () => {
   if (!view.session || !view.state) { toast("no session yet"); return; }
   if (view.state.busy) { toast("this waits until the model is done"); return; }
-  const data = await api(at("changes"));
+  const id = view.session, load = sessionLoad;
+  const current = () => load === sessionLoad && view.session === id;
+  const data = await api(`/api/sessions/${id}/changes`);
+  if (!current()) return;
   if (data.off) { notice(data.off); return; }
   if (!data.files.length) { toast("no file has changed since your last message"); return; }
   const verbs = { A: "remove ", M: "restore", D: "restore" };
@@ -6910,12 +6920,13 @@ const undo = guard(async () => {
   const about = `The files go back to how they were before “${data.label}”. `
     + "The model is told with your next message.";
   const sure = await confirmDialog("Undo these changes?", about, "Yes, restore these files", { extra: listing });
-  if (!sure) return;
-  const done = await api(at("undo"), {});
+  if (!sure || !current()) return;
+  const done = await api(`/api/sessions/${id}/undo`, {});
+  if (!current()) return;
   setState(done.state);
   toast(`${plural(done.files.length, "file")} restored`);
   await refreshChanged();
-});
+}, true);
 
 async function rewindPreview(id, n) {
   const base = `/api/sessions/${id}`;
