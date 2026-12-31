@@ -75,6 +75,7 @@ without a desktop the address is copied instead. With `/mouse` off, clicks belon
 | Alt-↑, Alt-↓ (Ctrl-↑, Ctrl-↓) | go to your previous or next message in the conversation |
 | End | back to the newest, after scrolling |
 | Alt-P | switch model |
+| Shift-Tab | next reasoning effort the model takes (wraps around) |
 | Ctrl-L | draw the screen again |
 | Alt+Enter, Ctrl-J | new line (Shift+Enter too, in terminals that tell it apart) |
 | Ctrl-G, Ctrl-X Ctrl-E | write the message in `$VISUAL` or `$EDITOR`; what is saved comes back to send |
