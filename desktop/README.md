@@ -6,8 +6,10 @@ development checkout prefers its own `.venv` CLI, then an installed `freehand`. 
 is none) and shows its page. Sessions, settings and credentials are the ones the terminal uses (`~/.freehand`), so
 a session started in one can be continued in the other.
 
-The server outlives the app: quitting the app, or closing its window, leaves running turns running, and opening it
-again shows them where they are. It is found through `~/.freehand/web.json` (address and token, readable by your
+On Windows, closing the window hides it in the system tray and keeps the service running. **Quit Freehand completely**
+from the tray or Settings → About (also Ctrl+Q) saves drafts and stops the service and app when no tasks or integrated
+terminals are running. On other platforms, quitting the app leaves running turns running, and opening it again shows
+them where they are. The server is found through `~/.freehand/web.json` (address and token, readable by your
 account only), ends by itself after ten minutes with nothing running and no window open, and is replaced by the
 next start when Freehand was updated, unless something is running in it.
 
@@ -27,11 +29,13 @@ These actions use the shared local server API, so they also work in `freehand we
 
 ## Supported platforms
 
-Desktop builds target **macOS (Apple Silicon and Intel)** and **Linux x64**. The release workflow builds on native
-macOS runners and Ubuntu 24.04; Linux packaging produces AppImage, deb and x86_64 RPM files.
+Desktop release builds target **macOS (Apple Silicon and Intel)**, **Linux x64** (AppImage, deb and rpm) and
+**Windows x64** (Preview).
 RPM packages are intended for Fedora users; the build matrix does not test every Linux distribution.
-Linux ARM64 desktop builds are not covered by the release matrix. **Native Windows: coming soon.**
-The CLI and web interface support macOS and Linux, including Linux under WSL2; WSL2 desktop GUI builds are not a
+The Windows installer, `Freehand-Setup-VERSION.exe`, is unsigned and part of preview releases only. To build one for
+local use, run `npm ci` and `npm run dist` in `desktop/` on Windows; its name starts with `Freehand-Beta-Setup-`.
+Sessions on Windows need [Git for Windows](https://git-scm.com/download/win); see [docs/windows.md](../docs/windows.md).
+The CLI and web interface support macOS, Linux (including under WSL2) and Windows; WSL2 desktop GUI builds are not a
 release target. The published 0.1.1 macOS previews are ad-hoc signed, not Developer ID signed/notarized;
 install them manually. See the update and release requirements below.
 
@@ -68,7 +72,8 @@ and still running an older build. Reopen or reload the window after UI edits. Au
 go to the shared service, so running turns and terminals keep working. Packaged apps use their bundled UI snapshot;
 Python/backend edits take effect when the service can restart after its running work finishes.
 
-`FREEHAND_DESKTOP_SHOT=/path/to/window.png npm run smoke` also saves a picture of the window.
+`npm run smoke` uses an empty temporary Freehand home and stops its own background service. Set
+`FREEHAND_DESKTOP_SHOT` to a file path to save a picture of the window before quitting.
 
 ## Build the app
 
@@ -80,21 +85,32 @@ npm run app        # desktop/dist/mac-arm64/Freehand.app (or the unpacked app fo
 frameworks can load without a Developer ID team. Do not distribute this build as a signed release.
 A reply that finishes while the app is in the background is announced by Freehand's own card in the top right
 corner (`notice.js`, `notice.html`), not a system notification: macOS delivers none to a build without an Apple
-team signature. A click on the card opens its session.
+team signature. A click on the card opens its session. These cards are on by default. Turn them off under
+**Settings → General → Notifications → When a reply is ready** without disabling the Dock or taskbar count.
 
 ## Build installers
 
 Build on the target OS/architecture so the bundled CLI matches Electron. Linux builds also need `rpmbuild` and xz:
 install `rpm xz-utils` with apt on Ubuntu, or `rpm-build xz` with dnf on Fedora. The release workflow installs these
-build tools on its Ubuntu x64 runner.
+build tools on its Ubuntu x64 runner. It bundles uv-managed Python 3.12 rather than the runner's system Python
+and checks the bundled CLI on Debian 12 (glibc 2.36) before creating installers. This check covers the CLI,
+not Electron or the desktop environment. To reproduce the build locally on Linux, export `UV_MANAGED_PYTHON=1`
+and `UV_PYTHON=3.12` before syncing the environment and building.
 
 ```bash
-npm run dist       # dmg and zip on macOS, AppImage, deb and rpm on Linux, in desktop/dist/
+npm run dist       # macOS dmg/zip, Linux AppImage/deb/rpm or Windows x64 NSIS, in desktop/dist/
 ```
+
+The macOS disk image opens as a window with the slogan above `Freehand.app` and the `Applications` link. The slogan
+is the background picture, `build/dmg-background.tiff`, and Finder gives the window the picture's size. The picture
+is a dot file in the volume, so `dmg.contents` also gives it a place below the window: a Finder that shows hidden
+files would otherwise lay it out beside the application. The volume has no icon of its own for the same reason.
+The two icons sit high enough to stay in view when Finder adds its tab, path and status bars to the window.
 
 `build/icon.png` is the logo's square icon, edge to edge, for Linux and Windows. `build/icon-mac.png` is the same
 icon at 824 of 1024 pixels with a soft shadow, the margin every macOS icon has: without it the Dock's icon looks
-larger than its neighbours. Both are generated from `src/freehand/web/favicon.svg`;
+larger than its neighbours. Both are generated from `src/freehand/web/favicon.svg`, and the disk image's background
+from the welcome page's lettering, `src/freehand/web/welcome-tagline.svg`;
 regenerate them from the repository root with `uv run --no-project desktop/scripts/render-icons.py`.
 
 For signed distribution, supply your Developer ID and notarization credentials and run the explicit release
@@ -110,8 +126,8 @@ merely building an installer does not establish a working public update feed.
 - `lastFolder()` and `rememberFolder(folder)`: read and save the selected project, with `null` for **No project**.
 - `onCommand(listener)`: the application menu. File has New Session (`⌘N`), Open Folder… (`⌘O`) and Go Anywhere
   (`⌘K`, the same switcher as the page); Settings… (`⌘,`) is in the app menu on macOS and in File elsewhere.
-- `attention()`: called when a turn ends while the window is not in front; the Dock icon gets a dot (the taskbar
-  entry flashes on Windows and Linux) until the window is looked at again.
+- `attention()`: when a turn ends in the background, the macOS Dock and Windows taskbar show a count on the app
+  icon (up to `99+` on Windows). On Linux the taskbar entry flashes. Returning to the window clears the reminder.
 
 On macOS the window has no title bar: its buttons sit over the sidebar and the top edge of the page drags the
 window. The window's size and place are remembered. Links open in the default browser; the window never navigates
@@ -130,15 +146,17 @@ npm run app                 # bundle CLI, then unpacked Electron app
 npm run dist                # bundle CLI, then installers
 ```
 
-`bundle:cli` uses PyInstaller and collects only package code/resources, never a user's home or credentials.
+`bundle:cli` (`scripts/bundle-cli.js`, the same on every platform) uses PyInstaller and collects only package
+code/resources, never a user's home or credentials.
 `npm run app` supplies development-only signing flags via `scripts/dev-app.js`. `npm run dist` does not use them:
 release installers keep hardened runtime and notarization enabled. Do not distribute a development build as a release.
 
 ### Release and update channels
 
-The manual **Desktop release** workflow builds native macOS arm64/x64 and Linux artifacts. Signed macOS builds fail
-closed without `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_API_KEY_CONTENT`, `APPLE_API_KEY_ID`, and
-`APPLE_API_ISSUER` secrets. The key is materialized in a restricted temporary file, not printed. The workflow verifies
+The manual **Desktop release** workflow builds native macOS arm64/x64, Linux x64 and Windows x64 artifacts. On Windows
+it installs the app, starts it, reinstalls it and removes it. An installer that fails this check cannot be published.
+Signed macOS builds fail closed without `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_API_KEY_CONTENT`,
+`APPLE_API_KEY_ID`, and `APPLE_API_ISSUER` secrets. The key goes into a private file, not logs. The workflow verifies
 code signing and notarization before accepting signed artifacts. `allow_unsigned=true` is an explicit exception for
 **preview** builds only; stable builds cannot use it.
 
@@ -149,10 +167,9 @@ code signing and notarization before accepting signed artifacts. `allow_unsigned
 - **stable**: uses GitHub's latest stable release and excludes both GitHub prereleases and prerelease version strings.
 
 Neither channel installs an older or equal version. A channel is selected at build time, not inferred from the version
-suffix. There is no periodic background polling or download without confirmation. Downloading alone does not
-opt into installation on ordinary app quit.
+suffix. The selected channel applies to both background and manual checks.
 
-Publishing is an explicit workflow input and creates **one draft** after the shared CI checks and all three native
+Publishing is an explicit workflow input and creates **one draft** after the shared CI checks and all native
 builds succeed. The publishing job checks file hashes/sizes, combines both macOS architectures into `latest-mac.yml`,
 keeps AppImage, deb and RPM entries in `latest-linux.yml`, and uploads installers, ZIPs, blockmaps, metadata and desktop
 checksums together. It refuses to overwrite an existing release or a tag on another commit. Review the draft, keep its
@@ -162,22 +179,46 @@ The official repository is fixed in `updates.js` and `scripts/release-updates.js
 
 ### Checking and installing updates
 
-Use **Settings → Help → Check for updates** in an installed release. Installed builds also check once shortly after
-startup; development windows do not check.
+Installed builds check about 15 seconds after startup and every six hours while running, including in the Windows
+tray. After sleep, the next service heartbeat checks once if overdue. **Check for updates** works on demand and
+resets the six-hour interval. Development and smoke builds do not check automatically.
 
-- Signed Mac applications use the ZIP for Apple Silicon or Intel (including Apple Silicon running under Rosetta).
-  The current app and the target must be marked signed. Native macOS validation is completed **before** the local
-  service is stopped; it is not disabled or bypassed. Updates must retain the same signing identity.
-- Ad-hoc signed Mac previews offer the matching official DMG download instead of promising an in-place update.
-  Missing/unsupported packages link to the release page, never a package for another architecture.
-- Installed Linux x64 AppImage/deb builds use their matching native updater. Unpacked builds use manual downloads.
-- RPM builds offer the matching RPM download for manual installation with dnf; they do not switch package formats.
-- Downloading and restarting each require a separate confirmation. **Later** keeps the downloaded update ready for
-  another check during the current app session, without another download. Across app restarts, electron-updater's
-  cache is reused and verified after checking the feed again; the app never silently installs a cached update.
-- Running tasks or integrated terminals block installation. Draft saving and service shutdown must succeed first;
-  errors leave the app open. An installer rejection after shutdown attempts to reconnect the local service, with
-  **Service Health & Recovery** available if that fails. Discovery failures are not reported as “up to date”.
+New Windows and AppImage profiles start on **Automatic**. The first window explains that Freehand can restart
+in the background and links to **Settings → About → Automatic updates**. Upgrading or reinstalling with an
+existing profile keeps its policy, including **Install on quit**. An unreadable profile never enables restarts.
+
+When an update is available, hover over **Updates** at the top right or focus it with the keyboard to see the
+version and action. Click once to perform that action, even after choosing **Later**. On Windows and AppImage,
+clicking with a verified download requests **Install and restart** immediately, subject to the work and save checks.
+
+- **Automatic** downloads in the background. Windows and AppImage try to restart when the download is verified.
+  In the foreground, a 30-second warning lets you **Install and restart** or choose **Later** (six hours for
+  this version in the current run). In the background the app can restart immediately, including in the Windows
+  tray. You can still install a pending update by quitting completely. Hiding to the tray is not a quit.
+- **Notify only** shows an in-app notice without automatically downloading anything.
+- **Off** skips scheduled checks. You can always use **Check for updates** yourself.
+
+A running turn, a queued message, sign-in, an integrated terminal or an unsafe edit can defer a restart. About
+shows what is waiting. Freehand checks again when it sees work finish and on the next service heartbeat (about
+one minute). Reading settings, an open browser tab or an independent CLI process does not by itself prevent a
+restart. Freehand saves chat and Git drafts, checks for new work again before stopping the service, and restores
+the conversation and window state. An app hidden in the tray stays hidden. A failed save cancels the restart.
+
+Background downloads require the matching asset from the official release and verify its byte count and SHA-256
+against the GitHub release API before use. This detects damaged downloads, not a compromised publisher; it is not
+code signing. Windows security policy and Linux authorization can still block installation.
+
+- Windows x64 runs the per-user NSIS preview installer. Linux x64 keeps the installed format:
+  AppImage is replaced at its current path, deb uses apt-get and Fedora RPM uses dnf. The latter two require
+  pkexec and administrator approval. Other Linux builds use manual downloads.
+- Ad-hoc signed Mac previews download the matching DMG. Choose **Show in Finder**, quit Freehand and install
+  manually. macOS is not restarted automatically.
+- Signed Mac applications keep the separate, confirmed ZIP update path. Both releases must be marked signed.
+  Native signature validation completes before the local service is stopped. Do not change signing identity.
+- A running task or integrated terminal, an incomplete download, a failed draft save or a refused shutdown
+  defers installation. The next startup checks for a current release before reusing any verified cached file.
+- Manual checks retain the existing confirmation dialogs and official download links. Unsupported packages
+  never select another architecture. For a failed installation, use the matching official installer.
 
 **Bootstrapping old previews:** 0.1.0/0.1.1 already shipped with the old updater. Install the first release containing
 this update-chain fix manually; changing the workflow cannot repair code in those installed copies. Developer ID

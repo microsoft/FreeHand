@@ -1,6 +1,7 @@
 """Sign in with ChatGPT against a fake OpenAI auth server; the browser is simulated by following the redirect."""
 from __future__ import annotations
 
+import os
 import base64
 import hashlib
 import json
@@ -22,7 +23,7 @@ def fake_auth(monkeypatch):
     srv.close()
 
 
-def browser(srv, *, client_id="oaiapp_test", state=None, seen=None):
+def browser(srv, *, client_id="oaiapp_test", state=None, seen=None, pages=None):
     """Plays the user's browser: records the authorize URL, then lands on the redirect URI."""
     def open_browser(url):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
@@ -34,7 +35,10 @@ def browser(srv, *, client_id="oaiapp_test", state=None, seen=None):
         if client_id:
             params["client_id"] = client_id
         try:
-            urllib.request.urlopen(f"{q['redirect_uri']}?{urllib.parse.urlencode(params)}").read()
+            with urllib.request.urlopen(f"{q['redirect_uri']}?{urllib.parse.urlencode(params)}") as response:
+                page = response.read()
+                if pages is not None:
+                    pages.append(page)
         except urllib.error.HTTPError:
             pass
     return open_browser
@@ -60,9 +64,32 @@ def test_first_sign_in_registers_and_stores_credentials_privately(fake_auth, iso
     challenge = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"].encode()).digest()).rstrip(b"=").decode()
     assert challenge == seen["code_challenge"]
 
-    assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+    if os.name != "nt":  # no mode bits on Windows: the profile directory keeps it private
+        assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
     saved = json.loads(store.path.read_text())
     assert saved["active"] == "user-1" and saved["accounts"]["user-1"]["refresh_token"] == "refresh-1"
+
+
+@pytest.mark.parametrize("failure", ["exchange", "save"])
+def test_callback_page_does_not_claim_success_before_login_is_saved(fake_auth, monkeypatch, failure):
+    store = auth.Store()
+    pages = []
+
+    def fail(*args):
+        raise OSError("offline test failure")
+
+    with monkeypatch.context() as patch:
+        if failure == "exchange":
+            patch.setattr(auth, "post_form", fail)
+        else:
+            patch.setattr(store, "save", fail)
+        with pytest.raises(OSError, match="offline test failure"):
+            auth.login(store, port=0, open_browser=browser(fake_auth, pages=pages))
+    assert len(pages) == 1 and b"Signed in" not in pages[0]
+    assert b"Return to Freehand" in pages[0] and not store.has_login()
+
+    auth.login(store, port=0, open_browser=browser(fake_auth, pages=pages))
+    assert store.has_login() and len(pages) == 2 and pages[1] == pages[0]
 
 
 def test_wrong_state_is_ignored_and_the_real_callback_still_completes(fake_auth):
@@ -172,10 +199,47 @@ def test_the_home_is_private_to_its_owner_even_if_an_older_version_left_it_open(
     fresh = tmp_path / "fresh"
     monkeypatch.setenv("FREEHAND_HOME", str(fresh))
     assert auth.home() == fresh
-    assert stat.S_IMODE(fresh.stat().st_mode) == 0o700
+    if os.name != "nt":  # no mode bits on Windows: the profile directory keeps it private
+        assert stat.S_IMODE(fresh.stat().st_mode) == 0o700
     old = tmp_path / "old"
     old.mkdir(mode=0o755)
     old.chmod(0o755)
     monkeypatch.setenv("FREEHAND_HOME", str(old))
     auth.home()
-    assert stat.S_IMODE(old.stat().st_mode) == 0o700
+    if os.name != "nt":  # no mode bits on Windows: the profile directory keeps it private
+        assert stat.S_IMODE(old.stat().st_mode) == 0o700
+
+
+def test_store_write_private_uses_distinct_temp_files_across_threads(tmp_path, monkeypatch):
+    import threading
+
+    store = auth.Store(tmp_path)
+    barrier = threading.Barrier(2, timeout=5)
+    real_replace = auth._osutil.replace
+    seen_tmps = []
+    lock = threading.Lock()
+    errors = []
+
+    def synced_replace(src, dst):
+        with lock:
+            seen_tmps.append(src)
+        barrier.wait()
+        real_replace(src, dst)
+
+    monkeypatch.setattr(auth._osutil, "replace", synced_replace)
+
+    def worker(i):
+        try:
+            store.save({"active": f"user-{i}", "accounts": {}})
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert not errors
+    assert len(seen_tmps) == 2 and len(set(seen_tmps)) == 2
+    assert store.load()["active"] in {"user-0", "user-1"}

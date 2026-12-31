@@ -1,11 +1,13 @@
 """Image attachments and fitted previews in Chromium, using only generated local images."""
 from __future__ import annotations
 
+import base64
 import json
 
 import pytest
 
 from browser_ui import click, key, review_screenshots
+from repl_driver import wait_until
 import test_web_timeline as timeline
 
 page = timeline.page
@@ -69,15 +71,27 @@ def test_image_tiles_are_compact_wrap_and_preserve_the_draft(page):
           const box = $('thumbs').getBoundingClientRect();
           return [...document.querySelectorAll('.image-thumb')].every(tile => {
             const r = tile.getBoundingClientRect();
-            return r.width === 76 && r.height === 76 && r.left >= box.left && r.right <= box.right + 1
-              && getComputedStyle(tile.querySelector('img')).objectFit === 'contain';
-          }) && document.documentElement.scrollWidth <= innerWidth
+            const img = tile.querySelector('img'), i = img.getBoundingClientRect();
+            const scale = Math.min(1, 220 / img.naturalWidth, 70 / img.naturalHeight);
+            return Math.abs(i.width - img.naturalWidth * scale) < 1
+              && Math.abs(i.height - img.naturalHeight * scale) < 1
+              && Math.abs(r.width - Math.max(36, i.width + 6)) < 1
+              && Math.abs(r.height - Math.max(36, i.height + 6)) < 1
+              && r.left >= box.left && r.right <= box.right + 1 && getComputedStyle(img).objectFit === 'contain';
+          }) && $('thumbs').scrollWidth <= $('thumbs').clientWidth
+            && document.documentElement.scrollWidth <= innerWidth
             && $('composer').getBoundingClientRect().bottom <= innerHeight;
         })()""")
         titles = page.eval("[...document.querySelectorAll('.image-preview')].map(b => b.title)")
         assert any(title.startswith(name + ' · ') for title in titles)
         assert not page.eval("$('thumbs').querySelector('figcaption')")
         review_screenshots(page, f'image-attachments-{width}')
+    assert page.eval("""(() => {
+      const box = $('thumbs');
+      box.scrollTop = box.scrollHeight;
+      const last = box.lastElementChild.getBoundingClientRect();
+      return box.scrollTop > 0 && last.bottom <= box.getBoundingClientRect().bottom;
+    })()""")
     page.eval("document.querySelector('.image-preview').focus()")
     key(page, 'Enter')
     assert_fitted(page)
@@ -139,6 +153,7 @@ def test_broken_image_preview_can_be_closed(page):
     click(page, '.image-preview')
     page.wait_for("Boolean(document.querySelector('.picture-error'))")
     page.eval("freehandLanguage('zh')")
+    assert page.eval("dialog.querySelector('.picture-copy').disabled && dialog.querySelector('.picture-save').disabled")
     assert page.eval("document.querySelector('.picture-error').textContent") == '无法加载此图片。'
     assert page.eval("document.querySelector('.picture-close').getAttribute('aria-label')") == '关闭'
     click(page, '.picture-close')
@@ -491,3 +506,39 @@ def test_stepping_stays_within_one_message_or_reply_and_passes_a_broken_image(pa
     assert shown_picture(page) == ['c.png', '3 / 3']
     assert picture_rect(page)['width'] == 240
     assert page.eval("!dialog.querySelector('.picture-error')")
+
+
+def test_image_actions_copy_original_pixels_and_save_current_attachment(page, tmp_path):
+    page.set_viewport(800, 640)
+    attach_in_order(page, [(1600, 900, 'wide.png'), (320, 480, 'portrait.png')])
+    # Inspect the actual PNG and the download without touching the user's clipboard or Downloads folder.
+    downloads = tmp_path / 'downloads'
+    downloads.mkdir()
+    page.call('Browser.setDownloadBehavior', {'behavior': 'allow', 'downloadPath': str(downloads)})
+    page.eval("""window.copies = [];
+      navigator.clipboard.write = async ([item]) => {
+        const bitmap = await createImageBitmap(await item.getType('image/png'));
+        copies.push([bitmap.width, bitmap.height]); bitmap.close();
+      }""")
+    click(page, '.image-preview')
+    picture_rect(page)
+    assert page.eval("dialog.querySelector('img').dispatchEvent(new MouseEvent('contextmenu', "
+                     "{bubbles:true, cancelable:true}))"), 'Keep the browser image menu'
+    click(page, '.picture-zoom-out')
+    click(page, '.picture-copy')
+    page.wait_for("copies.length === 1 && $('toasts').textContent.includes('Image copied')")
+    key(page, 's', modifiers=2)
+    wait_until((downloads / 'wide.png').is_file, what='first picture download')
+    click(page, '.picture-next')
+    picture_rect(page)
+    key(page, 'c', modifiers=4)
+    click(page, '.picture-save')
+    page.wait_for('copies.length === 2')
+    assert page.eval('copies') == [[1600, 900], [320, 480]]
+    wait_until((downloads / 'portrait.png').is_file, what='next picture download')
+    for name, data in page.eval('view.images.map(i => [i.name, i.data])'):
+        assert (downloads / name).read_bytes() == base64.b64decode(data)
+    page.eval("freehandLanguage('zh')")
+    assert page.eval("dialog.querySelector('.picture-copy').title") == '复制图片'
+    assert page.eval("dialog.querySelector('.picture-save').title") == '下载图片'
+    assert page.eval('dialog.open')

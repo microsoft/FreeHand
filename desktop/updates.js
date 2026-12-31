@@ -28,6 +28,7 @@ function latestRelease(releases, current, channel) {
 }
 
 function installerNames(version, platform, arch, packageType) {
+  if (platform === "win32" && arch === "x64") return [`Freehand-Setup-${version}.exe`];
   if (platform === "darwin" && arch === "arm64") return [`Freehand-${version}-arm64.dmg`];
   if (platform === "darwin" && arch === "x64") return [`Freehand-${version}.dmg`];
   if (platform === "linux" && arch === "x64") {
@@ -66,8 +67,9 @@ function prepareMacInstall(nativeUpdater, timeoutMs = 120000) {
 }
 
 function createUpdates({ currentVersion, channel, platform, arch, packageType, macSigned,
-  getUpdater, showDialog, openExternal, callService, saveDrafts, prepareInstall, recoverService,
+  getUpdater, showDialog, openExternal, callService, saveDrafts, prepareInstall, recoverService, onAvailable,
   releases = publishedReleases }) {
+  let notified = null;
   let pending = null, ready = null, autoUpdater = null, failed = false, prepared = false;
 
   function updater() {
@@ -129,10 +131,24 @@ function createUpdates({ currentVersion, channel, platform, arch, packageType, m
     }
   }
 
-  async function check() {
-    if (ready) return install();
+  async function check(scheduled) {
+    if (ready) return scheduled ? undefined : install();
     const release = latestRelease(await releases(channel), currentVersion, channel);
-    if (!release) return { message: `You're up to date on the ${channel} channel.` };
+    if (!release) {
+      notified = null;
+      onAvailable?.("", scheduled);
+      return { message: `You're up to date on the ${channel} channel.` };
+    }
+    if (scheduled && notified === release.tag_name) return;
+    notified = release.tag_name;
+    onAvailable?.(release.tag_name.slice(1), scheduled);
+    if (scheduled && onAvailable) return;
+    if (platform === "win32") {
+      if (!installerURL(release, platform, arch, packageType)) {
+        return { message: "No matching Windows installer is available. Update local builds from source." };
+      }
+      return manual(release, "Windows updates require manual installation.");
+    }
     if ((platform === "darwin" && !macSigned) || (platform === "linux" && !["AppImage", "deb"].includes(packageType))
       || !installerNames(release.tag_name.slice(1), platform, arch, packageType).length) {
       return manual(release, platform === "darwin"
@@ -175,12 +191,15 @@ function createUpdates({ currentVersion, channel, platform, arch, packageType, m
     return install();
   }
 
-  return function checkUpdates() {
-    if (!pending) pending = check().catch(() => ({
+  function checkUpdates({ scheduled = false } = {}) {
+    if (!pending) pending = check(scheduled).catch(() => ({
       message: "Update check failed. Check your connection and try again; no update was installed.",
     })).finally(() => { pending = null; });
     return pending;
-  };
+  }
+  checkUpdates.ready = () => Boolean(ready);
+  checkUpdates.version = () => ready?.tag_name.slice(1);
+  return checkUpdates;
 }
 
 module.exports = { createUpdates, publishedReleases, latestRelease, installerNames, installerURL, prepareMacInstall };

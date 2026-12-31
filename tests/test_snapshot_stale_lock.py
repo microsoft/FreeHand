@@ -104,8 +104,9 @@ def test_timeout_cleans_up_lock_and_recovers_on_next_checkpoint(tmp_path, monkey
 
 
 def test_repeated_timeouts_disable_snapshots_permanently(tmp_path, monkeypatch):
-    _, snaps = _setup(tmp_path)
+    work, snaps = _setup(tmp_path)
     assert snaps.checkpoint("initial")
+    (work / "a.txt").write_text("dirty\n")  # An unchanged tree now skips git add altogether.
 
     calls = {"count": 0}
     real_run = subprocess.run
@@ -131,11 +132,11 @@ def test_transient_error_clears_disabled_once_resolved(tmp_path, monkeypatch):
     real_commit = snaps._commit
     fail_once = {"fail": True}
 
-    def flaky_commit(message: str) -> str:
+    def flaky_commit(message: str, **kwargs: bool) -> str:
         if fail_once["fail"]:
             fail_once["fail"] = False
             raise SnapshotError("temporary failure")
-        return real_commit(message)
+        return real_commit(message, **kwargs)
 
     monkeypatch.setattr(snaps, "_commit", flaky_commit)
     assert snaps.checkpoint("first") is None

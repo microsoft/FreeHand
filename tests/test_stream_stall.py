@@ -17,7 +17,7 @@ import pytest
 
 from fake_providers import FakeAnthropic, FakeChat, text
 from fake_ws import GUID, FakeResponsesWS, _frame, _read_frame
-from fakes import FakeResponses, load_runtime, make_session, say, transcript
+from fakes import FakeResponses, load_runtime, make_session, meta, say, transcript
 from freehand.runtime import providers
 
 PING = b'event: ping\ndata: {"type": "ping"}\n\n'
@@ -202,3 +202,110 @@ def test_only_reply_data_resets_the_stall_watch():
     watch.fired = True
     with pytest.raises(providers.StreamStalled, match="only keep-alives and no reply data for 60 s"):
         list(watch.lines(io.BytesIO(body)))
+
+
+def _fail_first(srv, send_fault, times=1):
+    """Serve *send_fault(handler)* on the first *times* POSTs, then hand later POSTs to the scripted server."""
+    srv.script.insert(0, [text("unused")])
+    handler = srv.httpd.RequestHandlerClass
+    scripted = handler.do_POST
+    seen = [0]
+
+    def do_POST(self):
+        seen[0] += 1
+        if seen[0] > times:
+            return scripted(self)
+        srv.requests.append(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0))))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        send_fault(self)
+
+    handler.do_POST = do_POST
+
+
+def _partial(head):
+    return (head + _event("content_block_start", {"type": "content_block_start", "index": 0,
+                                                  "content_block": {"type": "text", "text": ""}})
+            + _event("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                             "delta": {"type": "text_delta", "text": "half a reply"}}))
+
+
+@pytest.mark.parametrize("error", [
+    {"type": "overloaded_error", "message": "Fake failure."},
+    {"type": "api_error", "message": "Fake failure."},
+    {"type": "rate_limit_error", "message": "Fake failure."},
+    {"type": "internal_server_error", "message": "Fake failure."},      # a gateway's own name for it
+    {"type": None, "code": "500", "message": "Fake failure."},
+    "Fake failure.",
+], ids=["overloaded", "api", "rate-limit", "gateway-type", "code-only", "string"])
+def test_anthropic_in_stream_error_is_retried(tmp_path, monkeypatch, capsys, error):
+    srv, h, head = anthropic(tmp_path, monkeypatch)
+    fault = _partial(head) + _event("error", {"type": "error", "error": error})
+    _fail_first(srv, lambda handler: (handler.wfile.write(fault), handler.wfile.flush()))
+    try:
+        assert quick(load_runtime(h)).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2 and srv.requests[0] == srv.requests[1]
+    assert meta(h)["status"] == "done"
+    assert "stream retry 1" in capsys.readouterr().err
+    body = json.dumps(transcript(h))
+    assert "done" in body and "half a reply" not in body and "Fake failure" not in body
+
+
+def test_anthropic_in_stream_plain_text_error_is_retried(tmp_path, monkeypatch):
+    srv, h, head = anthropic(tmp_path, monkeypatch)
+    fault = _partial(head) + b"event: error\ndata: upstream died\n\n"
+    _fail_first(srv, lambda handler: (handler.wfile.write(fault), handler.wfile.flush()))
+    try:
+        assert quick(load_runtime(h)).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2
+
+
+@pytest.mark.parametrize("kind", ["invalid_request_error", "authentication_error", "permission_error"])
+def test_anthropic_in_stream_permanent_error_is_not_retried(tmp_path, monkeypatch, kind):
+    srv, h, head = anthropic(tmp_path, monkeypatch)
+    err = _event("error", {"type": "error", "error": {"type": kind, "message": "Bad param."}})
+    _fail_first(srv, lambda handler: (handler.wfile.write(head + err), handler.wfile.flush()))
+    try:
+        assert quick(load_runtime(h)).Agent(h).run() != 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 1
+
+
+def test_anthropic_in_stream_errors_stop_at_the_stream_retry_limit(tmp_path, monkeypatch):
+    srv, h, head = anthropic(tmp_path, monkeypatch)
+    config = json.loads((h / "config.json").read_text())
+    (h / "config.json").write_text(json.dumps({**config, "stream_max_retries": 2}))
+    err = _event("error", {"type": "error", "error": {"type": "api_error", "message": "Fake failure."}})
+    _fail_first(srv, lambda handler: (handler.wfile.write(head + err), handler.wfile.flush()), times=9)
+    try:
+        assert quick(load_runtime(h)).Agent(h).run() != 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 3
+    assert "Fake failure." in meta(h)["finish_summary"]
+
+
+def test_anthropic_silent_stream_times_out_and_is_retried(tmp_path, monkeypatch, capsys):
+    srv, h, head = anthropic(tmp_path, monkeypatch)
+
+    def silent(handler):
+        handler.wfile.write(head)
+        handler.wfile.flush()
+        time.sleep(0.6)
+
+    _fail_first(srv, silent)
+    try:
+        mod = quick(load_runtime(h))
+        mod._providers.KEEPALIVE_GRACE = 4
+        assert mod.Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2
+    assert "done" in json.dumps(transcript(h))
+    assert "stream retry 1" in capsys.readouterr().err

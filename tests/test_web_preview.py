@@ -13,7 +13,7 @@ from repl_driver import wait_until
 import test_web_e2e as e2e
 import test_web_files as files
 from browser_ui import click, key
-from test_web_images import assert_fitted, picture_rect
+from test_web_images import assert_fitted, attach_images, picture_rect
 
 client = files.client
 launches = files.launches
@@ -51,6 +51,10 @@ def sample_pdf():
 
 @pytest.fixture()
 def preview(client, chrome_page):
+    return load_preview(client, chrome_page)
+
+
+def load_preview(client, chrome_page):
     sid = client.request('/api/sessions', {})[1]['id']
     cwd = client.hub.cwd
     (cwd / 'report.pdf').write_bytes(sample_pdf())
@@ -79,6 +83,26 @@ def open_pdf(page):
 def menu_item(page, label):
     page.wait_for("Boolean(document.querySelector('.pop'))")
     page.eval(f"[...document.querySelectorAll('.pop button')].find(b => b.textContent === {json.dumps(label)}).click()")
+
+
+def test_markdown_preview_resolves_links_relative_to_the_document(preview):
+    page, sid, cwd = preview
+    docs = cwd / "docs"
+    docs.mkdir()
+    (docs / "README.md").write_text("[Open notes](./notes.md)")
+    (docs / "notes.md").write_text("# Docs notes\n\n[More](more.md)")
+    (docs / "more.md").write_text("[Root notes](../notes.md)")
+    page.eval(f"previewFile({json.dumps(sid)}, 'docs/README.md')")
+    link = ".file-preview:not([hidden]) .file-open"
+    page.wait_for(f"Boolean(document.querySelector('{link}'))")
+    click(page, link)
+    page.wait_for("activeFile?.data?.name === 'notes.md'")
+    assert page.eval("activeFile.data.path") == str(docs.resolve() / "notes.md")
+    click(page, link)
+    page.wait_for("activeFile?.data?.name === 'more.md'")
+    click(page, link)
+    page.wait_for("activeFile?.data?.text.startsWith('# Preview notes')")
+    assert page.eval("activeFile.data.path") == str(cwd.resolve() / "notes.md")
 
 
 def test_preview_default_and_context_actions(preview, launches):
@@ -151,6 +175,28 @@ def test_unsupported_document_stays_inline_and_file_browser_has_context_menu(pre
     wait_until(lambda: len(launches) == 1, what='file tree Finder action')
     assert launches[-1][0] == ['/usr/bin/open', '-R', str(cwd / 'report.pdf')]
     assert not page.exceptions
+
+
+def test_linked_reply_images_activate_the_link_instead_of_the_picture_viewer(preview):
+    page, _, _ = preview
+    # The same image can be on screen before the rest of its enclosing link arrives.
+    page.wait_for("Boolean(log.querySelector('img.md-img')?.naturalWidth)")
+    page.eval("window.figure = log.querySelector('img.md-img'); renderMarkdown(log.querySelector('.say'), "
+              "'[![Figure](figure.png)](https://docs.example) [![Notes](figure.png)](notes.md)')")
+    assert page.eval("log.querySelector('a.web-link img.md-img') === figure")
+    assert page.eval("Boolean(log.querySelector('.file-open img.md-img'))")
+    page.wait_for("[...log.querySelectorAll('img.md-img')].every(img => img.naturalWidth)")
+    assert page.eval("[...log.querySelectorAll('img.md-img')].every(img => img.tabIndex < 0 && !img.role)")
+    # Observe the default action after delegation, then cancel it so the test never opens a site.
+    page.eval("""document.addEventListener('click', event => {
+      window.followsLink = !event.defaultPrevented;
+      event.preventDefault();
+    }, {once: true})""")
+    click(page, '#log a.web-link img.md-img')
+    assert page.eval("window.followsLink && !dialog.open")
+    click(page, '#log .file-open img.md-img')
+    page.wait_for("activeFile?.data?.name === 'notes.md'")
+    assert not page.eval("dialog.open") and not page.exceptions
 
 
 @pytest.mark.parametrize('with_document', [False, True])
@@ -247,3 +293,112 @@ def test_image_symlink_with_document_name_uses_server_type(preview, launches):
     key(page, 'Escape')
     assert page.eval("Boolean(document.querySelector('.preview-pdf')) && !document.querySelector('.preview-image')")
     assert not launches and not page.exceptions
+
+
+def test_desktop_picture_menu_distinguishes_files_from_attachments(client, chrome_page, launches):
+    page = chrome_page
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source': "window.freehandDesktop = {platform:'darwin'}"})
+    page.set_viewport(1280, 660)
+    page, _, cwd = load_preview(client, page)
+    page.wait_for("Boolean(log.querySelector('img.md-img')?.naturalWidth)")
+    click(page, 'img.md-img')
+    picture_rect(page)
+
+    def right_click():
+        assert not page.eval("dialog.querySelector('img').dispatchEvent(new MouseEvent('contextmenu', "
+                             "{bubbles:true, cancelable:true, clientX:450, clientY:300}))")
+        page.wait_for("Boolean(dialog.querySelector('.pop:focus'))")
+        return page.eval("[...dialog.querySelectorAll('.pop button')].map(b => b.firstChild.textContent)")
+
+    basic = ['Copy image', 'Save image as…']
+    assert right_click() == basic + ['Open in Preview', 'Show in Finder', 'Copy path']
+    key(page, 'Escape')
+    assert page.eval("dialog.open && !dialog.querySelector('.pop')")
+    right_click()
+    menu_item(page, 'Show in Finder')
+    wait_until(lambda: len(launches) == 1, what='reveal the current picture')
+    assert launches[0][0] == ['/usr/bin/open', '-R', str(cwd / 'figure.png')]
+    assert page.eval('dialog.open')
+    key(page, 'Escape')
+    # Use a real attachment large enough to click outside the menu, not the 1px file from the reply.
+    attach_images(page, [(640, 400, 'photo.png')])
+    # Let the conversation follow the new message before the click helper measures its thumbnail.
+    page.eval("add(userNode({text:'Attachment', pics:[view.images[0].url]}))")
+    page.eval("log.querySelector('.pics img').decode()")
+    click(page, '.pics img')
+    picture_rect(page)
+    assert right_click() == basic
+    page.eval("navigator.clipboard.write = async ([item]) => {"
+              "window.copied = (await item.getType('image/png')).size > 0; }")
+    click(page, '.picture-menu button')
+    page.wait_for("window.copied && !dialog.querySelector('.pop')")
+    assert page.eval("dialog.open && dialog.contains(document.activeElement)")
+    right_click()
+    click(page, '.picture-stage img')
+    assert page.eval("dialog.open && !dialog.querySelector('.pop')")
+    assert not page.exceptions
+
+
+def test_copy_web_link_keeps_the_address_and_does_not_open_it(preview):
+    page, _, _ = preview
+    url = 'https://github.com/example/docs?lang=zh&tab=api#install'
+    text = f'Visit [the guide]({url}) or http://localhost:8000.'
+    page.eval(f'log.replaceChildren(sayNode({json.dumps(text)}))')
+    page.eval("""
+        window.links = log.querySelectorAll('a.web-link');
+        window.copies = log.querySelectorAll('.web-copy');
+        navigator.clipboard.writeText = async text => { window.copied = text; };
+        log.addEventListener('click', e => {
+          if (e.target.closest('a')) { window.opened = true; e.preventDefault(); }
+        });
+    """)
+    assert page.eval('copies.length') == 2
+    assert page.eval("getComputedStyle(copies[0]).pointerEvents") == 'none'
+    assert page.eval("links[0].dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true}))")
+    x, y = page.eval('((r) => [r.x+r.width/2,r.y+r.height/2])(links[0].getBoundingClientRect())')
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
+    page.wait_for("getComputedStyle(copies[0]).pointerEvents === 'auto'")
+    click(page, '#log .web-copy')
+    page.wait_for("copies[0].classList.contains('copied')")
+    assert page.eval('copied') == url and not page.eval('window.opened')
+    assert page.eval("copies[0].getAttribute('aria-label')") == 'Link copied'
+    assert page.eval("copies[0].querySelector('.link-confirmation')?.checkVisibility()")
+    assert page.eval("copies[0].querySelector('.link-confirmation').dataset.label") == 'Link copied'
+    assert page.eval("!log.textContent.includes('Link copied')")
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 1, 'y': 1})
+    page.wait_for("copies[0].title === 'Copy link address' && getComputedStyle(copies[0]).opacity === '0'")
+    page.eval('links[1].focus()')
+    key(page, 'Tab')
+    assert page.eval('document.activeElement === copies[1]')
+    key(page, 'Enter')
+    page.wait_for("window.copied === 'http://localhost:8000'")
+    assert not page.eval('window.opened')
+    page.eval("freehandLanguage('zh')")
+    assert page.eval("copies[0].getAttribute('aria-label')") == '复制链接地址'
+    page.call('Emulation.setTouchEmulationEnabled', {'enabled': True})
+    page.wait_for("getComputedStyle(copies[0]).position === 'static'")
+    before = page.eval('links[1].getBoundingClientRect().toJSON()')
+    click(page, '#log .web-copy')
+    page.wait_for("copies[0].getAttribute('aria-label') === '链接已复制'")
+    assert page.eval('links[1].getBoundingClientRect().toJSON()') == before
+    assert page.eval("copies[0].querySelector('.link-confirmation').getBoundingClientRect().width > 50")
+    click(page, '#log a.web-link')
+    assert page.eval('window.opened')
+
+
+def test_link_copy_stays_reachable_in_a_scrollable_table_header(preview):
+    page, _, cwd = preview
+    (cwd / 'notes.md').write_text('| [Guide](https://github.com) | Name |\n| --- | --- |\n| A | B |')
+    click(page, '#log .file-open[data-file="notes.md"]')
+    page.wait_for("Boolean(document.querySelector('#drawer th .web-copy'))")
+    page.eval("navigator.clipboard.writeText = async text => { window.copied = text; }; "
+              "document.querySelector('#drawer th .web-link').focus()")
+    key(page, 'Tab')
+    page.wait_for('''(() => {
+      const button = document.querySelector('#drawer th .web-copy'), r = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+    })()''')
+    click(page, '#drawer th .web-copy')
+    assert page.eval('window.copied') == 'https://github.com'
+    assert page.eval("document.querySelector('#drawer .link-confirmation').getBoundingClientRect().left >= "
+                     "document.querySelector('#drawer .table').getBoundingClientRect().left - 1")
