@@ -227,3 +227,56 @@ def test_reopened_controller_preserves_completed_turn_and_cached_prediction(clie
     finally:
         reopened.closed = True
         reopened.suggestions.cancel()
+
+
+def test_pagehide_preserves_a_suggestion_that_finished_while_away(client, tmp_path):
+    sid, controller = create(client, tmp_path)
+    controller.configure("next_question", True)
+    controller.emit({"type": "turn_end", "status": "replied", "summary": "done"})
+    turn = controller.state()["suggestion_turn"]
+    path = f"/api/sessions/{sid}/suggestion"
+    unload = {"turn": turn, "cancel": True, "pending_only": True}
+    cached = {"turn": turn, "status": "ready", "text": "Run the tests"}
+    controller.suggestions.save(cached)
+    assert client.request(path, unload)[1] == cached
+    assert controller.suggestions.saved == cached
+    # An explicit dismissal still wins, and a pending request must stop even without an active tab.
+    assert client.request(path, {"turn": turn, "cancel": True})[1]["status"] == "cancelled"
+    controller.suggestions.save({"turn": turn, "status": "pending", "text": ""})
+    controller.suggestions.stop = threading.Event()
+    assert client.request(path, {**unload, "turn": "stale"})[1]["status"] == "stale"
+    assert not controller.suggestions.stop.is_set()
+    assert client.request(path, unload)[1]["status"] == "cancelled"
+    assert controller.suggestions.stop.is_set()
+
+
+def test_inflight_suggestion_status_check_does_not_start_second_model_call(tmp_path, monkeypatch):
+    started, release = threading.Event(), threading.Event()
+
+    def gated(_body):
+        started.set()
+        release.wait(10)
+        return [say("Run the regression suite")]
+
+    srv = FakeResponses([gated])
+    monkeypatch.setattr(Agent, "credentials", lambda self, force_refresh=False: ("test-key", "api_key"))
+    published = []
+    manager = suggestions.Suggestions(tmp_path / "suggestion.json", published.append)
+    cfg = {"provider": "openai-responses", "api_base": srv.url, "model": "fake"}
+    try:
+        assert manager.request("turn-1", cfg, []) == {"turn": "turn-1", "status": "pending", "text": ""}
+        assert started.wait(10)
+        # Re-querying the same turn while still in-flight (e.g. after switching back) never starts a second call.
+        assert manager.request("turn-1", cfg, []) == {"turn": "turn-1", "status": "pending", "text": ""}
+        assert len(srv.requests) == 1
+        release.set()
+        assert finished(manager) == {"turn": "turn-1", "status": "ready", "text": "Run the regression suite"}
+        assert manager.request("turn-1", cfg, []) == {"turn": "turn-1", "status": "ready",
+                                                      "text": "Run the regression suite"}
+        assert len(srv.requests) == 1
+        wait_until(lambda: published, what="the suggestion publish event")
+        assert published == [manager.saved]
+    finally:
+        release.set()
+        manager.cancel()
+        srv.close()

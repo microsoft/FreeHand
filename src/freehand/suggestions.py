@@ -62,7 +62,7 @@ class Suggestions:
         # Persist before requesting so a reload or crash cannot cause an automatic repeat charge.
         session._atomic_write_json(self.path, data)
 
-    def cancel(self, turn: str | None = None) -> None:
+    def cancel(self, turn: str | None = None, *, pending_only: bool = False) -> dict[str, Any]:
         with self.lock:
             if turn is not None and self.saved.get("turn") != turn:
                 self._cancel()
@@ -71,12 +71,13 @@ class Suggestions:
                 except OSError:
                     pass
             elif (self.saved.get("status") == "pending"
-                  or (turn is not None and self.saved.get("status") != "cancelled")):
+                  or (turn is not None and not pending_only and self.saved.get("status") != "cancelled")):
                 self._cancel()
                 try:
                     self.save({**self.saved, "status": "cancelled", "text": ""})
                 except OSError:
                     pass
+            return dict(self.saved)
 
     def _cancel(self) -> None:
         if self.stop:

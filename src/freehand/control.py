@@ -528,13 +528,12 @@ class Controller:
                 if self.listeners:
                     self.emit({"type": "flags", "state": self.state()})
 
-    def suggest(self, turn: str, *, cancel: bool = False) -> dict[str, Any]:
+    def suggest(self, turn: str, *, cancel: bool = False, pending_only: bool = False) -> dict[str, Any]:
         with self.lock:
             if not turn or turn != self.suggestion_turn:
                 return {"turn": turn, "status": "stale", "text": ""}
             if cancel:
-                self.suggestions.cancel(turn)
-                return {"turn": turn, "status": "cancelled", "text": ""}
+                return self.suggestions.cancel(turn, pending_only=pending_only)
             # Another local service may have disabled suggestions since this tab opened.
             self.refresh_conversation_settings()
             if self.closed or self.busy or self.elsewhere or self.agent.cfg.get("next_question") is not True:

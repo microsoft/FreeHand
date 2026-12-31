@@ -1731,7 +1731,8 @@ class Handler(BaseHTTPRequestHandler):
                 c.unqueue(str(data.get("text") or ""), queue_id=str(data.get("queue_id") or ""))
                 return {"state": c.state()}
             if action == "suggestion":
-                return c.suggest(str(data.get("turn") or ""), cancel=data.get("cancel") is True)
+                return c.suggest(str(data.get("turn") or ""), cancel=data.get("cancel") is True,
+                                 pending_only=data.get("pending_only") is True)
             if action == "config":
                 key = str(data.get("key"))
                 c.configure(key, data.get("value"), data.get("connection"))
