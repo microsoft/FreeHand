@@ -311,6 +311,8 @@ class Controller:
         hooks.attach(self.agent, session_dir, cwd)
         resumed = bool(self.agent.start())
         session.apply_conversation_settings(self.agent)
+        if (self.agent.cfg.get("project_prompt_cache") is True and self.agent.provider.name == "openai-responses"):
+            self.agent.project_prompt_cache_salt = session.project_prompt_cache_salt()
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
@@ -1116,7 +1118,11 @@ class Controller:
         if isinstance(text, str):
             if self.fresh:
                 trusted = self.agent.cfg.get("project_instructions", True) is not False
-                text = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names) + text
+                prefix = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names)
+                if (self.agent.cfg.get("project_prompt_cache") is True
+                        and self.agent.provider.name == "openai-responses"):
+                    session.mark_project_prompt_cache_prefix(self.agent, prefix)
+                text = prefix + text
                 self.fresh = False
             elif self.mcp_refresh is not None:
                 text = self.mcp_refresh + "\n\n" + text

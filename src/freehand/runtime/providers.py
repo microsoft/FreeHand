@@ -25,6 +25,7 @@ import base64
 import contextlib
 import copy
 import hashlib
+import hmac
 import json
 import math
 import os
@@ -353,6 +354,76 @@ class Responses:
                  for it in resp.get("output") or [] if it.get("type") == "function_call"]
         return kept, calls, text
 
+    def _project_prefix(self, agent: Any, items: list[dict[str, Any]], plan: bool) -> str | None:
+        """Find the exact context block recorded by Control; uncertain boundaries keep the session cache behavior."""
+        cfg = agent.cfg
+        if (cfg.get("project_prompt_cache") is not True or not cfg.get("prompt_cache_key", True) or plan
+                or cfg.get("reasoning_effort") == "persistent" or getattr(agent, "_compacting", False)
+                or self.steerable(agent)):
+            return None
+        marker = agent.meta.get("project_prompt_cache_prefix")
+        if not isinstance(marker, dict) or type(marker.get("length")) is not int or marker["length"] <= 0:
+            return None
+        length = marker["length"]
+        matches = []
+        for item in items:
+            content = item.get("content") if item.get("role") == "user" else None
+            if not isinstance(content, list) or not content or not isinstance(content[0], dict):
+                continue
+            part, text = content[0], content[0].get("text")
+            if part.get("type") == "input_text" and isinstance(text, str) and len(text) > length:
+                prefix = text[:length]
+                digest = hashlib.sha256(prefix.encode("utf-8")).hexdigest()
+                if hmac.compare_digest(digest, str(marker.get("sha256") or "")):
+                    matches.append(prefix)
+        return matches[0] if len(matches) == 1 else None
+
+    @staticmethod
+    def _split_project_prefix(items: list[dict[str, Any]], prefix: str) -> list[dict[str, Any]] | None:
+        """Split the saved first user item on the wire, leaving transcript.json and its ordering untouched."""
+        matches = [i for i, item in enumerate(items) if item.get("role") == "user"
+                   and isinstance(item.get("content"), list) and item["content"]
+                   and isinstance(item["content"][0], dict)
+                   and item["content"][0].get("type") == "input_text"
+                   and isinstance(item["content"][0].get("text"), str)
+                   and item["content"][0]["text"].startswith(prefix)]
+        if len(matches) != 1:
+            return None
+        index = matches[0]
+        item = items[index]
+        content = item.get("content")
+        if not isinstance(content, list) or not content or not isinstance(content[0], dict):
+            return None
+        part = content[0]
+        text = part.get("text")
+        if part.get("type") != "input_text" or not isinstance(text, str) or not text.startswith(prefix):
+            return None
+        leading = {**part, "text": prefix}
+        trailing = {**part, "text": text[len(prefix):]}
+        query_content = ([trailing] if trailing["text"] else []) + content[1:]
+        project_message = {**item, "content": [leading]}
+        query_message = {**item, "content": query_content}
+        return items[:index] + [project_message, query_message] + items[index + 1:]
+
+    @staticmethod
+    def _project_key(agent: Any, body: dict[str, Any], prefix: str) -> str | None:
+        salt = getattr(agent, "project_prompt_cache_salt", None)
+        if not isinstance(salt, str) or not re.fullmatch(r"[0-9a-f]{64}", salt):
+            return None
+        cfg = agent.cfg
+        identity = {
+            "project": os.path.normcase(os.path.realpath(str(cfg.get("workdir") or "."))),
+            "connection": [cfg.get("connection_id"), cfg.get("provider"), cfg.get("api_base"), cfg.get("auth"),
+                           cfg.get("api_key_env"), cfg.get("gateway"), cfg.get("accounts")],
+            "model": body.get("model"),
+            "reasoning": body.get("reasoning"),
+            "service_tier": body.get("service_tier"),
+            "tools": body.get("tools"),
+            "prefix": prefix,
+        }
+        material = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hmac.new(bytes.fromhex(salt), material, hashlib.sha256).hexdigest()
+
     def open_calls(self, items: list[dict[str, Any]]) -> list[str]:
         answered = {i.get("call_id") for i in items if i.get("type") == "function_call_output"}
         return [i.get("call_id") for i in items if i.get("type") == "function_call" and i.get("call_id") not in answered]
@@ -442,7 +513,14 @@ class Responses:
             body["service_tier"] = cfg["service_tier"]
         if cfg.get("reasoning_summary") and "reasoning" in body:
             body["reasoning"]["summary"] = cfg["reasoning_summary"]
-        if cfg.get("prompt_cache_key", True):
+        prefix = self._project_prefix(agent, items, plan)
+        project_key = self._project_key(agent, body, prefix) if prefix is not None else None
+        if project_key:
+            split = self._split_project_prefix(items, prefix)
+            if split is not None:
+                body["input"] = items = split
+                body["prompt_cache_key"] = project_key
+        if "prompt_cache_key" not in body and cfg.get("prompt_cache_key", True):
             body["prompt_cache_key"] = agent.meta["session_id"]
         if cfg.get("max_output_tokens") and not plan:            # rejected with a ChatGPT sign-in
             body["max_output_tokens"] = int(cfg["max_output_tokens"])

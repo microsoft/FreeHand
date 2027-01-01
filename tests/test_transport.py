@@ -10,6 +10,7 @@ import pytest
 
 import fake_ws
 import fakes
+from freehand import control, session
 from freehand.runtime import providers
 from fakes import (FakeAuth, FakeResponses, call, say, load_runtime, make_session, meta, send_json, send_sse,
                    signed_in_store, stream_events)
@@ -33,6 +34,83 @@ def test_requests_stream_and_share_one_prompt_cache_key(tmp_path):
     assert keys == {meta(h)["session_id"]} and meta(h)["auth"] == "none"
     affinity = {{k.lower(): v for k, v in hd.items()}.get("session_id") for hd in srv.headers}   # names are case-insensitive
     assert affinity == {str(uuid.UUID(meta(h)["session_id"]))}
+
+
+def test_project_prompt_cache_reuses_only_the_fixed_prefix_across_sessions(tmp_path, monkeypatch):
+    srv = FakeResponses([[say(str(i))] for i in range(7)])
+    project = tmp_path / "shared-project"
+    project.mkdir()
+    sessions = []
+    try:
+        questions = ("First question", "Different question", "Another project", "Different effort", "Different tools",
+                     "Different instructions")
+        for index, question in enumerate(questions):
+            workdir = tmp_path / "other-project" if index == 2 else project
+            workdir.mkdir(exist_ok=True)
+            if index == 5:
+                (project / "AGENTS.md").write_text("Use concise answers.\n", encoding="utf-8")
+            cfg = session.new_config(workdir, interactive=True, settings={
+                "provider": "openai-responses", "api_base": srv.url, "api_key_env": None, "auth": "none",
+                "model": "fake-model", "project_prompt_cache": True,
+                **({"reasoning_effort": "low"} if index == 3 else {}),
+            })
+            cfg["project_instructions"] = index == 5
+            directory = session.create(workdir, interactive=True, config=cfg)
+            ctl = control.Controller(directory, workdir, user_input=index == 4)
+            ctl.closed = True
+            sessions.append((directory, ctl))
+            assert ctl.turn(question, [])
+            if index == 0:
+                ctl.closed = True
+                resumed = control.Controller(directory, workdir)
+                resumed.closed = True
+                sessions[0] = (directory, resumed)
+                assert resumed.turn("follow-up", [])
+    finally:
+        for _, ctl in sessions:
+            ctl.closed = True
+        srv.close()
+
+    assert len(srv.requests) == 7
+    bodies = srv.requests
+    keys = [body["prompt_cache_key"] for body in bodies]
+    assert keys[0] == keys[1] == keys[2]
+    assert all(keys[0] != key for key in keys[3:])
+    affinity = [{k.lower(): v for k, v in headers.items()}["session_id"] for headers in srv.headers]
+    assert affinity[0] == affinity[1] and len(set(affinity)) == 6
+    expected_questions = (questions[0], "follow-up", *questions[1:])
+    for body, question in zip(bodies, expected_questions):
+        users = [item for item in body["input"] if item.get("role") == "user"]
+        assert len(users) >= 2
+        assert users[0]["content"][0]["text"].startswith("<context>\n")
+        assert question in users[-1]["content"][0]["text"]
+    for index, (directory, _) in enumerate(sessions):
+        items = json.loads((directory / "transcript.json").read_text())["items"]
+        user_items = [item for item in items if item.get("role") == "user"]
+        assert len(user_items) == (2 if index == 0 else 1)
+        assert "<context>\n" in user_items[0]["content"][0]["text"]
+
+
+def test_project_prompt_cache_falls_back_for_unverified_or_stateful_requests(tmp_path):
+    srv = FakeResponses([[say("ok")]])
+    try:
+        h = make_session(tmp_path, srv.url, project_prompt_cache=True)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        agent.project_prompt_cache_salt = "12" * 32
+        prefix = "<context>fixed instructions</context>\n\n"
+        session.mark_project_prompt_cache_prefix(agent, prefix)
+        agent.items = [agent.provider.user([{"type": "input_text", "text": "edited boundary"}])]
+        unverified = providers.Responses().body(agent, False)
+        assert unverified["prompt_cache_key"] == agent.meta["session_id"]
+        assert len([item for item in unverified["input"] if item.get("role") == "user"]) == 1
+
+        agent.items = [agent.provider.user([{"type": "input_text", "text": prefix + "task"}])]
+        stateful = providers.Responses().body(agent, True)
+        assert stateful["prompt_cache_key"] == agent.meta["session_id"]
+        assert len([item for item in stateful["input"] if item.get("role") == "user"]) == 1
+    finally:
+        srv.close()
 
 
 @pytest.mark.parametrize("websocket", [False, True])

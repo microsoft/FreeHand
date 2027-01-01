@@ -114,6 +114,10 @@
     "service_tier": {
       "description": "Responses processing tier. Omit to use the server default.", "type": ["string", "null"]
     },
+    "project_prompt_cache": {
+      "description": "Reuse a salted project-prefix cache key across sessions on a stateless Responses endpoint.",
+      "type": "boolean", "default": false
+    },
     "api_base": { "description": "Final API endpoint URL, including /v1 where needed.", "type": "string" },
     "api_key_env": { "description": "Environment variable name, not the key itself.", "type": "string" },
     "auth": {
@@ -192,7 +196,8 @@
               "max_output_tokens": { "$ref": "#/properties/max_output_tokens" },
               "image_max_bytes": { "$ref": "#/properties/image_max_bytes" },
               "model_options": { "$ref": "#/properties/model_options" },
-              "service_tier": { "$ref": "#/properties/service_tier" }
+              "service_tier": { "$ref": "#/properties/service_tier" },
+              "project_prompt_cache": { "$ref": "#/properties/project_prompt_cache" }
             }
           }
         }

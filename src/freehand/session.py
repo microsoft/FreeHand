@@ -6,10 +6,12 @@ config.json, transcript.json, log/, .state/) plus session.json (cwd, created, mo
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import platform
 import re
+import secrets
 import subprocess
 import threading
 import time
@@ -45,10 +47,11 @@ USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "request_user_input", "next_question", "send_reasoning", "image_max_bytes",
                  "context_window", "max_output_tokens", "model_options", "service_tier",
-                 "cache_keepalive_s", "cache_keepalive_max")
+                 "cache_keepalive_s", "cache_keepalive_max", "project_prompt_cache")
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
-                     "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
+                     "max_output_tokens", "image_max_bytes", "model_options", "service_tier",
+                     "project_prompt_cache")
 INSTRUCTION_FALLBACKS = ["CLAUDE.md"]          # setting `instruction_fallbacks`: read when a directory has no AGENTS.md
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 # Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
@@ -147,6 +150,28 @@ MODELS_TTL_S = 24 * 3600
 
 def sessions_dir() -> Path:
     return auth.home() / "sessions"
+
+
+def project_prompt_cache_salt() -> str:
+    """A stable per-user salt keeps project cache keys opaque without sharing a key across Freehand homes."""
+    path = auth.home() / "project-prompt-cache-salt"
+    with _settings_lock():
+        try:
+            salt = osutil.read_text(path).strip()
+        except FileNotFoundError:
+            salt = ""
+        if not re.fullmatch(r"[0-9a-f]{64}", salt):
+            salt = secrets.token_hex(32)
+            path.write_text(salt + "\n", encoding="utf-8")
+            if os.name != "nt":
+                path.chmod(0o600)
+        return salt
+
+
+def mark_project_prompt_cache_prefix(agent: Agent, prefix: str) -> None:
+    """Remember only the exact boundary, not another copy of project instructions in session metadata."""
+    agent.meta["project_prompt_cache_prefix"] = {
+        "length": len(prefix), "sha256": hashlib.sha256(prefix.encode("utf-8")).hexdigest()}
 
 
 class SettingsError(ValueError):

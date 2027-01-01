@@ -57,7 +57,8 @@ own `config.json`.
 | `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
 | `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max`, `persistent` | `high` | `/effort`, `--effort` |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
-| `api_base` | a URL | the provider's own | final API URL (no redirects); OpenAI URLs include `/v1`; Settings accepts `http://` only for this computer and your local network |
+| `project_prompt_cache` | boolean | `false` | Responses only: share a project prefix cache on a compatible stateless endpoint |
+| `api_base` | a URL | the provider's own | final API URL (no redirects); OpenAI URLs include `/v1` |
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
 | `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
@@ -74,13 +75,21 @@ own `config.json`.
 | `gateway` | an object | none | one service for several model families: see [gateway.md](gateway.md) |
 | `mcp_servers` | `{"<name>": {...}}` | none | MCP servers, written by `freehand mcp add`: see [MCP servers](usage.md#mcp-servers) |
 
-`model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
-file; a session started with another `--provider` does not take them.
+`model`, `api_base`, `api_key_env`, `auth`, `request_extra`, `service_tier` and `project_prompt_cache` belong to the
+`provider` in the same file; a session started with another `--provider` does not take them.
 
 When you use `gpt-6.3-astra` directly through OpenAI's Responses API (ChatGPT sign-in or API key), Freehand sends
 fixed instructions as the first developer message so later requests can reuse the cached prefix. This is automatic
 and does not change the saved transcript or status messages. Other models, gateways, Persistent mode and compaction
 requests keep the original instruction order.
+
+For a compatible stateless Responses endpoint, set `project_prompt_cache` to `true` in the user `config.json` before
+starting interactive sessions. Freehand gives the fixed project context its own first user message on the wire and
+uses the same locally salted `prompt_cache_key` for sessions with the same project, connection, model, reasoning
+settings, tools and context. The transcript still stores one combined first message; the user's question and
+conversation state stay per session. Leave this off when the endpoint treats `prompt_cache_key` as a session identifier
+or otherwise keeps conversation state behind it. ChatGPT sign-in, Persistent reasoning, WebSocket steering, compaction
+and uncertain context boundaries keep the existing per-session behavior.
 
 ### Models settings (web and desktop)
 
