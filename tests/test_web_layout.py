@@ -562,6 +562,28 @@ def test_long_workspace_menu_and_script_editor_fit_small_windows(client, chrome_
     assert not chrome_page.exceptions
 
 
+@pytest.mark.parametrize("tab, selector", [
+    ("account", ".section-tools button"), ("skills", ".section-tools button"), ("context", ".card select"),
+])
+def test_russian_settings_actions_fit_a_narrow_viewport(client, chrome_page, tab, selector, monkeypatch):
+    if tab == "account":
+        # Without a ready connection, Models opens the setup form with Cancel instead of Add connection.
+        monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
+        session.write_settings({**session.read_settings(), "provider": "openai-chat", "auth": "none",
+                                "model": "local", "api_base": "http://localhost:9000/v1"})
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.set_viewport(280, 320)  # 420 x 480 at 150% zoom
+    page.eval("freehandLanguage('ru')")
+    page.eval(f"void openSettings('{tab}')")
+    controls = f"document.querySelectorAll('.settings-page {selector}')"
+    page.wait_for(f"{controls}.length > 0")
+    if tab == "account":
+        assert page.eval(f"[...{controls}].some(c => c.textContent.trim() === freehandI18n.tr('Add connection'))")
+    assert page.eval(f"[...{controls}].every(c => c.getBoundingClientRect().right <= "
+                     "document.querySelector('.settings-page').getBoundingClientRect().right + 1)")
+
+
 def test_grouped_settings_mobile_picker_shortcuts_and_chinese_labels(client, chrome_page):
     sid = wb.create(client)
     start(chrome_page, client, sid)
