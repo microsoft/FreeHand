@@ -101,6 +101,7 @@ DOT, PIPE, BRANCH, CLOSE = "●", " │", " ├─ ", " ╰─ "
 ELBOW = INDENT = " │    "                              # tool output and diffs, under the thread
 FRAMES = tui.SPIN
 FAILED_LINES, FAILED_SHOWN = 8, 3                      # of a failed command's output; failed commands per run
+WAITING_ROWS = 4                                       # messages not read yet, shown above the input
 TAIL_LINES = 4                                         # of a running command's output, under the activity line
 WAIT_NOTE_S = 5.0                                      # seconds without a byte back before "Waiting for …"
 MCP_TIMEOUT_S = 30.0                                   # for a server to list its tools when /mcp asks
@@ -1711,17 +1712,32 @@ class Interactive:
             for line in [] if r.expanded and self.logc is not None else r.live_tail(TAIL_LINES):
                 out += [("class:rule", "\n" + PIPE + "    "),
                         ("class:dim", tui.fit(plain_line(line), max(width - 8, 12)))]
-        for n, text in enumerate(self.queued):
-            first = text.splitlines()[0] if text else ""
-            reply = reply_pairs(text, r.asked)
+        return out + self.waiting_messages(width)
+
+    def waiting_messages(self, width: int) -> tui.Fragments:
+        """What was sent and not read yet, on the band of a sent message and off the command's thread: in small
+        print under the command it passed for a line of its output."""
+        queued = list(self.queued)
+        if not queued:
+            return []
+        out: tui.Fragments = [("", "\n")]
+        shown = queued[-WAITING_ROWS:]                     # the newest is the one ↑ takes back
+        if len(shown) < len(queued):
+            out.append(("class:dim", f"\n   +{len(queued) - len(shown)} earlier"))
+        for text in shown:
+            lines = text.splitlines() or [""]
+            first = lines[0] + (" …" if len(lines) > 1 else "")
+            reply = reply_pairs(text, self.renderer.asked)
             if reply:                  # answers to the model's questions read as what was said, not as the form sent
                 first = " · ".join(a.splitlines()[0] for _, a in reply[0] if a) or reply[1]
-            note = " · at the next step"
-            if n == len(self.queued) - 1 and tui.get_cwidth(first) + len(note) + 26 <= width:   # only where it fits
-                note += " · ↑ takes it back"
-            out += [("class:rule", "\n" + PIPE + "  "), ("class:accent", "↳ "),
-                    ("class:dim", tui.fit(first, max(width - 8 - len(note), 12)) + note)]
-        return out
+            out += [("", "\n"), ("class:band class:accent.bold", " › "),
+                    ("class:band bold", tui.pad(tui.fit(clean(first), width - 5), width - 3))]
+        count = f"{len(queued)} messages wait" if len(queued) > 1 else "Waiting"
+        note = [("class:accent", "\n   ⎿ "), ("", f"{count} for the next step")]
+        hint = " · ↑ takes back the last" if len(queued) > 1 else " · ↑ takes it back"
+        if tui.get_cwidth(note[1][1] + hint) + 6 <= width:
+            note.append(("class:dim", hint))
+        return out + note
 
     @property
     def palette(self) -> dict[str, str]:

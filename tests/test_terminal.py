@@ -13,9 +13,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from prompt_toolkit.data_structures import Size
+from prompt_toolkit.data_structures import Point, Size
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.output.plain_text import PlainTextOutput
 from prompt_toolkit.utils import get_cwidth
@@ -257,10 +258,60 @@ def test_an_answer_sent_while_the_model_works_waits_as_what_was_said(tmp_path):
     app.turn_t0 = time.time() - 5
     app.renderer.asked["0123456789ab"] = ["Export format?", "File name?"]
     app.queued = ["Reply to 0123456789ab:\nExport format?\nCSV\nFile name?\nreport.csv"]
-    waiting = plain(app.activity()).split("\n")[-1]
-    assert waiting == " │  ↳ CSV · report.csv · at the next step · ↑ takes it back"   # not the form the model reads
+    waiting = [line.rstrip() for line in plain(app.activity()).split("\n")[-2:]]
+    assert waiting == [" › CSV · report.csv", "   ⎿ Waiting for the next step · ↑ takes it back"]  # not the form sent
     app.queued = ["Reply to 0123456789ab:\nSkipped."]
-    assert plain(app.activity()).split("\n")[-1].startswith(" │  ↳ Skipped · at the next step")
+    assert plain(app.activity()).split("\n")[-2].rstrip() == " › Skipped"
+
+
+def test_waiting_messages_look_like_sent_ones_apart_from_the_running_command(tmp_path):
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
+                         console=Console(file=io.StringIO(), width=60))
+    app.turn_t0 = time.time() - 5
+    app.renderer.tool, app.renderer.phase_t0 = ("bash", {"command": "sleep 60"}), time.time() - 5
+    app.queued = ["第一条" * 30, "second\nwith more"]
+    lines = plain(app.activity()).split("\n")
+    assert lines[1].startswith(" │  $ sleep 60") and lines[2] == ""              # off the command's thread
+    assert lines[3].startswith(" › 第一条") and "…" in lines[3] and lines[4].rstrip() == " › second …"
+    assert lines[5] == "   ⎿ 2 messages wait for the next step"                   # the hint goes first when narrow
+    assert get_cwidth(lines[3]) == get_cwidth(lines[4]) == 60                     # one even band
+    assert all("class:band" in s for s, t, *_ in app.activity() if "second" in t)
+    app.queued = [f"message {n}" for n in range(9)]
+    lines = [line.rstrip() for line in plain(app.activity()).split("\n")]
+    assert lines[3:8] == ["   +5 earlier", *(f" › message {n}" for n in range(5, 9))]
+
+
+def test_the_live_end_follows_a_short_conversation_and_stays_in_sight_of_a_long_one():
+    log = tui.ScreenLog()
+    live = [[("", " ┆")], [("", " ● Running…")], [("", " › waiting")]]
+    control = log.window(lambda: live).content
+
+    def drawn(height):
+        content = control.create_content(40, height)
+        return ["".join(t for _, t, *_ in content.get_line(i)) for i in range(content.line_count)]
+
+    log.write(" › hello\n ├─ Running 1 shell command…\n")
+    assert drawn(20) == [" › hello", " ├─ Running 1 shell command…", " ┆", " ● Running…", " › waiting"]
+    log.write("".join(f"line {n}\n" for n in range(50)))
+    assert drawn(6) == ["line 47", "line 48", "line 49", " ┆", " ● Running…", " › waiting"]
+    log.scroll(10)                                              # reading back: what the model does stays in sight
+    assert drawn(6)[0] == "line 37" and drawn(6)[-2:] == [" ● Running…", " › waiting"]
+    links: list[str] = []
+    copied: list[str] = []
+    log.on_link, log.on_copy = links.append, copied.append
+
+    def mouse(kind, x, y):
+        control.mouse_handler(MouseEvent(Point(x, y), kind, MouseButton.LEFT, frozenset()))
+
+    for y, text in ((4, []), (1, ["line 38"])):                 # a drag over the live rows takes no hidden line
+        mouse(MouseEventType.MOUSE_DOWN, 0, y)
+        mouse(MouseEventType.MOUSE_MOVE, 6, y)
+        mouse(MouseEventType.MOUSE_UP, 6, y)
+        assert copied == text and links == []
+    assert drawn(2) == [" ┆", " ● Running…"]
+    live.clear()
+    log.scroll(-10)
+    assert drawn(3) == ["line 47", "line 48", "line 49"]
 
 
 def test_the_activity_line_names_the_running_command_and_times_it(tmp_path, monkeypatch):
@@ -272,7 +323,8 @@ def test_the_activity_line_names_the_running_command_and_times_it(tmp_path, monk
     lines = plain(app.activity()).split("\n")
     assert lines[0] == " ● Running…  1m 15s · esc to interrupt"
     assert lines[1] == " │  $ pytest -q tests · 8s"                                   # which command, for how long
-    assert lines[2] == " │  ↳ also look at the docs · at the next step"
+    assert [line.rstrip() for line in lines[2:]] == [
+        "", " › also look at the docs", "   ⎿ Waiting for the next step · ↑ takes it back"]
     app.renderer.tool = ("bash", {"command": "python3 " + "x" * 200})
     assert all(get_cwidth(line) <= 60 for line in plain(app.activity()).split("\n"))
     app.renderer.tool, app.renderer.title, app.queued = None, "Clarifying the task", []

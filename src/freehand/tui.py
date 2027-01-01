@@ -24,6 +24,7 @@ from prompt_toolkit.document import Document
 from prompt_toolkit.enums import EditingMode
 from prompt_toolkit.filters import Condition, vi_navigation_mode, vi_waiting_for_text_object_mode
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
+from prompt_toolkit.formatted_text.utils import split_lines
 from prompt_toolkit.history import History
 from prompt_toolkit.input.ansi_escape_sequences import ANSI_SEQUENCES
 from prompt_toolkit.key_binding import KeyBindings
@@ -466,6 +467,11 @@ class ScreenLog:
                         break
         self.on_change()
 
+    def unselect(self) -> None:
+        with self.lock:
+            self.sel = None
+        self.on_change()
+
     def drag(self, row: int, col: int) -> None:
         with self.lock:
             if self.sel is None:
@@ -509,8 +515,10 @@ class ScreenLog:
             join = wrapped
         return textwrap.dedent("\n".join(out)) if len(out) > 1 else "\n".join(out)
 
-    def window(self) -> Window:
-        return Window(LogControl(self), wrap_lines=False)
+    def window(self, live: Callable[[], list[Fragments]] = lambda: []) -> Window:
+        """The pane. *live*: rows drawn right after the newest line, so that a short conversation has its blank
+        rows above the input and not in the middle of the thread."""
+        return Window(LogControl(self, live), wrap_lines=False, height=lambda: Dimension(preferred=len(live())))
 
 
 def cells(text: str, start: int, end: int) -> str:
@@ -667,14 +675,15 @@ class TypingRow(BufferControl):
 
 
 class LogControl(UIControl):
-    def __init__(self, log: ScreenLog) -> None:
-        self.log = log
+    def __init__(self, log: ScreenLog, live: Callable[[], list[Fragments]] = lambda: []) -> None:
+        self.log, self.live = log, live
 
     def create_content(self, width: int, height: int) -> UIContent:
         if width != self.log.width:
             self.log.width = width
             self.log.on_width(width)
-        lines = self.log.view(height)
+        live = self.live()[:height]
+        lines = self.log.view(height - len(live)) + live
         return UIContent(get_line=lambda i: lines[i], line_count=len(lines))
 
     def mouse_handler(self, mouse_event: MouseEvent) -> Any:
@@ -684,7 +693,10 @@ class LogControl(UIControl):
         elif kind == MouseEventType.SCROLL_DOWN:
             self.log.scroll(-3)
         elif kind == MouseEventType.MOUSE_DOWN and mouse_event.button == MouseButton.LEFT:
-            self.log.press(at.y, self._cell(at))
+            if self.live() and at.y >= self.log.height:      # scrolled back, a line out of sight is behind these rows
+                self.log.unselect()
+            else:
+                self.log.press(at.y, self._cell(at))
         elif kind == MouseEventType.MOUSE_MOVE and mouse_event.button == MouseButton.LEFT:
             self.log.drag(at.y, self._cell(at))
         elif kind == MouseEventType.MOUSE_UP and mouse_event.button not in (MouseButton.RIGHT, MouseButton.MIDDLE):
@@ -939,8 +951,8 @@ class InputArea:
         self.bar_origin = (0, 12)                          # where the footer's bar is: (column, cells)
         self.bar_kind = "wide"                             # meter.KINDS
         self.log = log
-        self.app = Application(layout=Layout(self._layout() if log is None else HSplit([log.window(), self._layout()]),
-                                             focused_element=self.input_window),
+        parts = self._layout() if log is None else HSplit([log.window(self._live), self._layout()])
+        self.app = Application(layout=Layout(parts, focused_element=self.input_window),
                                key_bindings=self._bindings(), style=style, erase_when_done=log is None,
                                before_render=lambda _: self._sync_question(),
                                full_screen=log is not None, refresh_interval=0.12, input=input, output=output,
@@ -1826,6 +1838,12 @@ class InputArea:
         return kb
 
     # ---- layout ------------------------------------------------------------------------------------------------ #
+    def _live(self) -> list[Fragments]:
+        """The thread's live end on the full screen: what the model is doing and the messages it has not read."""
+        if not self.host.busy or self.slam is not None:
+            return []
+        return [[("class:rule", " ┆")], *split_lines(self.host.activity())]
+
     def _layout(self) -> HSplit:
         busy = Condition(lambda: self.host.busy)
         staging = Condition(lambda: self.slam is not None)
@@ -1873,10 +1891,12 @@ class InputArea:
                          Window(FormattedTextControl(self._question_foot), dont_extend_height=True)])
         rule = lambda: "class:rule.shell" if self.shell_mode() else "class:rule"     # noqa: E731
         return HSplit([
-            Window(FormattedTextControl(lambda: [("class:rule", " ┆")] if self.host.busy else []), height=1),
+            Window(FormattedTextControl(lambda: [("class:rule", " ┆")] if self.host.busy and (
+                self.log is None or self.slam is not None) else []), height=1),
             ConditionalContainer(HSplit([Window(FormattedTextControl(self.host.activity), dont_extend_height=True,
                                                 wrap_lines=False),
-                                         Window(height=1)]), filter=busy & ~staging),
+                                         Window(height=1)]),      # on the full screen it is part of the log: _live
+                                 filter=busy & ~staging & Condition(lambda: self.log is None)),
             ConditionalContainer(Window(FormattedTextControl(self._question_text), dont_extend_height=True,
                                         wrap_lines=True),
                                  filter=Condition(lambda: bool(self._pending_questions())) & ~answering),
