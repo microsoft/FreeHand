@@ -713,3 +713,41 @@ def test_context_stop_recovers_from_the_accepted_input(tmp_path, last):
         assert transcript(a.h) == expected
         resumed = mod.Agent(a.h)
         assert resumed.start() and resumed.items == expected and not resumed.edited_pending
+
+
+@pytest.mark.parametrize("resp, said", [
+    ({"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}, "output": [say("half")]},
+     "the summary was cut off at its limit of"),
+    ({"status": "incomplete", "incomplete_details": {"reason": "length"}, "output": [say("half")]},
+     "the summary was cut off at its limit of"),
+    ({"status": "incomplete", "stop_reason": "model_context_window_exceeded", "output": []},
+     "the request for the summary did not fit the model's window"),
+    ({"status": "failed", "output": []}, "the summary did not finish (failed)"),
+    ({"status": "completed", "refusal": {"type": "refusal"}, "output": [say("no")]},
+     "the model refused to write the summary"),
+    ({"status": "completed", "output": [call("bash", 9, command="false")]},
+     "the model called a tool instead of writing the summary"),
+    ({"status": "completed", "output": [say("  ")]}, "the summary came back empty"),
+])
+def test_a_skipped_summary_says_which_check_it_failed(tmp_path, resp, said):
+    a, _ = agent(tmp_path)
+    a.call_model = lambda: {**resp, "usage": {"input_tokens": 100, "output_tokens": 20}}
+    events = []
+    a.compaction_event = lambda kind, **fields: events.append((kind, fields.get("error", "")))
+    assert not a.compact_context()
+    assert events[-1][0] == "compaction_failed" and events[-1][1].startswith(said)
+
+
+def test_a_cut_off_summary_names_the_limit_its_request_had(tmp_path):
+    # A small window lowers the summary's output limit below max_output_tokens: the message gives the one sent.
+    server = FakeAnthropic([([anthropic_text("half a summary")], "max_tokens")])
+    try:
+        a, _ = agent(tmp_path, server.url, providers.ANTHROPIC, context_window=12000, max_output_tokens=16384)
+        events = []
+        a.compaction_event = lambda kind, **fields: events.append((kind, fields.get("error", "")))
+        assert not a.compact_context()
+    finally:
+        server.close()
+    sent = server.requests[0]["max_tokens"]
+    assert sent < 16384
+    assert events[-1] == ("compaction_failed", f"the summary was cut off at its limit of {sent:,} output tokens")
