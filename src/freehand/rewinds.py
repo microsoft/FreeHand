@@ -88,7 +88,7 @@ class Saved:
     def _requested(self, sent_at: float, until: float,
                    is_message: Callable[[Any], bool]) -> tuple[int, list[str], str] | None:
         for at, event in enumerate(self.events):
-            if event["kind"] != "request" or not sent_at - 0.01 <= event["ts"] < until:
+            if event["kind"] != "request" or not sent_at <= event["ts"] < until:
                 continue
             listed = event["list"]                      # from its end, where the message is: a list can be long
             end = next((i for i in reversed(range(len(listed))) if is_message(self._load([listed[i]])[0])), None)

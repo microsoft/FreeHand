@@ -102,6 +102,27 @@ def test_a_rewind_restores_the_context_from_before_a_removed_message(tmp_path, s
     assert c.agent.items == before[n]
 
 
+def a_millisecond_apart(c):
+    """The same events in the same order, as close together as their times can tell them apart."""
+    paths = [c.dir / "log" / "journal.jsonl", calltrace.trace_dir(c.dir) / "requests.jsonl"]
+    files = [[json.loads(line) for line in p.read_text(encoding="utf-8").splitlines()] for p in paths]
+    times = sorted({e["ts"] for events in files for e in events})
+    for path, events in zip(paths, files):
+        lines = [json.dumps({**e, "ts": round(times[0] + times.index(e["ts"]) / 1000, 3)}) + "\n" for e in events]
+        path.write_text("".join(lines), encoding="utf-8")
+
+
+@pytest.mark.parametrize("branch", [False, True])
+def test_the_request_of_the_message_before_is_not_taken_for_its_own(tmp_path, servers, branch):
+    c, _, before = talk(tmp_path, servers, EDITS["one of several identical"])
+    forget_saved(c)
+    a_millisecond_apart(c)
+    if branch:
+        c = Controller(session.fork(c.dir), tmp_path)
+    c.rewind(3, "conversation")                       # "continue", which an earlier message said too
+    assert c.agent.items == before[3]
+
+
 @pytest.mark.parametrize("edit", ["nothing", "the message"])
 def test_edits_stay_while_the_message_is_in_the_transcript(tmp_path, servers, edit):
     c, _, before = talk(tmp_path, servers, EDITS[edit])
