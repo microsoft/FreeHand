@@ -1609,6 +1609,10 @@ export default {
   "Your model. Your files. Room to get things done.": "Twój model. Twoje pliki. Przestrzeń do pracy.",
   "Your resource's name, as it appears in its endpoint address.":
     "Nazwa zasobu w postaci, w jakiej występuje w adresie jego punktu końcowego.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "Powłoka uruchamiała się zbyt długo, więc Freehand nie mógł odczytać ustawionych w niej kluczy API. "
+      + "Zapisz klucz w ustawieniach lub usuń wolne polecenia z plików startowych powłoki.",
   "Your skills": "Twoje umiejętności",
   "Zoom in": "Powiększ",
   "Zoom level": "Poziom powiększenia",

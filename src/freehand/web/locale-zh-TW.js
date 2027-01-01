@@ -1397,6 +1397,9 @@ export default {
   "Your manual limits are kept. You can also set limits for individual models below.": "已保留手動限額，也可在下方為單個模型設定限額。",
   "Your model. Your files. Room to get things done.": "用你選擇的模型，在你的檔案裡，把想法變成成果。",
   "Your resource's name, as it appears in its endpoint address.": "資源名稱，即端點地址中的那一段。",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "你的 shell 啟動太慢，Freehand 未能讀取其中設定的 API 金鑰。請在設定中儲存金鑰，或從 shell 啟動檔案中移除較慢的命令。",
   "Your skills": "你的技能",
   "Zoom in": "放大",
   "Zoom level": "縮放比例",

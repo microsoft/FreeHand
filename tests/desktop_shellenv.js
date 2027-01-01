@@ -2,6 +2,9 @@
 // The desktop launcher's login-shell environment: parsed without reading the developer's own shell files.
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { loginShellEnvironment, mergeShellEnvironment } = require("../desktop/shellenv");
 
 function markers(command) {
@@ -63,8 +66,26 @@ async function check() {
   }
   {
     const fake = shell("", { timeout: true });
-    assert.deepEqual(await loginShellEnvironment({ env: {}, shell: "/bin/sh", spawn: fake.spawn, timeoutMs: 10 }), {});
-    assert.ok(fake.killed.includes("SIGTERM"));
+    let slow = 0;
+    assert.deepEqual(await loginShellEnvironment({ env: {}, shell: "/bin/sh", spawn: fake.spawn, timeoutMs: 10,
+      onTimeout: () => { slow++; } }), {});
+    assert.deepEqual(fake.killed, ["SIGKILL"]);
+    assert.equal(slow, 1);
+  }
+  if (process.platform !== "win32") {                  // a real interactive shell, stuck in its startup file
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "freehand-shell-")), pids = path.join(home, "pids");
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    try {
+      const fake = path.join(home, "shell");
+      fs.writeFileSync(fake, `#!/bin/sh\ntrap '' TERM\nsleep 60 &\necho $$ $! > '${pids}'\nwait\n`, { mode: 0o755 });
+      const env = await loginShellEnvironment({ env: { HOME: home, PATH: process.env.PATH }, shell: fake,
+        timeoutMs: 1500 });
+      assert.deepEqual(env, {});
+      const started = fs.readFileSync(pids, "utf8").trim().split(" ").map(Number);
+      assert.equal(started.length, 2);
+      for (let i = 0; i < 100 && started.some(alive); i++) await new Promise((done) => setTimeout(done, 20));
+      assert.deepEqual(started.filter(alive), [], "neither the shell nor its command may be left running");
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
   }
   {
     const fake = shell("", { failure: new Error("missing shell") });
@@ -82,4 +103,5 @@ async function check() {
     assert.deepEqual(current, { PATH: "/from-launch", EMPTY: "", SECRET: "explicit" }, "must not change the app environment");
   }
 }
-check().then(() => console.log("ok")).catch((error) => { console.error(error); process.exitCode = 1; });
+process.exitCode = 1;                                  // until every check has run: Node exits quietly on a lost promise
+check().then(() => { process.exitCode = 0; console.log("ok"); }).catch((error) => { console.error(error); });

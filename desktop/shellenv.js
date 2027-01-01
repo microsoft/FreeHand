@@ -58,9 +58,9 @@ function parseEnvironment(text, start, end) {
 }
 
 // Resolve to the exported environment, or {} when the shell cannot be read. A shell startup file can be slow,
-// noisy or broken; none of that may keep Freehand from starting.
+// noisy or broken; none of that may keep Freehand from starting. onTimeout says that it was given up as too slow.
 function loginShellEnvironment({ env = process.env, platform = process.platform, shell = null,
-                                 timeoutMs = TIMEOUT_MS, spawn: run = spawn } = {}) {
+                                 timeoutMs = TIMEOUT_MS, onTimeout = () => {}, spawn: run = spawn } = {}) {
   if (platform === "win32") return Promise.resolve({});
   const chosen = shell || shellPath(env);
   if (!chosen) return Promise.resolve({});
@@ -74,28 +74,33 @@ function loginShellEnvironment({ env = process.env, platform = process.platform,
   try {
     child = run(chosen, ["-ilc", command], {
       cwd: env.HOME || os.homedir(), env: childEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+      detached: true,                                  // a process group of its own, for stop() to end
     });
   } catch {
     return Promise.resolve({});
   }
+  // An interactive shell ignores SIGTERM, and what a startup file is waiting for would outlive the shell.
+  const stop = () => {
+    try { process.kill(-child.pid, "SIGKILL"); } catch {
+      try { child.kill("SIGKILL"); } catch { /* already gone */ }
+    }
+  };
   return new Promise((resolve) => {
     const chunks = [];
     let size = 0;
     let settled = false;
     let timer = null;
-    let killTimer = null;
     const done = (value) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
-      if (killTimer) clearTimeout(killTimer);
       resolve(value);
     };
     child.on("error", () => done({}));
     child.stdout.on("data", (chunk) => {
       size += chunk.length;
       if (size > MAX_OUTPUT) {
-        try { child.kill("SIGKILL"); } catch { /* already gone */ }
+        stop();
         done({});
         return;
       }
@@ -106,12 +111,10 @@ function loginShellEnvironment({ env = process.env, platform = process.platform,
       done(code === 0 ? parseEnvironment(Buffer.concat(chunks).toString("utf8"), start, end) : {});
     });
     timer = setTimeout(() => {
-      try { child.kill("SIGTERM"); } catch { /* already gone */ }
-      killTimer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* already gone */ } }, 500);
-      if (killTimer.unref) killTimer.unref();
+      stop();
+      onTimeout();
       done({});
     }, timeoutMs);
-    if (timer.unref) timer.unref();
   });
 }
 

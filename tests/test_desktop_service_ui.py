@@ -45,6 +45,17 @@ def test_pending_desktop_update_notice_in_the_real_page(client, chrome_page, lan
         controller.busy = False
 
 
+def test_slow_shell_notice_is_translated(client, chrome_page):
+    start(chrome_page, client, wb.create(client, True))
+    chrome_page.eval("freehandLanguage('zh')")
+    source = (Path(__file__).resolve().parents[1] / "desktop" / "main.js").read_text(encoding="utf-8")
+    notice = source.split("function showShellTimeout() {", 1)[1].split("\n}", 1)[0]
+    chrome_page.eval("(() => { let shellTimedOut = true; const win = {webContents: {"
+                     "executeJavaScript: script => Promise.resolve((0, eval)(script))}}; " + notice + " })()")
+    assert chrome_page.eval("$('notice').firstChild.textContent").startswith("你的 shell 启动太慢")
+    review_screenshots(chrome_page, "desktop-slow-shell")
+
+
 @pytest.mark.parametrize('platform', ['win32', 'darwin', 'linux'])
 def test_desktop_automatic_update_setting(client, chrome_page, platform):
     page = chrome_page

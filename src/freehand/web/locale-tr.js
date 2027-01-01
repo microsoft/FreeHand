@@ -1597,6 +1597,10 @@ export default {
   "Your model. Your files. Room to get things done.":
     "Modeliniz. Dosyalarınız. İşinizi rahatça yapabileceğiniz bir alan.",
   "Your resource's name, as it appears in its endpoint address.": "Kaynağınızın uç nokta adresinde görünen adı.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "Kabuğunuzun başlaması çok uzun sürdü, bu yüzden Freehand orada ayarlanan API anahtarlarını "
+      + "okuyamadı. Anahtarı Ayarlar'da kaydedin veya kabuğunuzun başlangıç dosyalarından yavaş komutları kaldırın.",
   "Your skills": "Becerileriniz",
   "Zoom in": "Yakınlaştır",
   "Zoom level": "Yakınlaştırma düzeyi",

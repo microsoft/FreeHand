@@ -1447,6 +1447,9 @@ export default {
     "직접 설정한 한도는 유지됩니다. 아래에서 모델별 한도도 설정할 수 있습니다.",
   "Your model. Your files. Room to get things done.": "내 모델과 내 파일로 마음껏 작업하세요.",
   "Your resource's name, as it appears in its endpoint address.": "엔드포인트 주소에 표시되는 리소스 이름입니다.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "셸 시작이 너무 오래 걸려 Freehand가 셸에 설정된 API 키를 읽지 못했습니다. 설정에서 키를 저장하거나 셸 시작 파일에서 느린 명령을 제거하세요.",
   "Your skills": "내 스킬",
   "Zoom in": "확대",
   "Zoom level": "확대/축소 비율",

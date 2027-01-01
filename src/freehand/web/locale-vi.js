@@ -1588,6 +1588,10 @@ export default {
   "Your model. Your files. Room to get things done.": "Mô hình của bạn. Tệp của bạn. Không gian để làm việc hiệu quả.",
   "Your resource's name, as it appears in its endpoint address.":
     "Tên tài nguyên của bạn như hiển thị trong địa chỉ điểm cuối của tài nguyên.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "Shell của bạn khởi động quá lâu nên Freehand không đọc được các khóa API được đặt trong đó. Hãy lưu "
+      + "khóa trong phần Cài đặt hoặc xóa các lệnh chậm khỏi tệp khởi động của shell.",
   "Your skills": "Kỹ năng của bạn",
   "Zoom in": "Phóng to",
   "Zoom level": "Mức thu phóng",

@@ -1377,6 +1377,9 @@
     "Your manual limits are kept. You can also set limits for individual models below.": "已保留手动限额，也可在下方为单个模型设置限额。",
     "Your model. Your files. Room to get things done.": "用你选择的模型，在你的文件里，把想法变成成果。",
     "Your resource's name, as it appears in its endpoint address.": "资源名称，即端点地址中的那一段。",
+    ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+      + "in Settings, or remove slow commands from your shell's startup files."]:
+      "你的 shell 启动太慢，Freehand 未能读取其中设置的 API 密钥。请在设置中保存密钥，或从 shell 启动文件中移除较慢的命令。",
     "Your skills": "你的技能",
     "Zoom in": "放大",
     "Zoom level": "缩放比例",

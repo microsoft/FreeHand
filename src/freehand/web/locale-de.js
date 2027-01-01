@@ -1633,6 +1633,11 @@ export default {
   "Your model. Your files. Room to get things done.": "Dein Modell. Deine Dateien. Platz für produktives Arbeiten.",
   "Your resource's name, as it appears in its endpoint address.":
     "Der Name deiner Ressource, wie er in der Endpunktadresse steht.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "Deine Shell hat zu lange zum Starten gebraucht, daher konnte Freehand die dort gesetzten "
+      + "API-Schlüssel nicht lesen. Speichere den Schlüssel in den Einstellungen oder entferne langsame "
+      + "Befehle aus den Startdateien deiner Shell.",
   "Your skills": "Deine Skills",
   "Zoom in": "Vergrößern",
   "Zoom level": "Zoomstufe",

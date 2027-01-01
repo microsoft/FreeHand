@@ -26,6 +26,7 @@ let win = null, tray = null, quittingFully = false;
 let unseenTurns = 0, taskbarArt;
 let serviceBin = null, restarting = null, serviceStale = false;
 let serviceEnv = process.env;                        // the child service gets the login shell's missing exports
+let shellTimedOut = false;                            // said once, on the first page
 let address = null;                                   // the page's address, token included
 let allowedOrigin = null;                             // updated whenever keepServer starts a server on a new port
 
@@ -150,6 +151,16 @@ function keepServer(bin) {
       }
     } finally { checking = false; }
   }, 60_000);
+}
+
+function showShellTimeout() {
+  if (!win || !shellTimedOut) return;
+  shellTimedOut = false;
+  const message = "Your shell took too long to start, so Freehand could not read the API keys set there. "
+    + "Save the key in Settings, or remove slow commands from your shell's startup files.";
+  win.webContents.executeJavaScript(`notice(window.freehandI18n?.translate(${JSON.stringify(message)})
+    ?? ${JSON.stringify(message)});`)
+    .catch(() => {});
 }
 
 function showServiceUpdate() {
@@ -423,6 +434,7 @@ function createWindow(url) {
     win.webContents.once("did-fail-load", reveal);
   }
   win.webContents.on("did-finish-load", showServiceUpdate);
+  win.webContents.on("did-finish-load", showShellTimeout);
   win.loadURL(url);
   win.webContents.on("did-navigate-in-page", (_event, target, isMainFrame) => {
     if (isMainFrame) {
@@ -631,7 +643,8 @@ let preparedEnvironment = null;
 function prepareServiceEnvironment() {
   if (!preparedEnvironment) preparedEnvironment = (async () => {
     if (process.platform === "win32" || !app.isPackaged || SMOKE) return;
-    serviceEnv = mergeShellEnvironment(process.env, await loginShellEnvironment({ env: process.env }));
+    serviceEnv = mergeShellEnvironment(process.env, await loginShellEnvironment({
+      env: process.env, onTimeout: () => { shellTimedOut = true; } }));
   })();
   return preparedEnvironment;
 }

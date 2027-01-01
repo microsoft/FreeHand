@@ -1444,6 +1444,9 @@ export default {
     "手動で設定した上限は維持されます。以下でモデルごとに上限を設定することもできます。",
   "Your model. Your files. Room to get things done.": "自分のモデル、自分のファイル。作業に集中できる場所。",
   "Your resource's name, as it appears in its endpoint address.": "エンドポイントのアドレスに記載されているリソース名。",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "シェルの起動に時間がかかりすぎたため、Freehand はそこで設定された API キーを読み取れませんでした。設定でキーを保存するか、シェルの起動ファイルから時間のかかるコマンドを削除してください。",
   "Your skills": "マイスキル",
   "Zoom in": "拡大",
   "Zoom level": "ズーム倍率",

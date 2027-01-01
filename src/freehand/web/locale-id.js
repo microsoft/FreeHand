@@ -1605,6 +1605,10 @@ export default {
   "Your model. Your files. Room to get things done.": "Model Anda. Berkas Anda. Ruang untuk menuntaskan pekerjaan.",
   "Your resource's name, as it appears in its endpoint address.":
     "Nama sumber daya Anda, sesuai yang tertera di alamat endpoint-nya.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "Shell Anda terlalu lama dimulai, sehingga Freehand tidak dapat membaca kunci API yang diatur di "
+      + "sana. Simpan kunci di Pengaturan, atau hapus perintah yang lambat dari file startup shell Anda.",
   "Your skills": "Keterampilan Anda",
   "Zoom in": "Perbesar",
   "Zoom level": "Tingkat perbesaran",

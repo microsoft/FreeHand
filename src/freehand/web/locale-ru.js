@@ -1603,6 +1603,10 @@ export default {
   "Your model. Your files. Room to get things done.": "Ваша модель. Ваши файлы. Простор для работы.",
   "Your resource's name, as it appears in its endpoint address.":
     "Имя вашего ресурса в том виде, в котором оно указано в адресе конечной точки.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "Ваша оболочка запускалась слишком долго, поэтому Freehand не смог прочитать заданные в ней ключи "
+      + "API. Сохраните ключ в настройках или уберите медленные команды из файлов запуска оболочки.",
   "Your skills": "Ваши навыки",
   "Zoom in": "Увеличить масштаб",
   "Zoom level": "Масштаб",

@@ -165,8 +165,9 @@ function harness(first, installed = false, profile = ["state.json"]) {
       }) };
       if (name === "./notice") return { createNotices: () => ({ close() {}, clear() {} }) };
       if (name === "./shellenv") return {
-        async loginShellEnvironment() {
+        async loginShellEnvironment({ onTimeout }) {
           h.shellLookups++;
+          if (h.slowShell) onTimeout();
           return { MIFY_API_KEY: "from-login-shell", FREEHAND_BIN: "/wrong/freehand" };
         },
         mergeShellEnvironment(current, shell) {
@@ -615,6 +616,16 @@ async function check() {
     assert.equal(h.shellLookups, 1, "the login shell is read once, not on every service replacement");
     await h.tick();
     assert.equal(h.starts.length, 2, "successful replacement clears the pending update");
+  }
+
+  {
+    const h = harness({ url: OLD, stale: false });
+    h.slowShell = true;
+    await h.launch();
+    const told = () => h.notices.filter(message => /shell took too long/.test(message)).length;
+    assert.equal(told(), 1, "keys missing because of a slow shell must be explained");
+    await h.window.loadURL(OLD);
+    assert.equal(told(), 1, "and only once per launch");
   }
 
   {
