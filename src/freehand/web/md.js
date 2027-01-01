@@ -1047,7 +1047,8 @@ function diffHtml(patch, split = false, untrackedPath = "") {
     if (line.startsWith("Binary files")) return '<div class="d-note">Binary file</div>';
     if (line.startsWith("\\ ")) return `<div class="d-note">${esc(line.slice(2))}</div>`;
     const text = cls === "d-hunk" ? line : line.slice(1);
-    const body = cls === "d-hunk" ? esc(text) : lang ? highlight(text, lang) : esc(text);
+    // HTML parsing would turn a literal carriage return within a Git line into a newline.
+    const body = (lang && cls !== "d-hunk" ? highlight(text, lang) : esc(text)).replace(/\r/g, "&#13;");
     const number = cls === "d-hunk" ? "" : `<span class="d-num" data-line="${num}"`
       + ` title="${fileLabel("Comment on line $1", num)}"`
       + ` role="button" tabindex="-1">${num}</span>`;

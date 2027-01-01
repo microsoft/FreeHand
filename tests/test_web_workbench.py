@@ -113,11 +113,17 @@ def test_workbench_panels_file_csv_git_and_safe_review(client, chrome_page):
     assert not chrome_page.exceptions
 
 
+def git_additions(page):
+    return page.eval("[...document.querySelectorAll('.git-patch .d-add')].map(row => "
+                     "[row.querySelector('.d-num').dataset.line, row.querySelector('.d-text').textContent])")
+
+
 def test_git_untracked_files_show_numbered_additions_or_a_notice(client, chrome_page):
     page, cwd = chrome_page, client.hub.cwd
     git(cwd, "init", "-b", "main")
     (cwd / "notes & links.md").write_bytes(b"hello\r\n\r\n++ heading\r\n<em>world</em>")
     (cwd / "link.md").symlink_to("notes & links.md")
+    (cwd / "separator.md").symlink_to("one\u2028two.md")
     (cwd / "binary.bin").write_bytes(b"\xff")
     (cwd / "zeros.bin").write_bytes(b"abc\x00def")
     (cwd / "empty.txt").touch()
@@ -132,17 +138,41 @@ def test_git_untracked_files_show_numbered_additions_or_a_notice(client, chrome_
     select("notes & links.md")
     assert page.eval("document.querySelector('.git-patch summary span')?.textContent") == "notes & links.md"
     assert page.eval("document.querySelector('.git-patch .d-hunk').textContent") == "@@ -0,0 +1,4 @@"
-    assert page.eval("[...document.querySelectorAll('.git-patch .d-add')].map(row => "
-                     "[row.querySelector('.d-num').dataset.line, row.querySelector('.d-text').textContent])") == [
-        ["1", "hello"], ["2", " "], ["3", "++ heading"], ["4", "<em>world</em>"]]
+    assert git_additions(page) == [["1", "hello"], ["2", " "], ["3", "++ heading"], ["4", "<em>world</em>"]]
     select("link.md")
-    assert page.eval("document.querySelector('.git-patch .d-add .d-text').textContent") == "notes & links.md"
+    assert git_additions(page) == [["1", "notes & links.md"]]
+    select("separator.md")
+    assert git_additions(page) == [["1", "one\u2028two.md"]]
     for name in ("binary.bin", "zeros.bin"):
         select(name)
         assert "Binary file" in page.eval("document.querySelector('.git-patch').textContent")
     select("empty.txt")
     assert page.eval("document.querySelector('.git-patch').textContent") == "No textual difference."
     assert page.eval("violations") == []
+
+
+def submit_git_feedback(page):
+    assert page.eval("$('dialog').open")
+    page.eval("$('dialog').querySelector('input').value = 'Check this'; "
+              "$('dialog').querySelector('form').requestSubmit()")
+    page.wait_for("input.value.includes('Check this')")
+    return page.eval("input.value")
+
+
+@pytest.mark.parametrize("first", ["first\u2028second\x0cmore", "one\rtwo\x0bthree\x85four\u2029five"])
+def test_git_untracked_diff_and_review_count_only_lf_as_a_line_break(client, chrome_page, first):
+    page, cwd = chrome_page, client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "a.txt").write_bytes(f"{first}\nthird\n".encode("utf-8"))
+    sid = create(client)
+    start(page, client, sid)
+    page.eval("freehandWorkbench.open('git')")
+    page.wait_for("Boolean(document.querySelector('.git-patch .d-hunk'))")
+    assert page.eval("document.querySelector('.git-patch .d-hunk').textContent") == "@@ -0,0 +1,2 @@"
+    assert git_additions(page) == [["1", first], ["2", "third"]]
+    page.eval("document.querySelectorAll('.git-patch .d-add .d-num')[1].click()")
+    assert "Review: a.txt:2\n```\nthird\n```\nCheck this" in submit_git_feedback(page)
+    assert client.hub.controller(sid).agent.meta["model_calls"] == 0
 
 
 @pytest.mark.parametrize("staged", [False, True])
@@ -167,11 +197,7 @@ def test_git_line_feedback_quotes_the_selected_line_in_the_draft(client, chrome_
         page.eval(number + ".dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))")
     else:
         page.eval(number + ".click()")
-    assert page.eval("$('dialog').open")
-    page.eval("$('dialog').querySelector('input').value = 'Check this'; "
-              "$('dialog').querySelector('form').requestSubmit()")
-    page.wait_for("input.value.includes('Check this')")
-    assert "Review: a.txt:1\n```\nnew\n```\nCheck this" in page.eval("input.value")
+    assert "Review: a.txt:1\n```\nnew\n```\nCheck this" in submit_git_feedback(page)
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
 
 
