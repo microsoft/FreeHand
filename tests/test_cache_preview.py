@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from fakes import FakeResponses, say
+from fakes import FakeResponses, call, developer_texts, say
 from freehand import cli, control, session
-from freehand.runtime import agent, cache_preview, providers
+from freehand.runtime import agent, cache_preview, compaction, providers
 
 
 PRICES = {"input": 1e-6, "cached_input": 1e-7}
@@ -126,3 +126,79 @@ def test_missing_session_and_invalid_draft_are_rejected(tmp_path, monkeypatch, c
         assert cli.main(["context-preview", "-", "--session", d.name]) != 0
         captured = capsys.readouterr()
         assert captured.err and "private draft" not in captured.err and not captured.out
+
+
+@pytest.mark.parametrize("provider", [providers.RESPONSES, providers.CHAT, providers.ANTHROPIC])
+def test_preview_checks_both_halves_of_parallel_calls_but_allows_the_active_batch(provider):
+    cfg = {**CFG, "provider": provider}
+    batch = [call("bash", 1), call("bash", 2)]
+    if provider == providers.CHAT:
+        batch = [{"role": "assistant", "tool_calls": [{"id": c["call_id"]} for c in batch]}]
+    elif provider == providers.ANTHROPIC:
+        blocks = [{"type": "tool_use", "id": c["call_id"]} for c in batch]
+        batch = [{"role": "assistant", "content": blocks}]
+    results = [providers.get(provider).tool_result(f"call_bash_{i}", "private") for i in (2, 1)]
+    original = ITEMS + batch + results
+    meta = {"last_context_tokens": 1000, "status": "running", "cache_baseline": {**cfg, "items": len(original)}}
+    for draft in (ITEMS + batch + results[:1], ITEMS + results, ITEMS + results + batch, original + results):
+        with pytest.raises(compaction.ToolPairError, match="remove both"):
+            cache_preview.preview(cfg, meta, original, draft, agent.token_rates)
+    for draft in (ITEMS, original):
+        assert cache_preview.preview(cfg, meta, original, draft, agent.token_rates)
+    # A running command cannot have its own result on disk yet. The runtime keeps the whole batch even if omitted.
+    meta["cache_baseline"]["items"] = len(ITEMS)
+    current = original[:-1]
+    for draft in (ITEMS, current):
+        previewed = cache_preview.preview(cfg, meta, current, draft, agent.token_rates)
+        assert previewed["tokens_before"] == previewed["tokens_after"]
+    # Reusing that same draft after the command completed must not silently pass.
+    meta["cache_baseline"]["items"] = len(original)
+    with pytest.raises(compaction.ToolPairError, match="no matching result"):
+        cache_preview.preview(cfg, meta, original, current, agent.token_rates)
+
+
+def test_broken_draft_is_rejected_by_cli_and_skipping_preview_cannot_send_it(tmp_path, monkeypatch, capsys):
+    server = FakeResponses([
+        [call("bash", 1, command="original")],
+        [call("bash", 2, command="edit"), call("bash", 3, command="next")],
+        [say("ok")],
+    ])
+    try:
+        d = session.create(tmp_path, interactive=True, overrides={**CFG, "api_base": server.url})
+        a = agent.Agent(d)
+        a.start()
+        monkeypatch.setenv("FREEHAND_SESSION", str(d))
+        path = d / "transcript.json"
+        ran = []
+        checks = []
+
+        def bash(args, k):
+            ran.append(args["command"])
+            if args["command"] == "edit":
+                original = path.read_bytes()
+                items = json.loads(original)["items"]
+                bad = [it for it in items if it.get("type") != "function_call_output"]
+                draft = tmp_path / "draft.json"
+                draft.write_text(json.dumps(bad))
+                for flags in ([], ["--json"]):
+                    status = cli.main(["context-preview", str(draft), *flags])
+                    checks.append((status, capsys.readouterr(), path.read_bytes() == original))
+                path.write_bytes(draft.read_bytes())  # Skip preview and try the same invalid edit anyway.
+            return "private result"
+
+        a.tool_bash = bash
+        assert a.submit("keep this request") == ("replied", "ok")
+    finally:
+        server.close()
+    assert len(checks) == 2
+    for status, captured, unchanged in checks:
+        assert status != 0 and not captured.out and unchanged
+        assert "items[" in captured.err and "no matching result" in captured.err and "remove both" in captured.err
+        assert "private" not in captured.err
+    assert ran == ["original", "edit", "next"] and len(server.requests) == 3
+    sent = server.requests[-1]["input"]
+    assert any("no matching result" in text for text in developer_texts(sent))
+    for n in (1, 2, 3):
+        pair = [item["type"] for item in sent if item.get("call_id") == f"call_bash_{n}"]
+        assert pair == ["function_call", "function_call_output"]
+    assert a.meta["transcript_edits"] == 0 and not a.edited_pending

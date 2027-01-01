@@ -157,7 +157,10 @@ def calls_and_results(item: dict[str, Any]) -> tuple[list[str], list[str]]:
     if item.get("role") == "tool":
         results.append(item.get("tool_call_id"))
     calls.extend(c.get("id") for c in item.get("tool_calls") or [])
-    for block in item.get("content") or []:
+    content = item.get("content")
+    if not isinstance(content, list):
+        return calls, results
+    for block in content:
         if not isinstance(block, dict):
             continue
         if block.get("type") == "tool_use":
@@ -165,6 +168,49 @@ def calls_and_results(item: dict[str, Any]) -> tuple[list[str], list[str]]:
         elif block.get("type") == "tool_result":
             results.append(block.get("tool_use_id"))
     return calls, results
+
+
+class ToolPairError(ValueError):
+    """The proposed transcript would send an incomplete tool exchange."""
+
+    def __init__(self, index: int, reason: str) -> None:
+        super().__init__(f"items[{index}]: {reason}. Keep the call and its result together, or remove both.")
+
+
+def with_tail(draft: list[dict[str, Any]], tail: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The editor may have kept some of this turn's calls and results already."""
+    return draft + [item for item in tail if item not in draft]
+
+
+def checked_edit(draft: list[dict[str, Any]], tail: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Check the actual next history, including current-turn items Freehand puts back after an edit."""
+    # The current bash call (including context-preview itself) and the rest of its batch may still be running.
+    running: set[str] = set()
+    for item in tail:
+        calls, results = calls_and_results(item)
+        running.update(calls)
+        running.difference_update(results)
+
+    merged = with_tail(draft, tail)
+    pending: dict[str, int] = {}
+    for i, item in enumerate(merged):
+        calls, results = calls_and_results(item)
+        for key in calls:
+            if not isinstance(key, str) or not key:
+                raise ToolPairError(i, "tool call has no valid ID")
+            if key in pending:
+                raise ToolPairError(i, "duplicate pending tool call")
+            pending[key] = i
+        for key in results:
+            if not isinstance(key, str) or not key:
+                raise ToolPairError(i, "tool result has no valid call ID")
+            if key not in pending:
+                raise ToolPairError(i, "tool result has no matching earlier call")
+            del pending[key]
+    for key, index in pending.items():
+        if key not in running:
+            raise ToolPairError(index, "tool call has no matching result")
+    return merged
 
 
 def user_start(item: dict[str, Any]) -> bool:

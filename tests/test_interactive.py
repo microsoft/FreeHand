@@ -17,8 +17,8 @@ from prompt_toolkit.key_binding import KeyPress
 from prompt_toolkit.keys import Keys
 from rich.console import Console
 
-from fakes import (FakeResponses, call, developer_texts, load_runtime, make_session, say, send_json, send_sse,
-                   stream_events, transcript)
+from fakes import (FakeResponses, call, developer_texts, load_runtime, make_session, rejected_exchange, say, send_json,
+                   send_sse, stream_events, transcript)
 from repl_driver import Driver, wait_until
 from freehand import cli, session, ui
 from freehand.runtime import agent as runtime, progress
@@ -499,8 +499,8 @@ def test_a_rewound_message_stays_removed_when_an_earlier_context_edit_is_rejecte
         agent = app.agent
         assert agent.submit("first") == ("replied", "ok")
         path = d / "transcript.json"
-        orphan = {"type": "function_call_output", "call_id": "orphan", "output": "invalid edit"}
-        path.write_text(json.dumps({"items": [*json.loads(path.read_text())["items"], orphan]}))
+        exchange = rejected_exchange()
+        path.write_text(json.dumps({"items": [*json.loads(path.read_text())["items"], *exchange]}))
         agent.add_user_context("kept")
         assert agent.submit("rewound")[0] == "error"
         picks = iter([1, 0])                            # the newest message, then "Restore conversation"
@@ -511,7 +511,7 @@ def test_a_rewound_message_stays_removed_when_an_earlier_context_edit_is_rejecte
     finally:
         server.shutdown()
         server.server_close()
-    assert len(requests) == 4 and orphan in requests[2] and orphan not in requests[3]
+    assert len(requests) == 4 and exchange[1] in requests[2] and exchange[1] not in requests[3]
     assert [ui.user_item_text(i) for i in requests[3] if i.get("role") == "user"] == ["first", "kept", "again"]
 
 

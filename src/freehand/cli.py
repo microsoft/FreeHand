@@ -819,7 +819,7 @@ def cmd_sessions(args: argparse.Namespace) -> int:
 def cmd_context_preview(args: argparse.Namespace) -> int:
     """Compare a draft with the running session's checkpoint without starting an Agent or acquiring its lock."""
     from freehand import session
-    from freehand.runtime import cache_preview
+    from freehand.runtime import cache_preview, compaction
 
     active = os.environ.get("FREEHAND_SESSION")
     d = session.find(args.session) if args.session else Path(active) if active else None
@@ -836,8 +836,10 @@ def cmd_context_preview(args: argparse.Namespace) -> int:
         raw = sys.stdin.read().encode("utf-8") if args.draft == "-" else osutil.read_bytes(Path(args.draft))
         before = runtime.Agent._transcript_items(original)
         draft = runtime.Agent._transcript_items(raw)
-        preview = cache_preview.estimate(cfg, meta, before, draft, runtime.token_rates,
-                                         mid_turn=meta.get("status") == "running")
+        preview = cache_preview.preview(cfg, meta, before, draft, runtime.token_rates)
+    except compaction.ToolPairError as exc:
+        print(f"Invalid context edit: {exc}", file=sys.stderr)
+        return 1
     except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError, RecursionError):
         print('Cannot read the session or draft. Supply UTF-8 JSON: {"items": [{...}, ...]} or a list of items.',
               file=sys.stderr)
@@ -1472,7 +1474,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--html", action="store_true", help="export: a self-contained web page instead of Markdown")
     p.add_argument("-y", "--yes", action="store_true", help="rm: do not ask")
     p.set_defaults(func=cmd_sessions)
-    p = sub.add_parser("context-preview", help="estimate a draft transcript's cache and input cost without applying it")
+    p = sub.add_parser("context-preview", help="check tool pairs and estimate a draft transcript's input cost")
     p.add_argument("draft", metavar="FILE", help="proposed transcript JSON; - reads stdin")
     p.add_argument("--session", metavar="ID", help="session ID or unique prefix; default: $FREEHAND_SESSION")
     p.add_argument("--json", action="store_true", help="print the estimate as JSON")

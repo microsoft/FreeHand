@@ -71,6 +71,14 @@ def _costs(n: int, m: int, warm: int, kept: int, old: dict, new: dict, writes: b
             "savings_pct": float(saved * 100 / keep) if keep else None, "additional_calls": extra}
 
 
+def preview(cfg: dict[str, Any], meta: dict[str, Any], before: list[dict[str, Any]], draft: list[dict[str, Any]],
+            rates: Callable[..., dict]) -> dict[str, Any] | None:
+    """Check an on-disk proposal. Only the unfinished part of the active batch can still receive results."""
+    count = (meta.get("cache_baseline") or {}).get("items", len(before))
+    tail = before[count:] if meta.get("status") == "running" else []
+    return estimate(cfg, meta, before, compaction.checked_edit(draft, tail), rates)
+
+
 def estimate(cfg: dict[str, Any], meta: dict[str, Any], before: list[dict[str, Any]], draft: list[dict[str, Any]],
              rates: Callable[..., dict], *, mid_turn: bool = False) -> dict[str, Any] | None:
     """Estimate both *next* inputs. Only the last submitted input is assumed warm, never the tool calls just saved."""
@@ -88,7 +96,7 @@ def estimate(cfg: dict[str, Any], meta: dict[str, Any], before: list[dict[str, A
     # The runtime puts any missing current-turn items back. Don't credit a draft for dropping them.
     tail = before[count:]
     if mid_turn and tail:
-        draft = draft + [item for item in tail if item not in draft]
+        draft = compaction.with_tail(draft, tail)
     old, new = _input(cfg, before[:count]), _input(cfg, draft)
     # Calibrate the local character/image weights to the service's reported input, including prompt and tools.
     size = fixed + sum(map(compaction.estimate, old))

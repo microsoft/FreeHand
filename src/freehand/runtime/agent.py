@@ -1140,6 +1140,7 @@ class Agent:
         tail = self.items[start:]
         try:
             items = self._transcript_items(raw)
+            merged = _compaction.checked_edit(items, tail)
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] transcript.json was edited but could not be loaded ({exc}); the previous transcript is used.")
             self.transcript_sha = sha(raw)
@@ -1157,15 +1158,15 @@ class Agent:
         if not self.edited_pending:
             # Rejection discards the entire edit, including calls the editor kept. Only deduplicate the live view.
             self._edit_tail = tail
-        tail = [item for item in tail if item not in items]
-        self.items = self.items + extra if append_view else items + tail
+        added = len(merged) - len(items)
+        self.items = self.items + extra if append_view else merged
         self.transcript_sha = sha(raw)
         if not append_view:
             # What the file now holds, so that a second edit before the next save takes only the items added after it.
             self.saved_len, self.saved_bytes = len(items), len(raw)
         self.edited_pending = True
         self.meta["transcript_edits"] += 1
-        kept = f"; the {len(tail)} items of the current turn were appended after them" if tail and not append_view else ""
+        kept = f"; the {added} items of the current turn were appended after them" if added and not append_view else ""
         self.notes.append(f"[harness] loaded your edited transcript.json ({before} -> {len(items)} items{kept}).")
         # For multiple edits before a model call there is no new cache baseline. Chain the size estimates only.
         t0 = self.context_est or int(self.meta.get("last_context_tokens") or 0)
@@ -1175,7 +1176,7 @@ class Agent:
         self.context_est = t1
         details = dict(when=when, bytes_before=bytes_before, bytes_after=len(raw), tokens_before=t0 or None,
                        tokens_after_est=t1, images_before=i0, images_after=i1, viewed=viewed, cache_preview=preview)
-        self.journal("transcript_edit", items_before=before, items_after=len(items), tail=len(tail), **details)
+        self.journal("transcript_edit", items_before=before, items_after=len(items), tail=added, **details)
         self.observe("transcript_edit", before=before, after=len(items), **details)
 
     def sync(self) -> bool:
