@@ -143,3 +143,24 @@ def test_oversized_turn_stays_whole_and_incomplete_result_is_retried(tmp_path):
     page = index.page(tmp_path)
     assert page['history'][-1]['done']
     assert index.page(tmp_path, page['older'])['history'] + page['history'] == control.history(tmp_path)
+
+
+def test_agent_journal_appends_after_unterminated_entry(tmp_path):
+    from freehand import export
+    from freehand.runtime.agent import Agent
+
+    d = session.create(tmp_path, interactive=True)
+    journal_path = d / 'log' / 'journal.jsonl'
+    journal_path.parent.mkdir(parents=True, exist_ok=True)
+    unterminated = b'{"ts": 1, "kind": "user", "text": "truncated'
+    journal_path.write_bytes(unterminated)
+
+    agent = Agent(d)
+    agent.journal('user', text='First after restart')
+
+    raw = journal_path.read_bytes()
+    assert raw.startswith(unterminated + b'\n')
+    timeline = export.timeline(d)
+    assert any(item.get('text') == 'First after restart' for item in timeline)
+    history = control.history(d)
+    assert any(item.get('text') == 'First after restart' for item in history)
