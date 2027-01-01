@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1061,22 +1062,24 @@ def cmd_web(args: argparse.Namespace) -> int:
 
 
 def _dir_bytes(path: Path) -> int:
-    total = 0
-    if not path.exists():
+    try:
+        info = os.lstat(path)
+    except OSError:
         return 0
-    if path.is_file():
-        try:
-            return path.stat().st_size
-        except OSError:
-            return 0
+    # Match safepath.remove(): never follow symlinks or Windows reparse points when sizing entries.
+    if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_reparse_tag", 0):
+        return info.st_size if stat.S_ISREG(info.st_mode) and not getattr(info, "st_reparse_tag", 0) else 0
+    total = 0
     for root, children, files in os.walk(path):
         if osutil.WINDOWS:
             children[:] = [d for d in children if not osutil.is_link(Path(root) / d)]
         for name in files:
             try:
-                total += (Path(root) / name).stat().st_size
+                st = os.lstat(Path(root) / name)
             except OSError:
-                pass
+                continue
+            if stat.S_ISREG(st.st_mode) and not getattr(st, "st_reparse_tag", 0):
+                total += st.st_size
     return total
 
 
@@ -1173,14 +1176,32 @@ def cmd_gc(args: argparse.Namespace) -> int:
         except (safepath.OutsideRoot, OSError):
             actions.append(f"  skipped {label}: it is reached through a link or is not under {home}")
             return
-        size = 0 if osutil.is_link(path) else _dir_bytes(path)
+        size = _dir_bytes(path)
+        if dry:
+            freed += size
+            actions.append(f"  would remove {label} ({_fmt_bytes(size)})")
+            return
+        try:
+            safepath.remove(home, path)
+        except (safepath.OutsideRoot, OSError) as exc:
+            actions.append(f"  could not remove {label}: {exc}")
+            return
         freed += size
-        actions.append(f"  {'would remove' if dry else 'removed'} {label} ({_fmt_bytes(size)})")
-        if not dry:
-            try:
-                safepath.remove(home, path)
-            except (safepath.OutsideRoot, OSError) as exc:
-                actions.append(f"  could not remove {label}: {exc}")
+        actions.append(f"  removed {label} ({_fmt_bytes(size)})")
+
+    def busy(path: Path) -> bool:
+        if not osutil.can_lock():
+            return False
+        try:
+            with session.session_lock_path(path).open("r") as stream:
+                try:
+                    osutil.lock(stream, exclusive=False, blocking=False)
+                    osutil.unlock(stream)
+                except BlockingIOError:
+                    return True
+        except OSError:
+            pass
+        return False
 
     # 1. Trash entries older than --days
     trash = home / "trash"
@@ -1224,7 +1245,7 @@ def cmd_gc(args: argparse.Namespace) -> int:
                     entry / ".state" / "meta.json").exists() else entry.stat().st_mtime
             except OSError:
                 continue
-            if mtime < cutoff and any(out_dir.iterdir()):
+            if mtime < cutoff and not busy(entry) and any(out_dir.iterdir()):
                 remove(out_dir, f"sessions/{entry.name}/log/outputs")
     # 4. Reconcile snapshot pins after the trash has been processed.
     from freehand import snapshot_gc
