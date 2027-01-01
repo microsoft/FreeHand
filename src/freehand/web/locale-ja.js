@@ -913,6 +913,8 @@ export default {
   "Pinned": "ピン留め済み",
   "Pinned to the top": "先頭に固定しました",
   "Pinned to the top of the list": "リストの先頭に固定しました",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP 接続は暗号化されません。ネットワーク上の他の人に API キーやメッセージを読み取られる可能性があります。",
   "Plan limits": "プランの利用上限",
   "Pop stash": "スタッシュを適用して削除",
   "Press keys…": "キーを押してください…",
@@ -1361,6 +1363,8 @@ export default {
   "Use an uppercase key variable, such as CUSTOM_API_KEY.": "キーの変数名には CUSTOM_API_KEY のように大文字を使用してください。",
   "Use folder name": "フォルダー名を使用",
   "Use for new conversations": "新しい会話で使用",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "自分のネットワーク外のホストには HTTPS を使用してください。HTTP では API キーが暗号化されずに送信されます。",
   "Use worktree": "ワークツリーを使用",
   "Use your ChatGPT plan": "ChatGPT のプランを利用",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "

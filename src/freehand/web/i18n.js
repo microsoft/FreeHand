@@ -870,6 +870,8 @@
     "Pinned": "已置顶",
     "Pinned to the top": "已置顶",
     "Pinned to the top of the list": "已置顶",
+    "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+      "HTTP 连接未加密：网络中的其他人可能读取你的 API 密钥和消息。",
     "Plan limits": "订阅额度",
     "Pop stash": "恢复最近的贮藏",
     "Press keys…": "按下快捷键…",
@@ -1298,6 +1300,8 @@
     "Use an uppercase key variable, such as CUSTOM_API_KEY.": "请使用大写密钥变量名，例如 CUSTOM_API_KEY。",
     "Use folder name": "使用文件夹名",
     "Use for new conversations": "用于新会话",
+    "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+      "不在你本地网络中的地址请使用 HTTPS：HTTP 会以明文发送 API 密钥。",
     "Use worktree": "使用工作树",
     "Use your ChatGPT plan": "使用你的 ChatGPT 订阅",
     ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "

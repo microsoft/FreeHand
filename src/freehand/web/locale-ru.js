@@ -1010,6 +1010,8 @@ export default {
   "Pinned": "Закреплённые",
   "Pinned to the top": "Закреплено вверху",
   "Pinned to the top of the list": "Закреплено вверху списка",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP не шифруется: другие люди в сети могут прочитать ваш ключ API и сообщения.",
   "Plan limits": "Лимиты тарифа",
   "Pop stash": "Применить изменения и удалить запись из stash",
   "Press keys…": "Нажмите клавиши…",
@@ -1514,6 +1516,8 @@ export default {
     "Имя переменной с ключом должно быть в верхнем регистре, например CUSTOM_API_KEY.",
   "Use folder name": "Использовать имя папки",
   "Use for new conversations": "Использовать для новых бесед",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "Используйте HTTPS для узла за пределами вашей сети: по HTTP ключ API был бы отправлен без шифрования.",
   "Use worktree": "Использовать рабочее дерево",
   "Use your ChatGPT plan": "Использовать подписку ChatGPT",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "

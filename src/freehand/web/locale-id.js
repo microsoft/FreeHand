@@ -1005,6 +1005,8 @@ export default {
   "Pinned": "Disematkan",
   "Pinned to the top": "Disematkan di atas",
   "Pinned to the top of the list": "Disematkan di bagian atas daftar",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP tidak terenkripsi: orang lain di jaringan dapat membaca kunci API dan pesan Anda.",
   "Plan limits": "Batas paket",
   "Pop stash": "Pop stash",
   "Press keys…": "Tekan tombol…",
@@ -1515,6 +1517,8 @@ export default {
     "Gunakan nama variabel kunci dengan huruf kapital, seperti CUSTOM_API_KEY.",
   "Use folder name": "Gunakan nama folder",
   "Use for new conversations": "Gunakan untuk percakapan baru",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "Gunakan HTTPS untuk host di luar jaringan Anda sendiri: HTTP akan mengirim kunci API tanpa enkripsi.",
   "Use worktree": "Gunakan worktree",
   "Use your ChatGPT plan": "Gunakan paket ChatGPT Anda",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "

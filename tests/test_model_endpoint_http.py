@@ -24,6 +24,8 @@ def test_a_server_on_the_persons_own_network_may_use_plain_http(url):
 @pytest.mark.parametrize("url", [
     "http://api.example.com/v1",
     "http://8.8.8.8/v1",
+    "http://134744072/v1",
+    "http://0x08080808/v1",
     "http://[2001:4860:4860::8888]/v1",
 ])
 def test_plain_http_to_a_public_host_is_refused(url):

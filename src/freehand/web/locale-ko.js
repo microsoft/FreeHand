@@ -912,6 +912,8 @@ export default {
   "Pinned": "고정됨",
   "Pinned to the top": "맨 위에 고정됨",
   "Pinned to the top of the list": "목록 맨 위에 고정됨",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP 연결은 암호화되지 않습니다. 네트워크의 다른 사람이 API 키와 메시지를 읽을 수 있습니다.",
   "Plan limits": "요금제 한도",
   "Pop stash": "스태시 적용 후 삭제",
   "Press keys…": "키를 누르세요…",
@@ -1363,6 +1365,8 @@ export default {
   "Use an uppercase key variable, such as CUSTOM_API_KEY.": "CUSTOM_API_KEY와 같이 대문자로 된 키 변수를 사용하세요.",
   "Use folder name": "폴더 이름 사용",
   "Use for new conversations": "새 대화에 사용",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "내 네트워크 밖의 호스트에는 HTTPS를 사용하세요. HTTP를 사용하면 API 키가 암호화되지 않은 채 전송됩니다.",
   "Use worktree": "워크트리 사용",
   "Use your ChatGPT plan": "ChatGPT 요금제 사용",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "

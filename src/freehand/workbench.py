@@ -290,7 +290,8 @@ def local_host(host: str | None) -> bool:
     try:
         address = ipaddress.ip_address(name)
     except ValueError:
-        return "." not in name            # a single-label name is resolved on the local network
+        # A single-label name is resolved on the local network. A number is not a name: 134744072 is 8.8.8.8.
+        return "." not in name and not re.fullmatch(r"\d+|0x[0-9a-f]*", name)
     return address.is_loopback or address.is_private or address.is_link_local
 
 

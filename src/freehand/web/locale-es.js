@@ -1017,6 +1017,8 @@ export default {
   "Pinned": "Fijadas",
   "Pinned to the top": "Fijado arriba",
   "Pinned to the top of the list": "Fijado al principio de la lista",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP no está cifrado: otras personas en la red podrían leer tu clave de API y tus mensajes.",
   "Plan limits": "Límites del plan",
   "Pop stash": "Aplicar y eliminar el stash",
   "Press keys…": "Pulsa las teclas…",
@@ -1528,6 +1530,8 @@ export default {
     "Usa una variable en mayúsculas para la clave, como CUSTOM_API_KEY.",
   "Use folder name": "Usar el nombre de la carpeta",
   "Use for new conversations": "Usar en nuevas conversaciones",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "Usa HTTPS para un host fuera de tu propia red: HTTP enviaría la clave de API sin cifrar.",
   "Use worktree": "Usar worktree",
   "Use your ChatGPT plan": "Usa tu plan de ChatGPT",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "

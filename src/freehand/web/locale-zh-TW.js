@@ -880,6 +880,8 @@ export default {
   "Pinned": "已置頂",
   "Pinned to the top": "已置頂",
   "Pinned to the top of the list": "已置頂",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP 連線未加密：網路中的其他人可能讀取你的 API 金鑰和訊息。",
   "Plan limits": "訂閱額度",
   "Pop stash": "恢復最近的貯藏",
   "Press keys…": "按下快捷鍵…",
@@ -1317,6 +1319,8 @@ export default {
   "Use an uppercase key variable, such as CUSTOM_API_KEY.": "請使用大寫金鑰變數名，例如 CUSTOM_API_KEY。",
   "Use folder name": "使用資料夾名",
   "Use for new conversations": "用於新會話",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "不在你本機網路中的位址請使用 HTTPS：HTTP 會以明文傳送 API 金鑰。",
   "Use worktree": "使用工作樹",
   "Use your ChatGPT plan": "使用你的 ChatGPT 訂閱",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
