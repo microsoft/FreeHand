@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import subprocess
 import sys
@@ -1055,6 +1056,8 @@ def test_a_branch_does_not_inherit_a_journal_line_caught_mid_write(project):
 
 
 def test_a_session_is_named_after_its_first_exchange_unless_the_person_named_it(project, monkeypatch):
+    hooks = []
+    monkeypatch.setattr(control.hooks, "run_event", lambda event, payload, **kw: hooks.append((event, payload)))
     monkeypatch.setattr(session, "auto_titles", lambda: True)
     srv = FakeResponses([[say("Use a bisect.")], [say("“Finding a slow commit.”")], [say("Again.")]])
     try:
@@ -1074,6 +1077,10 @@ def test_a_session_is_named_after_its_first_exchange_unless_the_person_named_it(
         assert len(srv.requests) == 3
     finally:
         srv.close()
+    base = {"session": sid, "cwd": str(project.hub.cwd), "interface": "web"}
+    assert hooks[0] == ("on_session_start", dict(base, pid=os.getpid()))
+    assert hooks[1:] == [("post_turn", dict(base, status="replied", elapsed_s=e["elapsed_s"]))
+                         for e in seen if e["type"] == "turn_end"]
     named = session.create(project.hub.cwd, interactive=True)
     session.set_title(named, "Mine")
     assert session.auto_title(named) is None                                   # the person's name stays

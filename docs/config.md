@@ -424,13 +424,34 @@ Freehand has no sandbox: commands run with your account's permissions. See the
 | Key | Values | Default | Meaning |
 |---|---|---|---|
 | `shell_environment_policy` | object | inherit all | subprocess env policy: `inherit` (`all`/`core`/`none`), `ignore_default_excludes` (`false` scrubs `*KEY*`/`*SECRET*`/`*TOKEN*`), `exclude`, `include_only`, `set` |
-| `hooks` | `{"<event>": [...]}` | none | user-only lifecycle hooks (`on_session_start`, `on_session_end`, `pre_bash`, `post_bash`, `post_turn`); non-zero `pre_bash` blocks the command |
+| `hooks` | `{"<event>": [...]}` | none | user-only lifecycle hooks (below); non-zero `pre_bash` blocks the command |
 | `model_catalog_url` | URL or `null` | `https://models.dev/api.json` | catalog read daily in the background and by `freehand models --sync` for context windows and pricing; `null` disables both |
 | `projects` | `{"<path>": "trusted" \| "untrusted"}` | none | your answers to "Do you trust the files in this folder?": whether its `AGENTS.md` and project skills are loaded |
 
-The interactive terminal sends `on_session_end` with the `session` ID and `cwd` it is leaving, before the next
-`on_session_start` on a switch and once on normal exit. The saved session can still be resumed. Finishing a turn
-does not send this event, and a forced process kill cannot guarantee delivery.
+Set hooks in `~/.freehand/config.json`, for example `{"hooks": {"on_idle": ["~/.freehand/notify.sh"]}}`.
+Each command receives a JSON object on stdin with `event`, the `session` ID and `cwd` (the working directory).
+Only `pre_bash` can block a command. The other hooks are observational: their output and exit status do not
+change what the model sees.
+
+- `on_session_start` runs when Freehand attaches to a session. It includes `interface` (`"terminal"`, `"web"`
+  or `"headless"` for `freehand -p`) and `pid` (the Freehand process ID, not the hook's). Check `interface`
+  before changing a terminal tab or pane.
+- `pre_bash` and `post_bash` receive `command` before and after a model shell command. `post_bash` also receives
+  `exit_code` and `duration_s`.
+- `post_turn` reports `status` and `elapsed_s` for a turn, with `interface` set to `"terminal"` or `"web"`.
+  In the terminal another queued turn can follow immediately.
+
+These events run only in the interactive terminal and include `"interface": "terminal"`:
+
+- `on_input` runs once when a message is accepted. `text` is the submitted text, before expanding slash commands
+  or adding session context. `queued` is `false` for a new turn and `true` for a message sent while the model
+  works. Delivering a queued message does not send a second event.
+- `on_title_change` includes the new `title` after `/rename` or when background naming succeeds while that
+  session is still active.
+- `on_idle` runs when the terminal finishes a turn with no queued follow-ups left, not between queued turns.
+- `on_session_end` includes `pid` and identifies the session and directory being left. It runs before the next
+  `on_session_start` on a switch and once on normal exit, not after each turn. The saved session can still be
+  resumed. A forced process kill cannot guarantee delivery.
 
 Freehand waits for a hook's own command; processes the hook starts in the background keep running after it exits.
 Redirect such a process's output (`cmd > /dev/null 2>&1 &`, or to a log file): otherwise what it prints is kept in a
