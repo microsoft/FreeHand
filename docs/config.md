@@ -9,6 +9,7 @@ that uses only its own personal skills. Trusted project skills are still availab
 | `config.json` | your settings: the defaults of new sessions, and how the interface looks |
 | `auth.json` | credentials (mode 0600): the ChatGPT sign-in and API keys saved with `freehand login` |
 | `AGENTS.md` | your own instructions, given to the model at the start of every session |
+| `prompt.md` | optional replacement for the bundled base system prompt on new sessions |
 | `skills/` | your skills (see [Skills](usage.md#skills)) |
 | `sessions/` | one directory per session |
 | `workspaces/` | persistent working directories for No project sessions; kept when conversations are deleted |

@@ -153,6 +153,30 @@ class SettingsError(ValueError):
     """config.json is there but cannot be used; the message says where and why."""
 
 
+class PromptError(ValueError):
+    """$FREEHAND_HOME/prompt.md is there but cannot be read; the message says where and why."""
+
+
+def prompt_file() -> Path | None:
+    """The person's own base system prompt for new sessions: prompt.md in $FREEHAND_HOME."""
+    f = auth.home() / "prompt.md"
+    return f if f.is_file() else None
+
+
+def base_prompt() -> str:
+    """The base system prompt for a new session: $FREEHAND_HOME/prompt.md if present, else the bundled prompt."""
+    override = prompt_file()
+    if override is not None:
+        try:
+            # Strip an optional UTF-8 BOM so Windows editors that save one do not inject U+FEFF into the prompt.
+            return osutil.read_text(override).removeprefix("\ufeff")
+        except (FileNotFoundError, IsADirectoryError):
+            pass
+        except (OSError, UnicodeDecodeError) as exc:
+            raise PromptError(f"{override} cannot be read ({exc}).") from None
+    return PROMPT.read_text(encoding="utf-8")
+
+
 def settings_path() -> Path:
     return auth.home() / "config.json"
 
@@ -833,22 +857,23 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
-           config: dict[str, Any] | None = None) -> Path:
+           prompt: str | None = None, config: dict[str, Any] | None = None) -> Path:
+    # Read before creating session or workspace directories so a bad override leaves nothing behind.
+    if prompt is None:
+        prompt = base_prompt()
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
-    d.mkdir(parents=True)
-    if cwd is None:
+    workspace = cwd is None
+    if workspace:
         project = False
         # Outside the session: trashing its conversation must not remove files a branch still works on.
         cwd = (auth.home() / "workspaces" / sid).resolve()
-        cwd.mkdir(parents=True)
-    prompt = PROMPT.read_text(encoding="utf-8")
-    prompt += DISPLAY_NOTE if web else ""
-    (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8", newline="\n")
+    # Also decided before anything is written: settings this cannot be used must not leave a half-made session
+    # behind (one forked into would keep the placeholder prompt.md as its whole system prompt).
     if config is None:
         config = new_config(cwd, interactive=interactive, overrides=overrides)
     else:
-        config = dict(config, workdir=str(cwd))  # the worktree or scratch folder now exists
+        config = dict(config, workdir=str(cwd))
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is
@@ -856,6 +881,11 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     config.setdefault("project_instructions", trust(trusted_in) is True if project else False)
     if not project:
         config.update(workdir=str(cwd), project_instructions=False)
+    d.mkdir(parents=True)
+    if workspace:
+        cwd.mkdir(parents=True)
+    prompt += DISPLAY_NOTE if web else ""
+    (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8", newline="\n")
     (d / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
     info = {"id": sid, "cwd": str(cwd), "project": str(cwd) if project else None,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "interactive": interactive}
@@ -1062,14 +1092,24 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     if items is None:
         items = _transcript_items(d)
     src = info(d)
+    saved = (d / "prompt.md").is_file()
+    # The copy overwrites prompt.md from the source session, so a broken user override must not block forking.
     new = create(Path(src.get("cwd") or Path.cwd()), interactive=bool(src.get("interactive", True)),
-                 project=project_path(src) is not None)
-    for name in ("config.json", "prompt.md", "snapshots.json"):
-        if (d / name).exists():
-            shutil.copy2(d / name, new / name)
-    for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
-        if (d / name).is_dir():
-            shutil.copytree(d / name, new / name)
+                 project=project_path(src) is not None, prompt="" if saved else None)
+    try:
+        # prompt.md first and without another existence check: a source file that vanished, or a copy that
+        # fails, must not leave a session to resume whose prompt is the placeholder create() wrote for these.
+        if saved:
+            shutil.copy2(d / "prompt.md", new / "prompt.md")
+        for name in ("config.json", "snapshots.json"):
+            if (d / name).exists():
+                shutil.copy2(d / name, new / name)
+        for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
+            if (d / name).is_dir():
+                shutil.copytree(d / name, new / name)
+    except OSError:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
     (new / "log").mkdir(exist_ok=True)
     copy_journal(d, new)
     meta = {}

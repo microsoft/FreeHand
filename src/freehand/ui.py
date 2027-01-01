@@ -2045,6 +2045,9 @@ class Interactive:
                 return None
             try:
                 return self.command(stripped)
+            except session.PromptError as exc:        # $FREEHAND_HOME/prompt.md broke while the session was open
+                self.say(str(exc), "err")
+                return None
             except session.SettingsError as exc:      # config.json broke while the session was open
                 self.say(f"Not saved as a default: {exc}", "err")
                 return None
@@ -3123,7 +3126,11 @@ class Interactive:
         if self.agent.items or self.busy:
             return False
         before = self.dir
-        d = session.create(self.cwd, interactive=True, overrides=self.permissions())
+        try:
+            d = session.create(self.cwd, interactive=True, overrides=self.permissions())
+        except session.PromptError as exc:
+            self.say(str(exc), "err")
+            return False
         cfg = json.loads(osutil.read_text((d / "config.json")))
         usable = session.credentials_problem(cfg) is None
         discard(before if usable else d)
@@ -3488,9 +3495,12 @@ class Interactive:
                 if items:
                     self.say("This session has been used in another Freehand. /new starts a fresh session.", "err")
                     return
+                # Validate before activating the connection so a bad prompt override leaves config.json untouched.
+                prompt = session.base_prompt()
                 connections.mutate({"operation": "activate", "id": cid, "model": model})
                 overrides = {k: v for k, v in self.overrides.items() if k not in session.CONNECTION_SETTINGS}
-                d = session.create(self.cwd, interactive=True, overrides={**overrides, **self.permissions()})
+                d = session.create(self.cwd, interactive=True, overrides={**overrides, **self.permissions()},
+                                   prompt=prompt)
                 self.open(d)
                 self.overrides = overrides
                 self.model_cache.clear()

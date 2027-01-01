@@ -1086,6 +1086,8 @@ class Hub:
             config = session.new_config(cwd or self.cwd, interactive=True, settings=settings)
             if ui.models_scope(config) != picker.get("models_scope"):
                 raise ApiError(409, "The connection changed. Check the model picker and try again.")
+        # Validate before creating a git worktree so a bad prompt override leaves no orphan worktree behind.
+        prompt = session.base_prompt()
         if worktree and cwd is not None:              # a branch and folder of its own, then the session in it
             if not isinstance(worktree, dict):
                 raise ApiError(400, "Invalid worktree.")
@@ -1093,9 +1095,9 @@ class Hub:
             base = str(worktree.get("base") or "")
             target = gitflow.new_worktree(cwd, worktree.get("branch"), base)
             checkout = {"project": cwd, "branch": worktree["branch"], "base": base}
-            d = session.create(target, interactive=True, worktree=checkout, web=True, config=config)
+            d = session.create(target, interactive=True, worktree=checkout, web=True, config=config, prompt=prompt)
         else:
-            d = session.create(cwd, interactive=True, web=True, config=config)
+            d = session.create(cwd, interactive=True, web=True, config=config, prompt=prompt)
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
         return self.controller(d.name)
@@ -1239,7 +1241,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": str(exc), "code": exc.code}, exc.status)
         except ApiError as exc:
             self.json(exc.payload, exc.status)
-        except (ControlError, session.SettingsError) as exc:
+        except (ControlError, session.SettingsError, session.PromptError) as exc:
             self.json({"error": str(exc), "code": "refused", "detail": getattr(exc, "detail", "")}, 409)
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -1538,7 +1540,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json(exc.payload, exc.status)
         except workbench.WorkbenchError as exc:
             self.json({"error": str(exc), "code": exc.code}, exc.status)
-        except (ControlError, session.SettingsError) as exc:
+        except (ControlError, session.SettingsError, session.PromptError) as exc:
             self.json({"error": str(exc), "code": "refused", "detail": getattr(exc, "detail", "")}, 409)
         except Exception as exc:  # noqa: BLE001
             self.json(unexpected(exc), 500)

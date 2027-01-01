@@ -138,7 +138,9 @@ A turn longer than 30 seconds rings the terminal bell when it ends; set `"notify
 The first message of a session carries the environment (cwd, OS, shell, date, git root), your own
 `~/.freehand/AGENTS.md` if you keep one, every `AGENTS.md` from the repository root down to the current directory
 (`CLAUDE.md` where a directory has no `AGENTS.md`), and one line per skill. The system prompt is
-[`src/freehand/prompt.md`](../src/freehand/prompt.md): seven lines.
+[`src/freehand/prompt.md`](../src/freehand/prompt.md) (seven lines), or `~/.freehand/prompt.md` (in `$FREEHAND_HOME`)
+for new sessions when that file exists; Freehand still appends its interface notes, and resumed sessions keep their
+saved prompt.
 
 ## Skills
 
@@ -420,6 +422,7 @@ when the working directory is your home directory.
 | `~/.freehand/auth.json` | credentials (mode 0600): the ChatGPT sign-in and saved API keys |
 | `~/.freehand/config.json` | your settings: every key is in [config.md](config.md) |
 | `~/.freehand/AGENTS.md` | your own instructions for every session |
+| `~/.freehand/prompt.md` | optional base system prompt override for new sessions |
 | `~/.agents/skills/`, `~/.freehand/skills/` | your skills |
 | `~/.freehand/sessions/` | one directory per session: transcript, journal, call trace, its list of snapshots |
 | `~/.freehand/snapshots/` | one repository per folder worked in, holding the snapshots of all its sessions |

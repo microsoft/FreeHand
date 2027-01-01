@@ -273,6 +273,9 @@ class Server:
             reply = {"result": result}
         except RpcError as exc:
             reply = {"error": {"code": exc.code, "message": exc.message}}
+        except session.PromptError as exc:
+            # $FREEHAND_HOME/prompt.md cannot be read; the reply below would send the user chasing MCP settings.
+            reply = {"error": {"code": -32602, "message": str(exc)}}
         except ValueError:
             reply = {"error": {"code": -32602, "message": "Invalid session or MCP configuration."}}
         except control.ControlError:
