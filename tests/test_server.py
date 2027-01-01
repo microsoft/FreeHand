@@ -2547,3 +2547,39 @@ def test_pending_followup_survives_restart_until_draft_save(tmp_path, stopped, r
         assert json.loads(saved["freehand.draftImages"])[sid] == [image]
     finally:
         third.close()
+
+
+def test_non_ascii_digits_in_state_and_events_do_not_500(client):
+    session.set_trust(client.hub.cwd, True)
+    sid = client.request("/api/sessions", {})[1]["id"]
+    status, data = client.request("/api/state?projects=" + urllib.parse.quote("²"))
+    assert status == 200 and isinstance(data.get("projects"), list)
+
+    for suffix, extra in (("", {"Last-Event-ID": "²"}), ("?after=" + urllib.parse.quote("²"), {})):
+        req = urllib.request.Request(
+            f"{client.base}/api/sessions/{sid}/events{suffix}",
+            headers={"Authorization": f"Bearer {client.hub.token}", **extra},
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            assert resp.status == 200
+            lines = [resp.readline(), resp.readline()]
+        assert any(line.startswith(b"data: ") and json.loads(line[6:])["type"] == "hello" for line in lines)
+
+
+def test_rewind_and_branch_reject_malformed_message_index_with_400(client):
+    session.set_trust(client.hub.cwd, True)
+    sid = client.request("/api/sessions", {})[1]["id"]
+    at = f"/api/sessions/{sid}"
+    assert client.request(at + "/rewind-preview")[0] == 409
+    for raw in ("abc", "²", "1.5", "null"):
+        assert client.request(at + "/rewind-preview?n=" + urllib.parse.quote(raw))[0] == 400
+    for bad in (None, "", True, "abc", "²", [0], {"n": 0}, 1.5):
+        assert client.request(at + "/rewind", {"n": bad, "what": "conversation"})[0] == 400
+        assert client.request(at + "/branch", {"n": bad})[0] == 400
+
+
+def test_message_rejects_non_list_images_with_400(client):
+    session.set_trust(client.hub.cwd, True)
+    sid = client.request("/api/sessions", {})[1]["id"]
+    for bad in (123, True, "abc", {"data": ""}):
+        assert client.request(f"/api/sessions/{sid}/message", {"text": "hi", "images": bad})[0] == 400
