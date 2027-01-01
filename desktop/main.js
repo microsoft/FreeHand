@@ -198,6 +198,7 @@ function windowChrome(platform, dark) {
   return { titleBarStyle: "hidden", titleBarOverlay: { ...titleBarColors(dark), height: TITLE_BAR_HEIGHT } };
 }
 
+const fixedMenuKeys = new Set(["Mod+O", "Mod+F", "Mod+G", "Mod+Shift+G", "Mod+="]);
 function buildMenu() {
   const mac = process.platform === "darwin";
   const quit = process.platform === "win32"
@@ -207,7 +208,11 @@ function buildMenu() {
   const zoomKeys = mac ? [] : [["zoomIn", "CmdOrCtrl+="], ["zoomIn", "CmdOrCtrl+numadd"],
     ["zoomOut", "CmdOrCtrl+numsub"]].map(([role, accelerator]) => ({ role, accelerator, visible: false }));
   const shortcuts = readState().shortcuts || {};
-  const accelerator = (name, fallback) => (shortcuts[name] || fallback).replace("Mod", "CmdOrCtrl");
+  // The first menu is built before the renderer can clean up old settings.
+  const accelerator = (name, fallback) => {
+    const key = shortcuts[name] || fallback;
+    return (fixedMenuKeys.has(key) ? fallback : key).replace("Mod", "CmdOrCtrl");
+  };
   const settings = { label: "Settings…", accelerator: accelerator("settings", "Mod+,"), click: () => tell("settings") };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(mac ? [{ role: "appMenu", submenu: [{ role: "about" }, { type: "separator" }, settings,
@@ -1018,8 +1023,8 @@ ipcMain.handle("set-shortcuts", (event, keys) => {
   const values = Object.values(keys);
   if (new Set(values).size !== values.length || Object.entries(keys).some(([key, value]) => !allowed.has(key)
     || typeof value !== "string" || !/^(?:Mod\+)?(?:Alt\+)?(?:Shift\+)?[A-Z0-9,./;`=-]$/.test(value)
-    || !value.includes("+") || ["Mod+Q", "Mod+W", "Mod+R", "Mod+L", "Mod+T", "Mod+C", "Mod+V", "Mod+X",
-      "Mod+Z", "Mod+A", "Mod+O"].includes(value))) throw new Error("Invalid or conflicting shortcut");
+    || !value.includes("+") || fixedMenuKeys.has(value) || ["Mod+Q", "Mod+W", "Mod+R", "Mod+L", "Mod+T",
+      "Mod+C", "Mod+V", "Mod+X", "Mod+Z", "Mod+A"].includes(value))) throw new Error("Invalid or conflicting shortcut");
   remember({ shortcuts: keys });
   buildMenu();
 });

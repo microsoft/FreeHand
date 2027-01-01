@@ -109,10 +109,14 @@ async function check() {
       assert.equal(name, "set-shortcuts"); setShortcuts = handler;
     } },
   });
+  vm.runInContext(main.slice(main.indexOf("const fixedMenuKeys"), main.indexOf("function buildMenu()")), shortcuts);
   vm.runInContext(main.slice(main.indexOf('ipcMain.handle("set-shortcuts"')), shortcuts);
   setShortcuts({}, { new: "Mod+N", panel: "Mod+Alt+B" });
   assert.equal(remembered.shortcuts.panel, "Mod+Alt+B");
-  assert.throws(() => setShortcuts({}, { panel: "Mod+Q" }), /conflicting/);
+  for (const key of ["Mod+Q", "Mod+F", "Mod+G", "Mod+Shift+G", "Mod+="]) {
+    assert.throws(() => setShortcuts({}, { panel: key }), /conflicting/);
+  }
+  assert.equal(remembered.shortcuts.panel, "Mod+Alt+B");
 }
 
 check().then(() => console.log("ok")).catch((error) => { console.error(error); process.exitCode = 1; })

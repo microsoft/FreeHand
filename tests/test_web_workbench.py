@@ -437,6 +437,27 @@ def test_open_folder_keeps_its_native_shortcut(client, chrome_page):
     assert page.eval("[menuKeys.new, menuKeys.switcher]") == ["Mod+Shift+Y", "Mod+K"]
 
 
+def test_fixed_find_and_zoom_shortcuts_survive_startup_and_rebinding(client, chrome_page):
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+        localStorage.setItem('freehand.keybindings', JSON.stringify({
+          new: 'Mod+F', tasks: 'Mod+G', panel: 'Mod+Shift+G', files: 'Mod+=', sidebar: 'Alt+9'
+        }));
+        window.freehandDesktop = {platform: 'win32', setShortcuts: async keys => { window.menuKeys = keys; }};
+    """})
+    start(page, client, create(client))
+    assert page.eval("recall('freehand.keybindings', {})") == {"sidebar": "Alt+9"}
+    page.eval("void openSettings('shortcuts')")
+    page.wait_for("Boolean(dialog.querySelector('.keys-button'))")
+    page.eval("""for (const key of ['f', 'g', 'G', '=']) {
+        dialog.querySelector('.keys-button').click();
+        document.dispatchEvent(new KeyboardEvent('keydown', {key, ctrlKey: true, shiftKey: key === 'G'}));
+    }""")
+    assert page.eval("recall('freehand.keybindings', {})") == {"sidebar": "Alt+9"}
+    assert page.eval("[menuKeys.new, menuKeys.tasks, menuKeys.panel, menuKeys.files]") == [
+        "Mod+N", "Alt+4", "Mod+Alt+B", "Alt+1"]
+
+
 def test_sidebar_refresh_keeps_keyboard_focus(client, chrome_page):
     from test_no_project import record
     sid = create(client)

@@ -6,12 +6,12 @@ const vm = require("node:vm");
 const main = fs.readFileSync(path.join(__dirname, "..", "desktop", "main.js"), "utf8");
 const slice = (from, to) => main.slice(main.indexOf(from), main.indexOf(to));
 
-function load(platform) {
+function load(platform, shortcuts = {}) {
   const listeners = {}, overlays = [];
   let template;
   const context = vm.createContext({
     quitLabel: () => "Quit Freehand completely", quitFreehand() {},
-    process: { platform }, readState: () => ({}), tell() {}, pickFolder() {}, checkUpdates() {}, dialog: {},
+    process: { platform }, readState: () => ({ shortcuts }), tell() {}, pickFolder() {}, checkUpdates() {}, dialog: {},
     Menu: { setApplicationMenu() {}, buildFromTemplate: (items) => { template = items; } },
     ipcMain: { on: (name, fn) => { listeners[name] = fn; } },
     trusted: (event) => Boolean(event && event.trusted),
@@ -27,6 +27,12 @@ function load(platform) {
   return { context, listeners, overlays, items, keys };
 }
 
+for (const platform of ["win32", "linux", "darwin"]) {
+  const { items } = load(platform, { new: "Mod+F", sidebar: "Alt+9" });
+  assert.equal(items.filter(item => item.accelerator === "CmdOrCtrl+F").length, 1);
+  assert.ok(items.some(item => item.accelerator === "CmdOrCtrl+N"));
+  assert.ok(items.some(item => item.accelerator === "Alt+9"));
+}
 const windows = load("win32");
 assert.equal(windows.items.find((item) => item.accelerator === "Ctrl+Q").click, windows.context.quitFreehand);
 assert.ok(load("linux").items.some((item) => item.role === "quit"));

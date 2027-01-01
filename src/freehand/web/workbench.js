@@ -13,6 +13,8 @@
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1]); };
   const defaultKeys = { new: "Mod+N", switcher: "Mod+K", settings: "Mod+,", sidebar: "Mod+B",
     files: "Alt+1", git: "Alt+2", terminal: "Mod+J", tasks: "Alt+4", health: "Alt+5", panel: "Mod+Alt+B" };
+  // Open Folder, Find, Find Next, Find Previous and Zoom In belong to the desktop menu.
+  const menuKeys = new Set(["Mod+O", "Mod+F", "Mod+G", "Mod+Shift+G", "Mod+="]);
   let cancelRecording = null;
   dialog.addEventListener("close", () => { if (!dialog.open) cancelRecording?.(); });
   const syncKeys = () => {
@@ -2854,7 +2856,7 @@
               || (desktop?.setShortcuts && !supportedKey(combo))
               || ["Mod+Q", "Mod+W", "Mod+R", "Mod+L", "Mod+T", "Mod+C", "Mod+V", "Mod+X", "Mod+Z", "Mod+A"]
                 .includes(combo)
-              || (desktop && combo === "Mod+O")  // Open Folder is a fixed File menu item.
+              || (desktop && menuKeys.has(combo))
               || Object.entries({ ...defaultKeys, ...bindings }).some(([k, v]) => k !== id && v === combo)) {
               toast("Choose a unique modified shortcut. Editing and system shortcuts are reserved.");
               return;
@@ -3145,8 +3147,8 @@
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings") : tr("Side panel"),
       run: () => open(s[0]),
     })) };
-  // Older versions allowed a second binding for Open Folder. Don't send it back to the menu on startup.
-  if (desktop) cleanShortcuts(key => key !== "Mod+O");
+  // Clear saved conflicts before syncing shortcuts with the native menu.
+  if (desktop) cleanShortcuts(key => !menuKeys.has(key));
   const ready = applyAppearance();
   ready.then(refreshUpdate);
   addEventListener("freehand-language", () => {
