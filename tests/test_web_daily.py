@@ -246,6 +246,29 @@ def test_slow_file_suggestions_cannot_return_after_the_person_moves_on(daily, cl
     assert daily.eval("input.value") == before
 
 
+@pytest.mark.parametrize("action", ["complete", "end", "select"])
+def test_file_completion_preserves_the_draft_after_the_mention(daily, client, action):
+    (client.hub.cwd / "analysis.md").write_text("")
+    suffix = " and keep all public APIs unchanged."
+    daily.eval("input.select()")
+    daily.call("Input.insertText", {"text": suffix})
+    key(daily, "Home")
+    daily.call("Input.insertText", {"text": "Review @analys"})
+    daily.wait_for("view.popupItems.some(item => item.key === 'analysis.md')")
+    if action == "end":
+        key(daily, "End")
+        daily.wait_for("$('popup').hidden")
+    if action == "select":
+        # Accept before the browser has delivered selectionchange.
+        daily.eval("input.setSelectionRange(0, input.selectionStart); "
+                   "input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))")
+    else:
+        key(daily, "Tab")
+    expected = "Review analysis.md " if action == "complete" else "Review @analys"
+    assert daily.eval("input.value") == expected + suffix
+    assert daily.eval("$('popup').hidden")
+
+
 def test_add_dir_and_remove_dir_change_the_web_file_picker(daily, client):
     reference = client.hub.cwd.parent / "reference"
     reference.mkdir()
@@ -388,6 +411,29 @@ def test_settings_does_not_disable_the_files_panel_and_can_be_reopened(daily, cl
     daily.wait_for("document.querySelector('.file-tree').textContent.includes('daily.txt')", timeout=3)
     click(daily, ".file-name")
     daily.wait_for("$('drawer-body').textContent.includes('File panel still works after Settings')", timeout=3)
+
+
+@pytest.mark.parametrize("submit", ["send", "escape-enter", "enter"])
+def test_new_command_preserves_the_new_conversation_draft(daily, submit):
+    sid = daily.eval("view.session")
+    click(daily, "#new")
+    daily.call("Input.insertText", {"text": "Keep my unsent release checklist"})
+    daily.wait_for("recall('freehand.drafts', {})[draftKey()] === 'Keep my unsent release checklist'")
+    daily.eval(f"openSession({json.dumps(sid)})")
+    daily.wait_for(f"view.session === {json.dumps(sid)} && document.activeElement === input")
+    daily.eval("input.select()")
+    daily.call("Input.insertText", {"text": "/new"})
+    daily.wait_for("view.popupItems[0]?.key === '/new'")
+    if submit == "send":
+        click(daily, "#send")
+    else:
+        if submit == "escape-enter":
+            key(daily, "Escape")
+        key(daily, "Enter")
+    daily.wait_for("view.session === null")
+    assert daily.eval("input.value") == "Keep my unsent release checklist"
+    daily.wait_for(f"!recall('freehand.drafts', {{}})[{json.dumps(sid)}]")
+    assert daily.eval("recall('freehand.drafts', {})[draftKey()]") == "Keep my unsent release checklist"
 
 
 @pytest.mark.parametrize("width,theme,language", [(1440, "light", "en"), (1000, "dark", "en"), (390, "dark", "zh")])

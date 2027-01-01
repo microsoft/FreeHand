@@ -915,6 +915,10 @@ export default {
   "Nothing to go back to yet": "Пока не к чему вернуться",
   "Nothing to revert": "Нет изменений для отмены",
   "Nothing used on this plan in this period.": "За этот период на этом тарифе ничего не использовано.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]:
+    "Коммит не создан: есть неразрешённые конфликты в $1. Разрешите их, добавьте файлы в индекс на "
+      + "панели Git и создайте коммит снова.",
   "Notifications": "Уведомления",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
@@ -1354,6 +1358,8 @@ export default {
   "The conversation starts in a new folder on branch $1, from $2":
     "Беседа начнётся в новой папке в ветке $1 на основе $2",
   "The conversation will go back to before this message.": "Беседа вернётся к состоянию до этого сообщения.",
+  "The current branch changed. Review the branch and try again.":
+    "Текущая ветка изменилась. Проверьте ветку и повторите попытку.",
   "The diff is long; only its beginning is shown.": "Результат сравнения слишком длинный. Показано только его начало.",
   "The editor that Open in editor uses": "Редактор для команды «Открыть в редакторе»",
   "The file checkpoint is still being saved. Only the conversation will be undone.":
@@ -1482,7 +1488,7 @@ export default {
   "Unarchived": "Извлечено из архива",
   "Undo": "Отменить",
   "Undo restore": "Отменить восстановление",
-  "Undo these": "Отменить выбранное",
+  "Undo these": "Отменить все изменения",
   "Undo those changes": "Отменить эти изменения",
   "Unknown model": "Неизвестная модель",
   "Unpin": "Открепить",

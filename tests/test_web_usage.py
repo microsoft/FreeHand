@@ -121,3 +121,28 @@ def test_usage_page_opens_on_the_service_in_use_and_keeps_a_plan_apart_from_mone
     chrome_page.eval(choose % "")
     chrome_page.wait_for(f"{total} === '$47.00'")
     assert chrome_page.eval("document.querySelector('.usage-total .label').textContent") == "Spent in the last 7 days"
+
+
+def test_the_week_total_counts_the_same_seven_days_as_its_bars(client, chrome_page):
+    sid = wb.create(client)
+    start(chrome_page, client, sid)
+    # a dollar a day on today and the seven days before it, each at local midnight
+    chrome_page.eval("""(() => {
+      const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+      const items = [];
+      for (let ago = 0; ago < 8; ago++) {
+        const d = new Date(midnight); d.setDate(midnight.getDate() - ago);
+        items.push({ id: `d${ago}`, updated: d.getTime() / 1000, cost: 1, cost_known: true, model: 'gpt-6.1-sol',
+                     input: 1000, output: 10 });
+      }
+      const real = window.fetch;
+      window.fetch = (path, options) => String(path).startsWith('/api/workbench/usage')
+        ? Promise.resolve(new Response(JSON.stringify({ items, note: 'Local session estimates.' })))
+        : real(path, options);
+    })()""")
+    chrome_page.eval("void openSettings('usage')")
+    chrome_page.wait_for("document.querySelectorAll('.usage-chart .hits > div').length === 7")
+    assert chrome_page.eval("document.querySelector('.usage-total b').textContent") == "$7.00"
+    assert chrome_page.eval("document.querySelector('.usage-head .seg button.on').textContent") == "7 days"
+    assert chrome_page.eval("document.querySelector('.usage-total .label').textContent") == "Spent in the last 7 days"
+    assert not chrome_page.exceptions

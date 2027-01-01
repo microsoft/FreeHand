@@ -788,6 +788,8 @@
     "Nothing to go back to yet": "还没有可回退的内容",
     "Nothing to revert": "没有可还原的改动",
     "Nothing used on this plan in this period.": "这段时间没有使用该订阅。",
+    ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+      + "Git panel, then commit again."]: "未提交任何内容：$1 中还有未解决的冲突。请先解决冲突，在 Git 面板中暂存这些文件，然后重新提交。",
     "Notifications": "通知",
     ["Notifications are blocked for this page: allow them in the browser's settings for this site, then "
       + "choose Notify again."]: "此页面的通知已被阻止：请在浏览器的网站设置中允许通知，然后再次选择“通知”。",
@@ -1178,6 +1180,7 @@
       + "without touching your checkout. Name the branch:"]: "会话将获得独立目录，基于 $1 新建分支，可与其他会话并行而不影响当前检出。分支名：",
     "The conversation starts in a new folder on branch $1, from $2": "会话将在新目录中开始，分支 $1，基于 $2",
     "The conversation will go back to before this message.": "对话将回退到这条消息发送之前。",
+    "The current branch changed. Review the branch and try again.": "当前分支已改变。请检查分支后重试。",
     "The diff is long; only its beginning is shown.": "差异较长，仅显示开头部分。",
     "The editor that Open in editor uses": "“在编辑器中打开”使用的编辑器",
     "The file checkpoint is still being saved. Only the conversation will be undone.": "文件检查点仍在保存中，本次仅回退对话。",
@@ -1679,6 +1682,10 @@
     [/^Deleted “(.+)”$/, "Deleted “$1”"],
     [/^Restored “(.+)”$/, "Restored “$1”"],
     [/^(\d+) files? put back$/, "$1 files put back", "$1 file put back"],
+    [new RegExp("^Nothing was committed: there are unresolved conflicts in ([\\s\\S]+)\\. Resolve them, "
+      + "stage the files in the Git panel, then commit again\\.$"),
+      "Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the Git "
+      + "panel, then commit again."],
     [/^The files could not be restored: Cannot restore (.+): a folder is in the way\. No files were changed\.$/,
       "The files could not be restored: Cannot restore $1: a folder is in the way. No files were changed."],
     [/^Model: (.+), for this new session$/, "Model: $1, for this new session"],
@@ -1766,6 +1773,11 @@
     if (Object.hasOwn(messages, source)) return messages[source];
     const key = source.trim();
     if (key !== source && Object.hasOwn(messages, key)) return messages[key];
+    // toast() capitalizes copy confirmations. Keep the English source for the next language switch.
+    if (key.endsWith(" copied")) {
+      const label = key.toLowerCase();
+      if (Object.hasOwn(messages, label)) return cap(messages[label]);
+    }
     for (const [re, id, singular] of patterns) {
       const match = re.exec(key);
       if (!match) continue;
@@ -1879,6 +1891,7 @@
     document.documentElement.lang = code === "zh" ? "zh-CN" : code;
     const title = $("title");
     if (!view.state?.title && !title.isContentEditable) title.textContent = translate("New conversation");
+    localize(title, "title", title.title);
     title.dataset.archived = pack ? translate("Archived") : "archived";
     if (changed) {
       // Only refresh controls inside rendered Markdown, never walk or translate the author's prose.

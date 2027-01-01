@@ -1526,7 +1526,7 @@ input[type="search"]::-webkit-search-cancel-button:hover { color: var(--ink); }
    right; the rows of a run share one rounded card, so a page reads as a few calm blocks, not a form. Controls are
    pills of one height, so a row's right edge lines up from the top of the page to the bottom ---- */
 dialog.settings { --set-card: color-mix(in srgb, var(--ink) 1.6%, var(--bg)); --set-line: var(--hair);
-  --set-h: 34px;
+  --set-h: 34px; flex-direction: column;
   width: min(1120px, calc(100vw - 48px)); height: min(800px, calc(100dvh - 48px)); max-height: none;
   padding: 0; border-radius: var(--radius-xl); border: 0; overflow: hidden; background: var(--bg);
   box-shadow: 0 0 0 1px rgba(24, 24, 27, .07), 0 32px 90px -18px rgba(24, 24, 27, .34),
@@ -1539,7 +1539,7 @@ dialog.settings { --set-card: color-mix(in srgb, var(--ink) 1.6%, var(--bg)); --
 }
 dialog.settings::backdrop { background: rgba(8, 8, 12, .55); -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px); }
-dialog.settings[open] { display: flex; flex-direction: column; }
+dialog.settings[open] { display: flex; }
 .settings-select { display: none; }
 dialog.settings .tabs { flex: 1; min-height: 0; display: grid; grid-template-columns: 248px minmax(0, 1fr); }
 dialog.settings .tabs nav { background: var(--side); border-right: 1px solid var(--hair); padding: 22px 14px 18px;

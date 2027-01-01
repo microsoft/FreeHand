@@ -2501,3 +2501,49 @@ def test_update_rechecks_activity_when_the_last_reply_drains(client, monkeypatch
                 pass
     shutdown.join(5)
     assert result == [(None, "work") if new_work else (ticket, "")]
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+@pytest.mark.parametrize("reopen_first", [False, True])
+def test_pending_followup_survives_restart_until_draft_save(tmp_path, stopped, reopen_first):
+    folder = tmp_path / "project"
+    first = Client(folder)
+    session.set_trust(first.hub.cwd, True)
+    image = {"name": "one.png", "data": base64.b64encode(b"image").decode()}
+    try:
+        sid = first.request("/api/sessions", {})[1]["id"]
+        at = f"/api/sessions/{sid}"
+        c = first.hub.controller(sid)
+        if stopped:
+            c.emit({"type": "turn_end", "status": "interrupted", "give_back": ["later"], "returned_images": [image]})
+        else:
+            c.emit({"type": "returned", "texts": ["later"], "images": [image]})
+        pending, = first.request(at)[1]["returned"]
+    finally:
+        first.close()
+    second = Client(folder)
+    try:
+        if reopen_first:
+            assert second.request(at)[1]["returned"] == [pending]
+        receipts = {pending["return_id"]: sid}
+        state = "/api/workbench/state"
+        assert second.request(state, {"changes": {"invalid": "x"}, "returns": receipts})[0] != 200
+        if reopen_first:
+            assert second.request(at)[1]["returned"] == [pending]
+        else:
+            assert sid not in second.hub.controllers
+            assert (c._returns / (pending["return_id"] + ".json")).is_file()
+        changes = {"freehand.drafts": {sid: "later"}, "freehand.draftImages": {sid: [image]}}
+        for _ in range(2):  # The first response can be lost.
+            assert second.request(state, {"changes": changes, "returns": receipts})[0] == 200
+        assert second.request(at)[1]["returned"] == []
+    finally:
+        second.close()
+    third = Client(folder)
+    try:
+        assert third.request(at)[1]["returned"] == []
+        saved = third.request(state)[1]
+        assert json.loads(saved["freehand.drafts"])[sid] == "later"
+        assert json.loads(saved["freehand.draftImages"])[sid] == [image]
+    finally:
+        third.close()

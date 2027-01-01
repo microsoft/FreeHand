@@ -75,6 +75,12 @@ def test_colours_and_attributes_are_kept_per_cell():
                      ["T", "rgb(1,2,3)", False, False], ["I", "rgb(1,2,3)", False, True]]
 
 
+def test_underline_style_zero_is_no_underline_rather_than_nothing():
+    assert screen("\x1b[4:0mX", then="s.runs(true)[0][0]") == {"text": "X", "style": "", "cursor": False}
+    then = "s.lines[0].slice(0, 3).map((c) => [c.ch, c.attr.underline])"
+    assert screen("\x1b[4mU\x1b[4:0mV\x1b[4:3mW", then=then) == [["U", True], ["V", False], ["W", True]]
+
+
 def test_combining_marks_stay_with_their_base_across_writes_and_at_the_margin():
     report = run(r"""['e\u0301!', 'é!', 'A\u0308!', 'Ä!', '漢\u0301!'].map(text => {
       const replies = [], s = new FreehandTerminal.Screen(3, 12, r => replies.push(r));

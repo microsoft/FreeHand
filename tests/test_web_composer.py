@@ -31,6 +31,40 @@ def test_new_session_carries_the_text_and_image_draft_and_calls_on_open_once(pag
     assert not page.eval("hasDraft(originalDraft)")
 
 
+def test_recalling_a_sent_message_in_an_empty_composer_leaves_no_draft_when_switching_chats(page):
+    sid = timeline.long_session(1)
+    page.eval(f"openSession('{sid}')")
+    ui.key(page, "ArrowUp")
+    assert page.eval("input.value") == "Question 0"
+    page.eval("clearSession()")
+    page.eval(f"openSession('{sid}')")
+    assert page.eval("input.value") == ""
+
+
+@pytest.mark.parametrize("edit, expected", [("typing", "Question 0 edited"), ("path", "Question 0 notes.md ")])
+def test_browsing_sent_messages_preserves_the_saved_draft_until_edited(page, edit, expected):
+    sid = timeline.long_session(1)
+    page.eval(f"openSession('{sid}')")
+    page.eval("setInput('unfinished', 0); grow(); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    ui.key(page, "ArrowUp")
+    assert page.eval("input.value") == "Question 0"
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    assert json.loads(workbench_state.read()["freehand.drafts"])[sid] == "unfinished"
+
+    page.eval("window.__beforeReload = 1; location.reload()")
+    page.wait_for(f"!window.__beforeReload && typeof view !== 'undefined' && view.session === '{sid}'")
+    assert page.eval("input.value") == "unfinished"
+    page.eval("input.focus(); input.setSelectionRange(0, 0)")
+    ui.key(page, "ArrowUp")
+    if edit == "typing":
+        page.call("Input.insertText", {"text": " edited"})
+    else:
+        page.eval("insertPaths(['notes.md'])")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    assert json.loads(workbench_state.read()["freehand.drafts"])[sid] == expected
+
+
 @pytest.mark.parametrize("reload_before_save", [False, True])
 def test_editing_the_oldest_draft_keeps_it_when_the_next_draft_is_saved(page, reload_before_save):
     first = page.eval("draftKey()")

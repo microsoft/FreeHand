@@ -797,6 +797,8 @@ export default {
   "Nothing to go back to yet": "還沒有可回退的內容",
   "Nothing to revert": "沒有可還原的改動",
   "Nothing used on this plan in this period.": "這段時間沒有使用該訂閱。",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]: "未提交任何內容：$1 中仍有未解決的衝突。請先解決衝突，在 Git 面板中暫存這些檔案，然後重新提交。",
   "Notifications": "通知",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, then "
     + "choose Notify again."]: "此頁面的通知已被阻止：請在瀏覽器的網站設定中允許通知，然後再次選擇「通知」。",
@@ -1193,6 +1195,7 @@ export default {
     "會話將獲得獨立目錄，基於 $1 新建分支，可與其他會話並行而不影響當前檢出。分支名：",
   "The conversation starts in a new folder on branch $1, from $2": "會話將在新目錄中開始，分支 $1，基於 $2",
   "The conversation will go back to before this message.": "對話將回退到這條訊息傳送之前。",
+  "The current branch changed. Review the branch and try again.": "目前分支已變更。請檢查分支後重試。",
   "The diff is long; only its beginning is shown.": "差異較長，僅顯示開頭部分。",
   "The editor that Open in editor uses": "「在編輯器中開啟」使用的編輯器",
   "The file checkpoint is still being saved. Only the conversation will be undone.": "檔案檢查點仍在儲存中，本次僅回退對話。",

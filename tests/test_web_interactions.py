@@ -6,6 +6,7 @@ import random
 
 import pytest
 
+from freehand import gitflow
 from browser_ui import click, key, review_screenshots
 import test_web_e2e as e2e
 import test_workbench as wb
@@ -207,3 +208,14 @@ def test_seeded_pointer_sequences_keep_one_popup_and_preserve_the_draft(ui):
         expanded = ui.eval("[...document.querySelectorAll('[aria-expanded=true]')]"
                            ".filter(n => n.matches('#more, .workspace-menu, #model')).length")
         assert expanded == int(menu is not None), (step, action)
+
+
+def test_changed_branch_notice_is_translated(client, chrome_page):
+    with pytest.raises(gitflow.WorkbenchError) as error:
+        gitflow.check_branch("main", "other")
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.documentElement.lang === 'zh-CN'")
+    page.eval(f"notice({json.dumps(str(error.value))})")
+    page.wait_for("$('notice').textContent.includes('当前分支已改变。请检查分支后重试。')")

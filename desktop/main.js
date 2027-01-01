@@ -992,7 +992,7 @@ ipcMain.handle("set-shortcuts", (event, keys) => {
   if (new Set(values).size !== values.length || Object.entries(keys).some(([key, value]) => !allowed.has(key)
     || typeof value !== "string" || !/^(?:Mod\+)?(?:Alt\+)?(?:Shift\+)?[A-Z0-9,./;`=-]$/.test(value)
     || !value.includes("+") || ["Mod+Q", "Mod+W", "Mod+R", "Mod+L", "Mod+T", "Mod+C", "Mod+V", "Mod+X",
-      "Mod+Z", "Mod+A"].includes(value))) throw new Error("Invalid or conflicting shortcut");
+      "Mod+Z", "Mod+A", "Mod+O"].includes(value))) throw new Error("Invalid or conflicting shortcut");
   remember({ shortcuts: keys });
   buildMenu();
 });

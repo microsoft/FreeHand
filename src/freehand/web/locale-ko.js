@@ -827,6 +827,8 @@ export default {
   "Nothing to go back to yet": "아직 돌아갈 이전 상태 없음",
   "Nothing to revert": "되돌릴 변경 사항 없음",
   "Nothing used on this plan in this period.": "이 기간에 이 요금제로 사용한 내역이 없습니다.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]: "커밋된 내용이 없습니다. $1에 해결되지 않은 충돌이 있습니다. 충돌을 해결하고 Git 패널에서 파일을 스테이징한 다음 다시 커밋하세요.",
   "Notifications": "알림",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
@@ -1230,6 +1232,7 @@ export default {
     "현재 체크아웃한 파일에 영향을 주지 않고 다른 대화와 동시에 작업할 수 있도록 $1에서 새 브랜치를 만들고 이 대화에 전용 폴더를 할당합니다. 브랜치 이름을 입력하세요:",
   "The conversation starts in a new folder on branch $1, from $2": "$2에서 분기한 $1 브랜치의 새 폴더에서 대화를 시작합니다",
   "The conversation will go back to before this message.": "대화가 이 메시지 이전으로 돌아갑니다.",
+  "The current branch changed. Review the branch and try again.": "현재 브랜치가 변경되었습니다. 브랜치를 확인한 후 다시 시도하세요.",
   "The diff is long; only its beginning is shown.": "변경 사항이 길어 앞부분만 표시됩니다.",
   "The editor that Open in editor uses": "‘편집기에서 열기’에 사용할 편집기",
   "The file checkpoint is still being saved. Only the conversation will be undone.":

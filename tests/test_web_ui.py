@@ -342,6 +342,41 @@ def test_slow_attachment_survives_switch_away_and_back_before_completion(page):
     assert not page.eval("$('send').disabled")
 
 
+def test_palette_releases_pointer_listeners_when_closed(page):
+    def counts():
+        result = page.call("Runtime.evaluate", {
+            "expression": "['pointerup', 'pointercancel'].map(k => getEventListeners(dialog)[k]?.length || 0)",
+            "includeCommandLineAPI": True, "returnByValue": True,
+        })
+        return result["result"]["value"]
+
+    before = counts()
+    for close in ("dialog.close()", "void openDialog(() => {}); dialog.close()", "dialog.close()"):
+        page.eval("commandPalette()")
+        page.wait_for("dialog.open && dialog.classList.contains('palette')")
+        page.eval(close)
+        page.wait_for("dialogResolve === null")
+        assert counts() == before
+
+
+@pytest.mark.parametrize("release", ["pointerup", "pointercancel"])
+def test_palette_defers_search_results_until_pointer_release_after_typing(page, release):
+    # Typing cancels the last search, not the listeners for the still-open palette.
+    page.eval("""window.realApi = api;
+        api = (url, ...args) => url.startsWith('/api/search')
+            ? new Promise(resolve => { window.finishSearch = resolve; }) : realApi(url, ...args);
+        commandPalette()""")
+    page.wait_for("document.activeElement.matches('.palette-search')")
+    page.eval("document.activeElement.value = 'new'; document.activeElement.dispatchEvent(new Event('input'))")
+    page.wait_for("!!window.finishSearch && !!document.querySelector('.palette-option')")
+    page.eval("""window.pressed = document.querySelector('.palette-option');
+        pressed.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
+        finishSearch({hits: [{id: 'one', title: 'New result', line: 'new match'}], projects: []})""")
+    assert page.eval("pressed.isConnected && !document.querySelector('.palette-option.hit')")
+    page.eval(f"pressed.dispatchEvent(new PointerEvent('{release}', {{bubbles: true}}))")
+    page.wait_for("document.querySelector('.palette-option.hit .name')?.textContent === 'New result'")
+
+
 def test_palette_keyboard_groups_search_race_and_no_model_command(page):
     page.eval("view.overview.projects = [{name:'Garden',path:'/garden',sessions:[{id:'one',title:'Plant trees'}]}]; "
               "window.realApi=api; window.queries=[]; api=(url,body,signal) => url.startsWith('/api/search') "
@@ -360,12 +395,13 @@ def test_palette_keyboard_groups_search_race_and_no_model_command(page):
     assert not page.eval("document.querySelector('.palette-results').textContent.includes('Stale result')")
     e2e._press(page, "Escape", 27)
     assert not page.eval("dialog.open")
-    page.eval("api=realApi; commandPalette()")
+    page.eval("api=realApi; setInput('Unsent draft'); grow(); commandPalette()")
     page.wait_for("document.activeElement.classList.contains('palette-search')")
     page.eval("document.activeElement.value='/new'; document.activeElement.dispatchEvent(new Event('input'))")
     e2e._press(page, "Enter", 13)
     assert not page.eval("dialog.open")
     assert page.eval("view.session") is None  # /new uses the existing UI action; nothing is sent to a model
+    assert page.eval("input.value") == "Unsent draft"
 
 
 def test_closing_either_search_aborts_the_pending_fetch(page):
@@ -473,6 +509,18 @@ def test_diff_split_wrap_folds_current_file_and_live_refresh_position(page):
     assert page.eval("document.querySelector('#drawer-body .d-summary .undo-these').textContent") == "Undo these"
     assert not page.eval("document.querySelector('#drawer-tools').textContent.includes('Undo these')")
     page.eval("api=realApi; view.session=null")
+
+
+def test_setup_starts_at_the_top_in_a_short_window(client, chrome_page):
+    page = chrome_page
+    page.set_viewport(420, 480)
+    sid = client.request("/api/sessions", {})[1]["id"]
+    page.navigate(server.address(client.httpd, client.hub) + "#" + sid)
+    page.wait_for("!!view.state && !!log.querySelector('.welcome .setup') && log.scrollHeight > log.clientHeight")
+    assert page.eval("log.scrollTop") == 0
+    assert page.eval("$('latest').hidden")
+    page.eval("log.replaceChildren(...Array.from({length: 30}, () => userNode({text:'Hi'}, new Date()))); toBottom()")
+    assert page.eval("log.scrollTop > 0 && fromBottom() < 1")
 
 
 def test_reading_position_resize_latest_and_mobile_layout(page):
