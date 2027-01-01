@@ -733,9 +733,6 @@ def test_settings_are_changed_from_the_page_and_a_saved_key_is_never_sent_back(c
     assert client.request("/api/state")[1]["theme"] == "dark" and session.read_settings()["web_theme"] == "dark"
     assert client.request("/api/settings", {"key": "web_theme", "value": None})[1]["values"]["web_theme"] is None
     assert "web_theme" not in session.read_settings()
-    assert client.request("/api/state")[1]["show_thinking"] == "full"       # not set: the page shows the text
-    assert client.request("/api/settings", {"key": "show_thinking", "value": "off"})[0] == 200
-    assert client.request("/api/state")[1]["show_thinking"] == "off"
     for key, value in (("sandbox", "danger-full-access"), ("model", "x"), ("api_base", "http://elsewhere.example")):
         assert client.request("/api/settings", {"key": key, "value": value})[0] == 400     # not the page's to set
 
@@ -749,6 +746,17 @@ def test_settings_are_changed_from_the_page_and_a_saved_key_is_never_sent_back(c
     status, shown = client.request("/api/logout", {"service": "openai"})
     assert not next(c for c in shown["credentials"] if c["id"] == "openai")["present"]
     assert client.request("/api/logout", {"service": "elsewhere"})[0] == 400
+
+
+@pytest.mark.parametrize("saved", [None, "full"])
+def test_web_settings_leave_the_terminal_thinking_preference_alone(client, saved):
+    if saved is not None:
+        session.save_setting("show_thinking", saved)
+    for value in ("off", None):
+        assert client.request("/api/settings", {"key": "show_thinking", "value": value})[0] == 400
+        assert session.read_settings().get("show_thinking") == saved
+    assert "show_thinking" not in client.request("/api/settings")[1]["values"]
+    assert "show_thinking" not in client.request("/api/state")[1]
 
 
 def test_the_page_is_told_which_service_new_sessions_use_and_making_one_default_moves_it(client, monkeypatch):
