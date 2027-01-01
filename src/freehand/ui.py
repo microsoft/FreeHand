@@ -45,10 +45,10 @@ from rich.table import Table
 from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
-                      session, style, tui, updates, usercommands)
+                      rewinds, session, style, tui, updates, usercommands)
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
-                                    image_part, plan_signs)
+                                    estimate_tokens, image_part, plan_signs)
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
@@ -333,6 +333,47 @@ def cut_point(items: list[Any], sent: list[dict[str, Any]], message: dict[str, A
         else:
             b -= 1
     return None
+
+
+def context_before(agent: Agent, session_dir: Path, sent: list[dict[str, Any]], message: dict[str, Any],
+                   record: dict[str, Any] | None) -> tuple[list[dict[str, Any]], bool]:
+    """The model's context to go back to, before *message* (see cut_point()), and whether it is exactly that.
+    While the message is in the transcript, the edits made since stay. Once an edit took it out, or one of several
+    identical ones, the context is the one saved when it was sent."""
+    items, text = agent.items, export.user_text(message["text"])[:200]
+
+    def same(other: str) -> bool:
+        return export.user_text(other)[:200] == text
+
+    cut = cut_point(items, sent, message, record)
+    if cut is not None and sum(same(user_item_text(i)) for i in items) >= sum(same(e["text"]) for e in sent):
+        return items[:cut], True
+    later = sent[next(i for i, e in enumerate(sent) if e is message) + 1:]
+    until = next((e["ts"] for e in later if e.get("ts")), math.inf)
+    saved = rewinds.Saved(session_dir).before((record or {}).get("time"), message.get("ts") or math.inf, until,
+                                              lambda item: same(user_item_text(item)), agent.provider.name)
+    if saved is not None:
+        return saved, True
+    if cut is None:                                   # the nearest place: before the next message still there
+        cuts = (cut_point(items, sent, e, None) for e in later)
+        cut = next((c for c in cuts if c is not None), len(items))
+    return items[:cut], False
+
+
+def go_back(agent: Agent, items: list[dict[str, Any]]) -> None:
+    """Make *items*, from context_before(), the transcript."""
+    if items == agent.items[:len(items)]:
+        agent.cut_items(len(items))
+    else:
+        tokens = agent.context_est or int(agent.meta.get("last_context_tokens") or 0)
+        agent.context_est = estimate_tokens(tokens, agent.items, items)[0]
+        agent.cut_items(0)
+        agent.items, agent.edited_pending, agent.request_ends = items, False, []    # no edit is left to reject
+    agent.save_transcript()
+
+
+NOT_EXACT = ("Rewound, but no saved context was found, so the model may still remember some of what came after "
+             "this message.")
 
 
 def short_path(p: Path) -> str:
@@ -2297,6 +2338,7 @@ class Interactive:
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         session.apply_conversation_settings(self.agent)
         asked, at, sent = text, len(self.agent.items), time.time()
+        rewinds.save(self.agent, self.agent.items, sent)
 
         def record(commit: str | None) -> None:
             with self.snap_lock:
@@ -2473,7 +2515,6 @@ class Interactive:
             return
         record = records[pick - offset] if 0 <= pick - offset < len(records) else None
         text = shown[pick]["text"]
-        cut = cut_point(self.agent.items, sent, shown[pick], record)
         changes: list[tuple[str, str]] = []
         if (record and record.get("commit") and not self.snaps.disabled
                 and self.snaps.has_checkpoint(record["commit"])):
@@ -2483,13 +2524,9 @@ class Interactive:
                 changes = []
         files = f"{len(changes)} file{'s' * (len(changes) != 1)}"
         options = ([("Restore code and conversation", f"{files} and everything from this message on")]
-                   if changes and cut is not None else [])
-        options += [("Restore conversation", "keep the files as they are")] if cut is not None else []
+                   if changes else [])
+        options.append(("Restore conversation", "keep the files as they are"))
         options += [("Restore code", f"{files}; keep the conversation")] if changes else []
-        if not options:
-            self.say("Nothing to restore: the files have not changed since, and a context edit took this message "
-                     "out of the transcript.", "dim")
-            return
         options.append(("Never mind", ""))
         choice = self.select(f"Rewind to before “{tui.fit(firsts[pick], 50)}”", options, filterable=False)
         if choice is None or options[choice][0] == "Never mind":
@@ -2507,14 +2544,15 @@ class Interactive:
             except SnapshotError as exc:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return
-        if "conversation" in what and cut is not None:
-            self.agent.cut_items(cut)
-            self.agent.save_transcript()
+        exact = True
+        if "conversation" in what:
+            items, exact = context_before(self.agent, self.dir, sent, shown[pick], record)
+            go_back(self.agent, items)
             self.questions.clear()
             self.agent.journal("rewind", users=pick)
             self.agent.save_meta()
             self.save_messages(records[:max(pick - offset, 0)])
-            self.fresh = self.fresh or cut == 0
+            self.fresh = self.fresh or not items
             self.context_estimate = None
             if "code" not in what and changes:
                 self.agent.notes.append("[harness] the user rewound the conversation to before one of their messages; "
@@ -2528,6 +2566,8 @@ class Interactive:
             "Restore code and conversation": f"the conversation and {files}",
             "Restore conversation": "the conversation; the files stay as they are",
             "Restore code": f"{files}; the conversation stays"}[what] + ".", "ok")
+        if not exact:
+            self.say(NOT_EXACT, "warn")
 
     def redraw_conversation(self, every: bool = False) -> None:
         """After a rewind, the full screen shows the conversation as it now is (*every*: all of its steps)."""
@@ -3889,7 +3929,9 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         snaps = Snapshots(session_dir, workdir)
         commit = _headless_record(snaps, text)
         try:
-            _headless_message(session_dir, text, at, commit, time.time())
+            when = time.time()
+            rewinds.save(agent, agent.items[:at], when)
+            _headless_message(session_dir, text, at, commit, when)
             yield
         finally:
             _headless_finish(snaps, commit)

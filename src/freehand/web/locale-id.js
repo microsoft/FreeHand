@@ -1151,6 +1151,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "Yang sudah ditinjau tidak lagi muncul di daftar ini, tetapi tetap tersedia di Semua.",
   "Rewind": "Putar mundur",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Sudah diputar mundur, tetapi konteks tersimpan tidak ditemukan, jadi model mungkin masih "
+      + "mengingat sebagian isi setelah pesan ini.",
   "Rewound": "Diputar mundur",
   "Room between lines of lists and messages": "Jarak antarbaris dalam daftar dan pesan",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":

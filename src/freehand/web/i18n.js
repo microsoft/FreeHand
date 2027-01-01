@@ -1002,6 +1002,8 @@
     "Review feedback": "评审反馈",
     "Reviewed ones leave this list; All still has them.": "标为已查看后会离开这个列表，“全部”里仍然能找到。",
     "Rewind": "回退",
+    "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+      "已回退，但没找到当时的存档，模型可能还记得这条消息之后的部分内容。",
     "Rewound": "已回退",
     "Room between lines of lists and messages": "列表与消息的行距",
     "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":

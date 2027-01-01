@@ -7193,6 +7193,7 @@ const rewind = guard(async (n, text) => {
   toast(overwritten.length ? `rewound; your changes to ${plural(overwritten.length, "file")} were replaced`
     : done.conversation ? "rewound" : `${plural(done.files, "file")} restored`,
   overwritten.length ? ["Put them back", putBack(id)] : null);
+  if (done.warning) notice(done.warning);
   if (done.files) refreshChanged();
   loadOverview().catch(() => {});
 }, true);

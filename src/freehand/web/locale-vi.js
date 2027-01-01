@@ -1147,6 +1147,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "Các mục đã xem xét sẽ không còn trong danh sách này nhưng vẫn có trong mục Tất cả.",
   "Rewind": "Quay lui",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Đã quay lui, nhưng không tìm thấy ngữ cảnh đã lưu, nên mô hình có thể vẫn nhớ một phần "
+      + "nội dung sau tin nhắn này.",
   "Rewound": "Đã quay lui",
   "Room between lines of lists and messages": "Khoảng cách dòng trong danh sách và tin nhắn",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":

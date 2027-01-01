@@ -1164,6 +1164,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "Los elementos revisados desaparecen de esta lista, pero siguen en «Todos».",
   "Rewind": "Retroceder",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Se ha retrocedido, pero no se encontró un contexto guardado, así que el modelo puede "
+      + "recordar parte de lo que vino después de este mensaje.",
   "Rewound": "Se retrocedió",
   "Room between lines of lists and messages": "Espacio entre líneas de listas y mensajes",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":

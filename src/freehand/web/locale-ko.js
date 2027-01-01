@@ -1048,6 +1048,8 @@ export default {
   "Review feedback": "리뷰 피드백",
   "Reviewed ones leave this list; All still has them.": "검토한 항목은 이 목록에서 사라지지만 ‘전체’에서는 계속 볼 수 있습니다.",
   "Rewind": "되감기",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "되감았지만 저장된 컨텍스트를 찾지 못해, 모델이 이 메시지 이후의 내용을 일부 기억하고 있을 수 있습니다.",
   "Rewound": "되감기 완료",
   "Room between lines of lists and messages": "목록과 메시지의 줄 간격",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":

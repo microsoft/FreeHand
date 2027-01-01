@@ -1048,6 +1048,8 @@ export default {
   "Review feedback": "レビューのフィードバック",
   "Reviewed ones leave this list; All still has them.": "確認済みの項目はこのリストから消えますが、「すべて」には引き続き表示されます。",
   "Rewind": "巻き戻す",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "巻き戻しましたが、保存されたコンテキストが見つからなかったため、このメッセージより後の内容の一部をモデルが覚えている可能性があります。",
   "Rewound": "巻き戻しました",
   "Room between lines of lists and messages": "リストやメッセージの行間",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":

@@ -1150,6 +1150,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "İncelenenler bu listeden kaldırılır ancak Tümü bölümünde görünmeye devam eder.",
   "Rewind": "Geri sar",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Geri sarıldı, ancak kayıtlı bağlam bulunamadı; model bu mesajdan sonra gelenlerin bir "
+      + "kısmını hâlâ hatırlıyor olabilir.",
   "Rewound": "Geri sarıldı",
   "Room between lines of lists and messages": "Listelerin ve mesajların satır aralığı",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":

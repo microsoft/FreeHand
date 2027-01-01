@@ -1014,6 +1014,8 @@ export default {
   "Review feedback": "評審反饋",
   "Reviewed ones leave this list; All still has them.": "標為已檢視後會離開這個列表，「全部」裡仍然能找到。",
   "Rewind": "回退",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "已回退，但找不到當時的存檔，模型可能還記得這則訊息之後的部分內容。",
   "Rewound": "已回退",
   "Room between lines of lists and messages": "列表與訊息的間距",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
