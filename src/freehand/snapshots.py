@@ -1021,19 +1021,60 @@ class Snapshots(_Store):
                 by_source.setdefault(source, []).append(path)
         self._check_saved(by_source)
         plan = self._checkout_plan(by_source)
-        for path, _, result, _ in steps:
-            if result is None:
-                self._remove(path)
-            elif isinstance(result, bytes):
-                self._clear_dir(path)
-                safepath.write_bytes(self.workdir, self.workdir / path, result)
-            else:
-                self._clear_dir(path)
-        for args in plan:
-            self._git(*args)
+        attempted = []
+        try:
+            # A file can have turned into a folder. Record and remove its children before clearing it.
+            for path, _, result, _ in steps:
+                if result is None:
+                    attempted.append(path)
+                    self._remove(path)
+            for path, _, result, _ in steps:
+                if result is None:
+                    continue
+                if isinstance(result, bytes):
+                    attempted.append(path)
+                    self._clear_dir(path)
+                    safepath.write_bytes(self.workdir, self.workdir / path, result)
+                else:
+                    self._clear_dir(path)
+            for args in plan:
+                # A failed checkout can have replaced any subset of this batch.
+                attempted.extend(spec.removeprefix(":(literal)") for spec in args[3:])
+                self._git(*args)
+        except (OSError, SnapshotError) as exc:
+            try:
+                self._rollback(now, attempted, steps)
+            except (OSError, SnapshotError, subprocess.TimeoutExpired) as rollback:
+                raise SnapshotError(
+                    f"Undo may have partially changed files: {exc}. Rollback failed: {rollback}. "
+                    f'Recover pre-undo files with git --git-dir="{self.git_dir}" show "{now}:path/to/file".') from exc
+            raise SnapshotError(f"Undo failed: {exc}. Rolled back file changes.") from exc
         # The files as they were, should the person want back what the overwrite replaced.
         self.overwritten = (now, conflicts) if conflicts else None
         return changes
+
+    def _rollback(self, now: str, attempted: list[str], steps: list[tuple[str, str, Any, str]]) -> None:
+        if not attempted:
+            return
+        before = self._tree(now, attempted)
+        after = self._tree(self._commit("failed restore", paths=attempted), attempted)
+        expected = {path: result for path, _, result, _ in steps}
+        changes, unknown = [], []
+        for path in attempted:
+            old, new = before.get(path), after.get(path)
+            # Don't overwrite another editor's work or mistake a file outside snapshot coverage for a deletion.
+            if new is None and os.path.lexists(self.workdir / path):
+                unknown.append(path)
+            elif old != new:
+                result = expected[path]
+                if new is not None and new != result and not (isinstance(result, bytes) and self._text(new) == result):
+                    unknown.append(path)
+                else:
+                    changes.append((_status(new, old), path))
+        if changes:
+            self._restore(now, changes)
+        if unknown:
+            raise SnapshotError(f"Unexpected file state: {unknown[0]}")
 
     def restore_paths(self, commit: str, paths: list[str]) -> list[tuple[str, str]]:
         """Put back only *paths*, of the files that changed since *commit*; the checkpoint stays."""

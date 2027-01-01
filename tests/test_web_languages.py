@@ -9,7 +9,7 @@ import zlib
 
 import pytest
 
-from freehand import gitflow, server
+from freehand import gitflow, server, session
 import test_gitflow as gitflow_tests
 import test_web_e2e as e2e
 import test_workbench as wb
@@ -64,6 +64,42 @@ def test_switch_languages_without_reloading_or_translating_content(client, chrom
     page.wait_for("document.documentElement.lang === 'en' && $('settings').textContent === 'Settings'")
     assert client.hub.controller(sid).agent.meta['model_calls'] == 0
     assert not page.exceptions
+
+
+def test_russian_title_tooltip_path_confirmation_and_undo_scope(client, chrome_page):
+    page = chrome_page
+    (client.hub.cwd / "reports").mkdir()
+    sid = wb.create(client)
+    # The title belongs to the user, even when it happens to match a translated label.
+    session.set_title(client.hub.controller(sid).dir, "Settings")
+    start(page, client, sid)
+    page.eval("freehandLanguage('ru')")
+    assert page.eval("[$('title').textContent, $('title').title]") == ["Settings", "Переименовать (Enter или F2)"]
+    page.eval("""navigator.clipboard.writeText = async text => { window.copiedPath = text; };
+        freehandWorkbench.open('files')""")
+    page.wait_for("!!document.querySelector('.file-row .folder')")
+    page.eval("document.querySelector('.file-row .folder').dispatchEvent(new MouseEvent('contextmenu'))")
+    copy_path = "[...document.querySelectorAll('.pop button')].find(b => b.textContent === 'Копировать путь')"
+    page.wait_for(f"!!{copy_path}")
+    page.eval(f"{copy_path}.click()")
+    toast = "document.querySelector('.toast-message')"
+    page.wait_for(f"{toast}?.textContent === 'Путь скопирован'")
+    assert page.eval("window.copiedPath").endswith("reports")
+    # Keep this notification visible and check that switching languages reuses its English source.
+    page.eval(f"{toast}.closest('.toast').dispatchEvent(new PointerEvent('pointerenter'))")
+    page.eval("freehandLanguage('en')")
+    assert page.eval(f"{toast}.textContent") == "Path copied"
+    page.eval("freehandLanguage('ru')")
+    assert page.eval(f"{toast}.textContent") == "Путь скопирован"
+
+    page.eval("""showChanges(null, null, false, {label: 'Edit', patch: '',
+        files: ['one', 'two'].map(path => ({path, status: 'M', added: 1, deleted: 0}))})""")
+    page.wait_for("document.querySelectorAll('.d-list button').length === 2")
+    page.wait_for("document.querySelector('.undo-these')?.textContent === 'Отменить все изменения'")
+    page.eval("freehandLanguage('en')")
+    page.wait_for("document.documentElement.lang === 'en'")
+    assert page.eval("$('title').title") == "Rename (Enter or F2)"
+    assert page.eval("document.querySelector('.undo-these').textContent") == "Undo these"
 
 
 def test_packs_load_locally_and_keep_placeholders(client, chrome_page):

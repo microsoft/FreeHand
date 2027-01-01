@@ -12,6 +12,7 @@ from freehand import session, ui
 from freehand.runtime import auth
 import test_web_e2e as e2e
 import test_workbench as wb
+from browser_ui import review_screenshots
 from test_web_workbench import start
 
 client = wb.client
@@ -164,7 +165,7 @@ def test_invalid_json_and_failed_save_preserve_draft_and_do_not_change_settings(
     fill(chrome_page, "Extra request parameters (JSON)", '{}')
     fill(chrome_page, "Endpoint", "https://user:password@example.invalid/v1")
     save(chrome_page)
-    chrome_page.wait_for("$('notice').textContent.includes('Invalid endpoint URL')")
+    chrome_page.wait_for("$('notice').textContent.includes('without credentials')")
     assert session.read_settings() == before and not auth.Store().api_keys()
     assert chrome_page.eval("document.querySelector('[aria-label=\"Default model\"]').value") == "unsaved-model"
 
@@ -677,3 +678,30 @@ def test_gateway_icon_is_generated_or_chosen_without_changing_the_model(client, 
     page.wait_for(f"{glyph}.textContent === '代理'")
     page.eval("document.querySelector('.connection-icons [aria-label=Auto]').click()")
     page.wait_for(f"{mark} === {json.dumps(generated)}")
+
+
+@pytest.mark.parametrize("place", ["new", "saved"])
+def test_plain_http_to_another_machine_is_explained(client, chrome_page, place):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.wait_for("!view.modelsLoading")
+    if place == "new":
+        page.eval("void openSettings('account', 'custom')")
+    else:
+        open_models(page)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('#dialog .plain-http')?.textContent.includes('未加密')")
+    page.eval("document.querySelector('#dialog .plain-http').closest('details')?.setAttribute('open', '')")
+    shown = """(value => {
+        const note = document.querySelector('#dialog .plain-http'), box = note.closest('.card').querySelector('input');
+        box.value = value;
+        box.dispatchEvent(new Event('input', {bubbles: true}));
+        return note.checkVisibility();
+    })"""
+    for address, warned in [("http://localhost:11434/v1", False), ("http://[::1]:8000/v1", False),
+                            ("https://192.168.1.100/v1", False), ("http:", False), ("", False),
+                            ("http://192.168.1.100:8080/v1", True)]:
+        assert page.eval(f"{shown}({json.dumps(address)})") is warned, address
+    assert page.eval("dialog.scrollWidth <= dialog.clientWidth + 1")
+    page.eval("document.querySelector('#dialog .plain-http').scrollIntoView({block: 'center'})")
+    review_screenshots(page, "plain-http-" + place)

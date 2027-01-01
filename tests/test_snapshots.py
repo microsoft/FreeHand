@@ -335,6 +335,104 @@ def turns(tmp_path, files):
 LINES = "".join(f"line {i}\n" for i in range(1, 9))
 
 
+@pytest.mark.parametrize("rollback_fails", [False, True])
+def test_undo_checkout_failure_after_removal(tmp_path, monkeypatch, rollback_fails):
+    work, snaps, turn = turns(tmp_path, {"a.txt": "old"})
+    start = turn("edit", {"a.txt": "new", "new.txt": "valuable"})
+    run = snaps._git
+
+    def locked(*args, **kwargs):
+        if args[0] == "checkout" and (args[1] == start or rollback_fails):
+            assert not (work / "new.txt").exists()
+            raise SnapshotError("unable to unlink a.txt")
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(snaps, "_git", locked)
+    with pytest.raises(SnapshotError, match="unable to unlink a.txt") as error:
+        snaps.undo(require_end=True)
+    assert snaps.has_checkpoint(start)
+    assert (work / "a.txt").read_text() == "new"
+    monkeypatch.setattr(snaps, "_git", run)
+    if rollback_fails:
+        assert "partially" in str(error.value)
+        assert str(snaps.git_dir) in str(error.value)
+        before = re.search(r"[0-9a-f]{40,64}", str(error.value)).group()
+        snaps.restore_paths(before, ["new.txt"])
+    assert (work / "new.txt").read_text() == "valuable"
+    snaps.undo(require_end=True)
+    assert (work / "a.txt").read_text() == "old"
+    assert not (work / "new.txt").exists()
+
+
+def test_undo_second_remove_failure_restores_first_file(tmp_path, monkeypatch):
+    work, snaps, turn = turns(tmp_path, {})
+    start = turn("add", {"a": "first", "b": "second"})
+    remove = snaps._remove
+
+    def locked(path):
+        if path == "b":
+            raise PermissionError("locked b")
+        remove(path)
+
+    monkeypatch.setattr(snaps, "_remove", locked)
+    with pytest.raises(SnapshotError, match="locked b"):
+        snaps.undo(require_end=True)
+    assert snaps.has_checkpoint(start)
+    assert (work / "a").read_text() == "first"
+    assert (work / "b").read_text() == "second"
+
+
+@pytest.mark.parametrize("concurrent_edit", [False, True])
+def test_undo_partial_checkout_preserves_other_edits(tmp_path, monkeypatch, concurrent_edit):
+    work, snaps, turn = turns(tmp_path, {"a": "old", "b": "old"})
+    start = turn("edit", {"a": "new", "b": "new", "removed": "valuable"})
+    run = snaps._git
+
+    def partial(*args, **kwargs):
+        if args[:2] == ("checkout", start):
+            run(*args[:4])
+            assert (work / "a").read_text() == "old"
+            (work / "unrelated").write_text("keep")
+            if concurrent_edit:
+                (work / "b").write_text("other editor")
+            raise SnapshotError("locked b")
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(snaps, "_git", partial)
+    with pytest.raises(SnapshotError, match="locked b") as error:
+        snaps.undo(require_end=True)
+    assert ("partially" in str(error.value)) == concurrent_edit
+    assert snaps.has_checkpoint(start)
+    assert (work / "removed").read_text() == "valuable"
+    assert (work / "a").read_text() == "new"
+    assert (work / "b").read_text() == ("other editor" if concurrent_edit else "new")
+    assert (work / "unrelated").read_text() == "keep"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows handle without delete sharing")
+def test_undo_locked_file_on_windows(tmp_path):
+    import ctypes
+    from ctypes import wintypes
+
+    work, snaps, turn = turns(tmp_path, {"a.txt": "old"})
+    start = turn("edit", {"a.txt": "new", "new.txt": "valuable"})
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                   wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateFileW(str(work / "a.txt"), 0x80000000, 1, None, 3, 0, None)
+    assert handle != wintypes.HANDLE(-1).value
+    try:
+        with pytest.raises(SnapshotError):
+            snaps.undo(require_end=True)
+    finally:
+        kernel.CloseHandle(handle)
+    assert snaps.has_checkpoint(start)
+    assert (work / "a.txt").read_text() == "new"
+    assert (work / "new.txt").read_text() == "valuable"
+
+
 def test_a_checkpoint_dropped_by_undo_cannot_be_restored(tmp_path):
     work, snaps, turn = turns(tmp_path, {"a.txt": "a0\n"})
     c1 = turn("turn 1", {"a.txt": "a1\n"})
@@ -884,6 +982,29 @@ def test_undo_in_the_repl_does_not_offer_to_overwrite_a_folder_where_a_deleted_f
     finally:
         srv.close()
     assert (work / "foo" / "notes.txt").read_text() == "mine\n"
+
+
+def test_undo_failing_to_clear_folder_restores_its_files(tmp_path, monkeypatch):
+    work, snaps, _ = turns(tmp_path, {"foo": "original"})
+    start = snaps.checkpoint("replace file with folder")
+    folder = work / "foo"
+    folder.unlink()
+    folder.mkdir()
+    (folder / "a").write_text("valuable")
+    (folder / "b").write_text("locked")
+    snaps.finish(start, snaps.diff(start, max_chars=0)["to"])
+
+    def fail(path):
+        assert path == "foo"
+        (folder / "a").unlink(missing_ok=True)
+        raise PermissionError("cannot clear folder")
+
+    monkeypatch.setattr(snaps, "_clear_dir", fail)
+    with pytest.raises(SnapshotError, match="cannot clear folder"):
+        snaps.undo(require_end=True)
+    assert snaps.has_checkpoint(start)
+    assert (folder / "a").read_text() == "valuable"
+    assert (folder / "b").read_text() == "locked"
 
 
 def test_undo_of_a_file_turned_into_a_folder_is_not_a_conflict(tmp_path):

@@ -1002,6 +1002,8 @@ export default {
   "Pinned": "Sabitlenenler",
   "Pinned to the top": "En üste sabitlendi",
   "Pinned to the top of the list": "Listenin en üstüne sabitlendi",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP şifrelenmez: ağdaki başkaları API anahtarınızı ve mesajlarınızı okuyabilir.",
   "Plan limits": "Plan sınırları",
   "Pop stash": "Stash kaydını uygula ve kaldır",
   "Press keys…": "Tuşlara basın…",
@@ -1509,6 +1511,8 @@ export default {
     "CUSTOM_API_KEY gibi büyük harflerle yazılmış bir anahtar değişkeni kullanın.",
   "Use folder name": "Klasör adını kullan",
   "Use for new conversations": "Yeni sohbetlerde kullan",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "Kendi ağınızın dışındaki bir ana makine için HTTPS kullanın: HTTP, API anahtarını şifrelemeden gönderir.",
   "Use worktree": "Çalışma ağacı kullan",
   "Use your ChatGPT plan": "ChatGPT planınızı kullanın",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "

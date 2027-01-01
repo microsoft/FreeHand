@@ -2056,7 +2056,7 @@ dialog.settings .card .what .load-models { display: inline-block; margin-top: 3p
   background: none; font-size: var(--text-s); color: var(--link); cursor: pointer; }
 dialog.settings .card .what .load-models:hover { text-decoration: underline; }
 dialog.settings .card .what .load-models:disabled { color: var(--faint); cursor: default; text-decoration: none; }
-dialog.settings .card.needs .what span { color: var(--amber); }
+dialog.settings .card.needs .what span, dialog.settings .card .what .plain-http { color: var(--amber); }
 dialog.settings .settings-actions .delete { margin-right: auto; }
 dialog.settings .model-overrides { margin-top: 18px; }
 dialog.settings .model-overrides h4 { margin: 0 2px; font-size: var(--text-m); font-weight: 600; color: var(--ink); }

@@ -1001,6 +1001,8 @@ export default {
   "Pinned": "Đã ghim",
   "Pinned to the top": "Đã ghim lên đầu",
   "Pinned to the top of the list": "Đã ghim lên đầu danh sách",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP không được mã hóa: người khác trong mạng có thể đọc khóa API và tin nhắn của bạn.",
   "Plan limits": "Giới hạn của gói",
   "Pop stash": "Áp dụng rồi xóa stash",
   "Press keys…": "Nhấn các phím…",
@@ -1499,6 +1501,8 @@ export default {
     "Dùng tên biến khóa viết hoa, chẳng hạn như CUSTOM_API_KEY.",
   "Use folder name": "Dùng tên thư mục",
   "Use for new conversations": "Dùng cho cuộc trò chuyện mới",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "Hãy dùng HTTPS cho máy chủ nằm ngoài mạng của bạn: HTTP sẽ gửi khóa API mà không mã hóa.",
   "Use worktree": "Dùng worktree",
   "Use your ChatGPT plan": "Dùng gói ChatGPT của bạn",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
