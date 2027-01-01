@@ -534,8 +534,9 @@ def export_html(d: Path) -> str:
             status, response = (questions.receipt(raw) if isinstance(raw, str)
                                 else ("Interrupted" if e.get("stopped") else "No result", ""))
             if status != "Answered":
-                titles = [q["title"] for q in e["args"].get("questions", [])
-                          if isinstance(q, dict) and isinstance(q.get("title"), str)]
+                items = e["args"].get("questions")
+                titles = ([q["title"] for q in items if isinstance(q, dict) and isinstance(q.get("title"), str)]
+                          if isinstance(items, list) else [])
                 request = questions.pending_id(raw) if isinstance(raw, str) else ""
                 response = "\n".join(titles + ([response] if response else [])
                                      + ([f"Request: {request}"] if request else []))
