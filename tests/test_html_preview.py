@@ -161,3 +161,14 @@ def test_preview_policy_is_bound_to_the_issued_address(client, document):
     assert status == 200 and f'connect-src {source};' in headers['Content-Security-Policy']
     status, headers, _ = fetch(urlsplit(url)._replace(path='/unknown/document.html').geturl())
     assert status == 404 and "connect-src 'none';" in headers['Content-Security-Policy']
+
+
+def test_hidden_html_document_itself_is_served_but_other_hidden_files_are_not(client, document):
+    sid, folder, _ = document
+    (folder / '.draft.html').write_text('<!doctype html><h1>Draft</h1>')
+    (folder / '.hidden.json').write_text('{}')
+    data = client.request(f'/api/sessions/{sid}/file-preview?path=' + quote('site/.draft.html'))[1]
+    status, _, body = fetch(data['preview_url'])
+    assert status == 200 and body == b'<!doctype html><h1>Draft</h1>'
+    base = data['preview_url'].rsplit('/', 1)[0] + '/'
+    assert fetch(base + '.hidden.json')[0] == 404

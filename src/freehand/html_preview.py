@@ -22,7 +22,7 @@ ASSET_MAX = 30_000_000
 class HTMLPreviews:
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.roots: dict[str, tuple[Path, str]] = {}
+        self.roots: dict[str, tuple[Path, str, set[str]]] = {}
         self.httpd: ThreadingHTTPServer | None = None
 
     def url(self, path: Path) -> str:
@@ -34,15 +34,18 @@ class HTMLPreviews:
                 self.httpd.daemon_threads = True
                 threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": .1}, daemon=True).start()
             root = path.parent
-            source = next((url for folder, url in self.roots.values() if folder == root), None)
-            if source is None:
+            found = next((entry for entry in self.roots.values() if entry[0] == root), None)
+            if found is None:
                 grant = secrets.token_urlsafe(24)
                 if len(self.roots) >= 128:
                     self.roots.pop(next(iter(self.roots)))
                 # Only a server-issued address may appear in the preview's security policy.
                 source = f"http://127.0.0.1:{self.httpd.server_port}/{grant}/"
-                self.roots[grant] = root, source
-            return source + quote(path.name, safe="")
+                found = self.roots[grant] = root, source, set()
+            # The authenticated endpoint granted this document itself, even when its name is hidden;
+            # other hidden files in the folder stay unserved.
+            found[2].add(path.name)
+            return found[1] + quote(path.name, safe="")
 
     def close(self) -> None:
         with self.lock:
@@ -85,9 +88,10 @@ class PreviewHandler(BaseHTTPRequestHandler):
             grant = parts[1] if len(parts) > 2 else ""
             relative = parts[2:]
             with self.previews.lock:
-                root, source = self.previews.roots.get(grant, (None, ""))
+                root, source, documents = self.previews.roots.get(grant, (None, "", set()))
             # Hidden folders may hold credentials, not page assets. Recheck symlinks after files change on disk.
-            if (root is None or not relative or any(not p or p.startswith(".") or "\\" in p
+            granted = len(relative) == 1 and relative[0] in documents
+            if (root is None or not relative or any(not p or (p.startswith(".") and not granted) or "\\" in p
                                                     or any(ord(c) < 32 for c in p) for p in relative)):
                 self.respond(404, b"Preview file not found.")
                 return
