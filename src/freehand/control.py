@@ -901,9 +901,13 @@ class Controller:
         if title:
             self.emit({"type": "title", "title": title})
 
+    def sent(self) -> list[dict[str, Any]]:
+        """The person's messages, also the ones delivered mid-turn, oldest first."""
+        return [e for e in export.timeline(self.dir) if e["kind"] == "user"]
+
     def asked(self) -> list[dict[str, Any]]:
         """The messages the person sent as turns (not the ones delivered mid-turn), oldest first."""
-        return [e for e in export.timeline(self.dir) if e["kind"] == "user" and not e.get("queued")]
+        return [e for e in self.sent() if not e.get("queued")]
 
     def asked_count(self) -> int:
         """How many messages the person sent as turns, without rebuilding the timeline."""
@@ -1359,16 +1363,6 @@ class Controller:
         return {"label": last["label"], "files": [{"status": s, "path": p} for s, p in done],
                 "recovery": before if done else None}
 
-    def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
-        """Where the transcript goes back to: before the message's item. None when a context edit took it out."""
-        items, snippet = self.agent.items, text.strip()[:200]
-        found = [i for i, item in enumerate(items) if snippet and snippet in ui.user_item_text(item)]
-        if record is not None:
-            at = int(record.get("items") or 0)
-            if any(at <= i <= at + 2 for i in found):
-                return at
-        return found[min(nth, len(found) - 1)] if found else None
-
     def rewind_preview(self, n: int) -> dict[str, Any]:
         self.idle()
         count, records = self.asked_count(), self.messages()
@@ -1396,7 +1390,8 @@ class Controller:
         code, talk = what in ("code", "both"), what in ("conversation", "both")
         if code:
             self._wait_snapshot()
-        shown = self.asked()
+        sent = self.sent()
+        shown = [e for e in sent if not e.get("queued")]
         if not 0 <= n < len(shown) or what not in ("conversation", "code", "both"):
             raise ControlError("There is no such message to go back to.")
         records = self.messages()
@@ -1404,7 +1399,7 @@ class Controller:
         record = records[n - offset] if 0 <= n - offset < len(records) else None
         firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
         text = shown[n]["text"]
-        cut = self.cut_point(record, text, sum(1 for f in firsts[:n] if f == firsts[n]))
+        cut = ui.cut_point(self.agent.items, sent, shown[n], record)
         changes: list[tuple[str, str]] = []
         if talk and cut is None:
             raise ControlError("A context edit took this message out of the transcript; only the files can go back.")
@@ -1474,7 +1469,8 @@ class Controller:
         if self.busy:
             raise ControlError("This waits until the model is done.")
         self._wait_snapshot()
-        shown = self.asked()
+        sent = self.sent()
+        shown = [e for e in sent if not e.get("queued")]
         if not 0 <= n < len(shown):
             raise ControlError("There is no such reply to branch from.")
         records = self.messages()
@@ -1483,8 +1479,7 @@ class Controller:
         if n + 1 < len(shown):                             # a reply before the last: cut before the next message
             nxt = n + 1
             record = records[nxt - offset] if 0 <= nxt - offset < len(records) else None
-            firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
-            cut = self.cut_point(record, shown[nxt]["text"], sum(1 for f in firsts[:nxt] if f == firsts[nxt]))
+            cut = ui.cut_point(items, sent, shown[nxt], record)
             if cut is None:
                 raise ControlError("A context edit took the next message out of the transcript, so the conversation "
                                    "cannot be cut after this reply.")

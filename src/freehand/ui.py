@@ -303,6 +303,38 @@ def user_item_text(item: Any) -> str:
     return " ".join(str(b.get("text", "")) for b in content or [] if isinstance(b, dict))
 
 
+def cut_point(items: list[Any], sent: list[dict[str, Any]], message: dict[str, Any],
+              record: dict[str, Any] | None) -> int | None:
+    """Where the transcript goes back to: before the item of *message*, one of the person's messages in *sent*
+    (the timeline's, with those delivered mid-turn), and any notes sent with it. None when a context edit took it out.
+    An edit moves the items, and a message can be repeated or quoted in another, so whole messages are paired in
+    order (their longest common subsequence). Of identical ones, the latest are taken as the ones kept."""
+    def key(text: str) -> str:
+        return export.user_text(text)[:200]           # an edit may have shortened a long message
+
+    texts = [key(e["text"]) for e in sent]
+    known = set(texts) - {""}
+    places = [(i, text) for i, item in enumerate(items) if (text := key(user_item_text(item))) in known]
+    best = [[0] * (len(places) + 1)]                  # pairs among the first a messages and the first b places
+    for text in texts:
+        row = [0]
+        for b, (_, kept) in enumerate(places):
+            row.append(best[-1][b] + 1 if kept == text else max(best[-1][b + 1], row[b]))
+        best.append(row)
+    a, b = len(texts), len(places)
+    while a and b:
+        if texts[a - 1] == places[b - 1][1]:
+            a, b = a - 1, b - 1
+            if sent[a] is message:
+                found, at = places[b][0], int((record or {}).get("items") or 0)
+                return at if record is not None and at <= found <= at + 2 else found
+        elif best[a - 1][b] >= best[a][b - 1]:
+            a -= 1
+        else:
+            b -= 1
+    return None
+
+
 def short_path(p: Path) -> str:
     home = str(Path.home())
     s = str(p)
@@ -2421,22 +2453,12 @@ class Interactive:
     def save_messages(self, records: list[dict[str, Any]]) -> None:
         session._atomic_write_json(self.dir / "messages.json", records)
 
-    def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
-        """Where the transcript goes back to: before the message's item (and any notes sent with it). None when the
-        message is no longer in the transcript (a context edit took it out)."""
-        items, snippet = self.agent.items, text.strip()[:200]
-        found = [i for i, item in enumerate(items) if snippet and snippet in user_item_text(item)]
-        if record is not None:
-            at = int(record.get("items") or 0)
-            if any(at <= i <= at + 2 for i in found):
-                return at
-        return found[min(nth, len(found) - 1)] if found else None
-
     def rewind(self) -> None:
         """Esc Esc: rewind to before one of your messages, with the conversation, the files or
         both; the message goes back into the input."""
         self._wait_snapshot()
-        shown = [e for e in export.timeline(self.dir) if e["kind"] == "user" and not e.get("queued")]
+        sent = [e for e in export.timeline(self.dir) if e["kind"] == "user"]
+        shown = [e for e in sent if not e.get("queued")]
         if not shown:
             self.say("Nothing to rewind yet.", "dim")
             return
@@ -2451,7 +2473,7 @@ class Interactive:
             return
         record = records[pick - offset] if 0 <= pick - offset < len(records) else None
         text = shown[pick]["text"]
-        cut = self.cut_point(record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
+        cut = cut_point(self.agent.items, sent, shown[pick], record)
         changes: list[tuple[str, str]] = []
         if (record and record.get("commit") and not self.snaps.disabled
                 and self.snaps.has_checkpoint(record["commit"])):
