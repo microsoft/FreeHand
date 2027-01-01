@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from freehand import __version__, session
+from freehand import __version__, questions, session
 from freehand.runtime import osutil
 from freehand.runtime.agent import image_mime
 
@@ -528,6 +528,19 @@ def export_html(d: Path) -> str:
             path = Path(str(r.get("path") or e["args"].get("path") or ""))
             ok = r.get("ok", True) is not False
             step(ok, _tool("View " + rel(str(path)), "", _img(path) if ok else "", not ok))
+        elif k == "request_user_input":
+            r = e.get("result") or {}
+            raw = r.get("result")
+            status, response = (questions.receipt(raw) if isinstance(raw, str)
+                                else ("Interrupted" if e.get("stopped") else "No result", ""))
+            if status != "Answered":
+                titles = [q["title"] for q in e["args"].get("questions", [])
+                          if isinstance(q, dict) and isinstance(q.get("title"), str)]
+                request = questions.pending_id(raw) if isinstance(raw, str) else ""
+                response = "\n".join(titles + ([response] if response else [])
+                                     + ([f"Request: {request}"] if request else []))
+            body = f'<pre class="out">{html.escape(response)}</pre>' if response else ""
+            step(True, _tool("Questions", status, body))
         elif k == "finish":
             cut = '<p class="note">… the rest of this reply was not kept in the log</p>' if e.get("partial") else ""
             turn.append(("reply", f'<div class="entry done reply">{_md(e["summary"])}{cut}</div>'))
