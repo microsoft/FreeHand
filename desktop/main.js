@@ -554,9 +554,13 @@ async function callService(route, body, url = address) {
   const result = await fetch(base.origin + route, { method: body === undefined ? "GET" : "POST",
     headers: { Authorization: `Bearer ${base.searchParams.get("token")}`, "Content-Type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10000) });
-  const data = await result.json();
+  let data;
+  try { data = await result.json(); } catch (error) {
+    // Even a truncated shutdown reply must not hide a busy service.
+    if (result.status !== 409) throw error;
+  }
   if (!result.ok) {
-    const error = new Error(data.error || "The local service refused this operation.");
+    const error = new Error(data?.error || "The local service refused this operation.");
     error.status = result.status;
     throw error;
   }
@@ -604,8 +608,13 @@ async function restartService(stop = true, bin = serviceBin) {
       "keepDraft(); saveDrafts(); document.body.inert = true; notice('Reconnecting to the local service…'); " +
       "window.freehandStorage?.flush()");
     if (stop && address) {
-      await callService("/api/shutdown", {});
-      await new Promise((resolve) => setTimeout(resolve, 750));
+      try {
+        await callService("/api/shutdown", {});
+        await new Promise((resolve) => setTimeout(resolve, 750));
+      } catch (error) {
+        // A stopped service can't acknowledge shutdown. Only a busy service should block a restart.
+        if (error.status === 409) throw error;
+      }
     }
     const server = await startServer(bin);
     serviceStale = server.stale;
