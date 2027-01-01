@@ -1021,16 +1021,35 @@ class Snapshots(_Store):
                 by_source.setdefault(source, []).append(path)
         self._check_saved(by_source)
         plan = self._checkout_plan(by_source)
+        completed = []
+
+        def failure(reason: str) -> SnapshotError:
+            more = f" and {len(completed) - 20} more" if len(completed) > 20 else ""
+            detail = f" Already reverted: {', '.join(completed[:20])}{more}." if completed else ""
+            return SnapshotError(f"{reason.rstrip('.')}.{detail} Checkpoints were kept. Check the files and try again.")
+
         for path, _, result, _ in steps:
-            if result is None:
-                self._remove(path)
-            elif isinstance(result, bytes):
-                self._clear_dir(path)
-                safepath.write_bytes(self.workdir, self.workdir / path, result)
-            else:
-                self._clear_dir(path)
+            try:
+                if result is None:
+                    self._remove(path)
+                elif isinstance(result, bytes):
+                    self._clear_dir(path)
+                    safepath.write_bytes(self.workdir, self.workdir / path, result)
+                else:
+                    self._clear_dir(path)
+                    continue  # The checkout below has not restored this file yet.
+            except OSError as exc:
+                raise failure(f"Cannot restore {path}: {exc.strerror or exc}") from None
+            completed.append(path)
         for args in plan:
-            self._git(*args)
+            try:
+                self._git(*args)
+            except (SnapshotError, OSError) as exc:
+                if not completed:
+                    raise
+                raise failure(str(exc)) from None
+            # Only a successful batch confirms which checkout paths were restored.
+            completed.extend(arg.removeprefix(":(literal)") for arg in args[3:])
         # The files as they were, should the person want back what the overwrite replaced.
         self.overwritten = (now, conflicts) if conflicts else None
         return changes
