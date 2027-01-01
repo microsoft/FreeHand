@@ -9,6 +9,7 @@ import stat
 import sys
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,6 +17,9 @@ import pytest
 from prompt_toolkit.data_structures import Point, Size
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.layout import FormattedTextControl, Window
+from prompt_toolkit.layout.mouse_handlers import MouseHandlers
+from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.output.plain_text import PlainTextOutput
@@ -420,6 +424,50 @@ def test_pickers_keep_their_labels_whole_and_wrap_what_they_ask_about():
     listing = plain(tui.picker_body("Model", many, list(range(30)), 20, 60)).split("\n")
     assert sum(1 for line in listing if "model-" in line) == tui.PICKER_ROWS and "   21 of 30" in listing
     assert tui.wrap("a" * 25 + " bb", 10) == ["a" * 10, "a" * 10, "a" * 5 + " bb"]
+
+
+def test_wrap_keeps_wide_characters_within_width_and_combining_marks_with_their_base():
+    wrapped = tui.wrap("한글테스트입니다", 5)
+    assert "".join(wrapped) == "한글테스트입니다"
+    assert all(get_cwidth(line) <= 5 for line in wrapped), wrapped
+    nfd = [unicodedata.normalize("NFD", syllable) for syllable in ("한", "글")]   # Korean as macOS may hand it over
+    assert tui.wrap("".join(nfd), 2) == nfd
+    assert tui.wrap("cafe\u0301a", 4) == ["cafe\u0301", "a"]
+    assert tui.wrap("한글", 1) == ["한", "글"]                        # too narrow for one: still one per line
+
+
+def test_wrap_keeps_emoji_sequences_whole_and_within_width():
+    coder, heart, flag, family = "👩\u200d💻", "❤\ufe0f", "🇰🇷", "👨\u200d👩\u200d👧"
+    # prompt_toolkit counts each part of a joined emoji: a line longer than that is cut off by the picker's window
+    wrapped = tui.wrap(f"abcdef{coder}ABC", 8)
+    assert "".join(wrapped) == f"abcdef{coder}ABC" and any(coder in line for line in wrapped), wrapped
+    assert all(get_cwidth(line) <= 8 for line in wrapped), wrapped
+    assert tui.wrap(f"abcdef{heart}ABC", 8) == [f"abcdef{heart}", "ABC"]     # drawn in 2 cells, counted as 1
+    assert tui.wrap(f"aaaaa {heart} b", 7) == ["aaaaa", f"{heart} b"]        # the same width where words are joined
+    flags = tui.wrap(flag * 5, 7)
+    assert "".join(flags) == flag * 5 and all(line == flag * (len(line) // 2) for line in flags), flags
+    # wider than a whole line: cut between its characters, or the window would cut off the end
+    assert tui.wrap(f"{family}x", 1) == ["👨\u200d", "👩\u200d", "👧", "x"]
+    assert tui.wrap(f"{heart}x", 1) == [heart, "x"]
+    assert tui.wrap("❤\ufe0f\u200d🔥a", 2) == ["❤\ufe0f\u200d", "🔥", "a"]
+
+
+def test_a_picker_keeps_emoji_sequences_whole():
+    coder, heart = "👩\u200d💻", "❤\ufe0f"
+    text = plain(tui.picker_body("Run?", [(f"{heart} Yes", ""), ("No", "")], [0, 1], 0, 10,
+                                 subtitle=f"abcdef{coder}ABC"))
+    assert any(coder in line for line in text.split("\n")), text
+    assert f"{heart} Yes" in text                                    # a label that fits stays on its row
+
+
+def test_a_picker_draws_all_of_an_emoji_sequence_wider_than_the_window():
+    kiss = "👩🏽\u200d❤\ufe0f\u200d💋\u200d👨🏻X"
+    body = tui.picker_body("Run?", [("Yes", "")], [0], 0, 10, subtitle=kiss)
+    screen = Screen()
+    Window(FormattedTextControl(body), wrap_lines=False).write_to_screen(
+        screen, MouseHandlers(), WritePosition(0, 0, 10, 8), "", True, None)
+    drawn = "".join(screen.data_buffer[y][x].char for y in range(8) for x in range(10))
+    assert [ch for ch in kiss if get_cwidth(ch) and ch not in drawn] == [], drawn
 
 
 def test_a_secret_is_typed_unseen_and_a_wait_can_be_given_up():
