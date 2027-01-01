@@ -1923,4 +1923,8 @@ export default {
     "Тимчасово: не зберігається і зникає після перезавантаження сторінки",
   "ask a side question without interrupting the model": "поставити побічне запитання, не перериваючи модель",
   "Add files and more": "Додати файли та інше",
+  "Send now": "Надіслати зараз",
+  "Stop the current step and send the waiting messages now":
+    "Зупинити поточний крок і негайно надіслати повідомлення, що очікують",
+  "The model has read it already.": "Модель уже прочитала це повідомлення.",
 };

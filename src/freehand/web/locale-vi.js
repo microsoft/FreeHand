@@ -1903,4 +1903,7 @@ export default {
   "Temporary: not saved, and cleared when the page reloads": "Tạm thời: không được lưu và sẽ bị xóa khi tải lại trang",
   "ask a side question without interrupting the model": "đặt câu hỏi bên lề mà không làm gián đoạn mô hình",
   "Add files and more": "Thêm tệp và nhiều mục khác",
+  "Send now": "Gửi ngay",
+  "Stop the current step and send the waiting messages now": "Dừng bước hiện tại và gửi ngay các tin nhắn đang chờ",
+  "The model has read it already.": "Mô hình đã đọc tin nhắn này.",
 };

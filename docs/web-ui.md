@@ -10,8 +10,9 @@ add model tools, change messages, or introduce automatic agent workflows.
 - **Enter** sends a message; while working it steers the current task (live where the service supports it,
   otherwise at the next model step). **Cmd-Enter** on macOS, **Ctrl-Enter** elsewhere queues a separate follow-up
   until the current turn finishes. When idle, either sends immediately. **Shift-Enter** inserts a new line.
-  The shortcuts appear beside the composer. Queued text and images can be taken back before delivery;
-  stopping or a failed turn returns unstarted follow-ups to the input.
+  The shortcuts appear beside the composer. **Send now** stops the current reply or command and sends every message
+  waiting for the next step, in order; separate follow-ups keep waiting. Queued text and images can be taken back
+  before delivery; stopping or a failed turn returns unstarted follow-ups to the input.
 - Attach up to eight PNG, JPEG, GIF or WebP images per message, up to 20 MB each. The browser, desktop and
   terminal keep images within the 4 MB sending budget byte-for-byte. Larger images are optimized locally without
   changing the file on disk. Terminal resizing requires Python 3.11 or newer. On Python 3.10, use a smaller

@@ -1673,4 +1673,7 @@ export default {
   "Remove worktree?": "移除工作樹？",
   "Remove skill?": "移除技能？",
   "restored": "已還原",
+  "Send now": "立即傳送",
+  "Stop the current step and send the waiting messages now": "停止目前步驟，並立即傳送等待中的訊息",
+  "The model has read it already.": "模型已經讀過這則訊息。",
 };

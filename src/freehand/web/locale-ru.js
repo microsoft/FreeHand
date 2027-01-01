@@ -1918,4 +1918,8 @@ export default {
     "Временно: не сохраняется и исчезает при перезагрузке страницы",
   "ask a side question without interrupting the model": "задать побочный вопрос, не прерывая модель",
   "Add files and more": "Добавить файлы и другое",
+  "Send now": "Отправить сейчас",
+  "Stop the current step and send the waiting messages now":
+    "Остановить текущий шаг и сразу отправить ожидающие сообщения",
+  "The model has read it already.": "Модель уже прочитала это сообщение.",
 };

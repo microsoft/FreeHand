@@ -1729,4 +1729,7 @@ export default {
   "Temporary: not saved, and cleared when the page reloads": "一時的な会話です。保存されず、ページを再読み込みすると消えます",
   "ask a side question without interrupting the model": "モデルを中断せずに補足の質問をする",
   "Add files and more": "ファイルなどを追加",
+  "Send now": "今すぐ送信",
+  "Stop the current step and send the waiting messages now": "現在のステップを停止し、送信待ちのメッセージを今すぐ送信",
+  "The model has read it already.": "モデルはすでにこのメッセージを読みました。",
 };

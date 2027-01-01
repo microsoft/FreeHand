@@ -1925,4 +1925,8 @@ export default {
     "Temporário: não é salvo e é apagado ao recarregar a página",
   "ask a side question without interrupting the model": "fazer uma pergunta paralela sem interromper o modelo",
   "Add files and more": "Adicionar arquivos e mais",
+  "Send now": "Enviar agora",
+  "Stop the current step and send the waiting messages now":
+    "Parar a etapa atual e enviar agora as mensagens em espera",
+  "The model has read it already.": "O modelo já leu a mensagem.",
 };

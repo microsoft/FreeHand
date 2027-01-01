@@ -1959,4 +1959,8 @@ export default {
     "Temporär: wird nicht gespeichert und beim Neuladen der Seite gelöscht",
   "ask a side question without interrupting the model": "eine Zwischenfrage stellen, ohne das Modell zu unterbrechen",
   "Add files and more": "Dateien und mehr hinzufügen",
+  "Send now": "Jetzt senden",
+  "Stop the current step and send the waiting messages now":
+    "Aktuellen Schritt stoppen und die wartenden Nachrichten jetzt senden",
+  "The model has read it already.": "Das Modell hat die Nachricht bereits gelesen.",
 };

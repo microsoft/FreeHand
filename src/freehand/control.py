@@ -316,6 +316,7 @@ class Controller:
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
         self.busy = False
         self.stopping = False
+        self.send_next = False                  # "Send now": once the turn has stopped, go on with what waits
         self._interrupted_event: dict[str, Any] | None = None
         self.worker: threading.Thread | None = None
         self.queued: list[str] = []
@@ -493,7 +494,7 @@ class Controller:
             effort = self._chat_effort or cfg.get("reasoning_effort")
             resuming = bool(self.doing and self.doing["kind"] == "retrying")
         return {"id": self.dir.name, "title": info.get("title") or "", "cwd": str(self.cwd), "busy": self.busy,
-                "project": session.project_path(info), "stopping": self.stopping,
+                "project": session.project_path(info), "stopping": self.stopping, "sending_now": self.send_next,
                 "retry": self.retry, "transport_notice": self.transport_notice,
                 "resuming": resuming,
                 "elsewhere": bool(self.elsewhere and not self.busy),
@@ -941,11 +942,12 @@ class Controller:
             message: str | Resume | None = text
             effort = None
             while message:
-                if not self._turn_with_effort(message, images, effort):
-                    break
+                finished_turn = self._turn_with_effort(message, images, effort)
                 with self.lock:
-                    if self.stopping:
-                        break                        # Stop came while the finished turn's file changes were compared
+                    if self.send_next:
+                        self._go_on()
+                    elif not finished_turn or self.stopping:
+                        break                        # Stop can also come while a finished turn's files are compared
                     # Apply the choice before taking a follow-up so a failed switch can return it unsent.
                     own = self._next_model()
                     changed = bool(self.pending or own)
@@ -981,6 +983,14 @@ class Controller:
             if not finished:
                 with self.lock:
                     self._finish_work()
+
+    def _go_on(self) -> None:
+        """The turn has stopped for the waiting messages: they come next, and the session is never idle between."""
+        self.send_next = self.stopping = False
+        self.agent.reset_cancel()
+        stopped, self._interrupted_event = self._interrupted_event, None
+        if stopped is not None:                      # None: the turn ended by itself before the stop reached it
+            self.emit({**stopped, "state": self.state()})
 
     def _next_model(self) -> tuple[str, str] | None:
         """The model and connection of the queued message up next, when the chat's latest choice is another."""
@@ -1036,7 +1046,7 @@ class Controller:
             self.questions.clear()
         self.mine()
         self.busy = False
-        self.stopping = False
+        self.stopping = self.send_next = False
         self.return_waiting()
         self.queued.clear()
         for entry in self.waiting:
@@ -1173,9 +1183,10 @@ class Controller:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
-            pending = self.agent.take_pending()
             with self.lock:
-                deferred, self.deferred = self.deferred, []
+                going_on = self.send_next               # then everything stays where it waits
+                pending = [] if going_on else self.agent.take_pending()
+                deferred, self.deferred = ([], self.deferred) if going_on else (self.deferred, [])
             pending += [(text, [p for _, data in images if (p := image_part(data))]) for text, images in deferred]
             dropped = [text for text, _ in pending]
             returned_images = [{"name": "image", "data": p["image_url"].split(",", 1)[1], "url": p["image_url"]}
@@ -1187,13 +1198,14 @@ class Controller:
                 finish_text()
             # the person's own messages as typed go back to the input (not_sent also holds shared `!` output)
             self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": "",
-                                       "not_sent": dropped, "give_back": list(self.queued),
+                                       "not_sent": dropped, "give_back": [] if going_on else list(self.queued),
                                        "returned_images": returned_images, "kept": bool(kept)}
             return False
         except SessionBusy:
             ready.wait()
             # taken by another process just now: the message was not sent, and goes back to the input
             self.elsewhere = True
+            self.send_next = False                      # nor can the waiting ones be: they go back as well
             unsent = [] if resuming else [asked]
             self.emit({"type": "turn_end", "status": "error", "not_sent": unsent, "give_back": unsent,
                        "summary": "The model is working on this session in another Freehand window or terminal; "
@@ -1246,6 +1258,21 @@ class Controller:
         """messages.json, as the terminal interface keeps it: what a rewind and an undo go back to."""
         session._atomic_write_json(self.dir / "messages.json", records)
 
+    def send_now(self) -> None:
+        """Stop the turn for the messages waiting for its next step, and go on with them at once."""
+        with self.lock:
+            if not any(e["mode"] == "steer" for e in self.waiting):
+                raise ControlError("The model has read it already.")   # stopping now would cut the answer to it
+            if self.busy and not self.stopping:
+                self._stop(send_next=True)
+
+    def _stop(self, send_next: bool = False) -> None:
+        self.stopping, self.send_next = True, send_next
+        self.questions.clear()
+        self.emit({"type": "stopping", "sending_now": send_next})
+        # Under the lock: a cancel arriving after _go_on() would end the turn that has just begun.
+        self.agent.cancel()
+
     def interrupt(self) -> None:
         with self.lock:
             shell = None if self.shell_proc is None else list(self.shell_proc)
@@ -1258,11 +1285,9 @@ class Controller:
         with self.lock:
             if not self.busy:
                 return
-            first = not self.stopping
-            self.stopping = True
-            self.questions.clear()
-        if first:
-            self.emit({"type": "stopping"})
+            if not self.stopping or self.send_next:     # Stop also overrules a "Send now" still stopping the turn
+                self._stop()
+                return
         self.agent.cancel()
 
     def _wait_snapshot(self) -> None:

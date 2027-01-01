@@ -1936,4 +1936,8 @@ export default {
   "Temporary: not saved, and cleared when the page reloads": "Temporal: no se guarda y se borra al recargar la página",
   "ask a side question without interrupting the model": "hacer una pregunta aparte sin interrumpir al modelo",
   "Add files and more": "Añadir archivos y más",
+  "Send now": "Enviar ahora",
+  "Stop the current step and send the waiting messages now":
+    "Detener el paso actual y enviar ahora los mensajes en espera",
+  "The model has read it already.": "El modelo ya lo ha leído.",
 };

@@ -600,6 +600,21 @@ def test_a_long_queued_message_opens_across_the_row_and_can_be_folded_after_scro
     assert page.eval("[...document.querySelectorAll('#outbox .queued')].filter(n => !n.hidden).length") == 1
 
 
+@pytest.mark.parametrize("width", [390, 1000])
+def test_the_message_keeps_its_room_beside_send_now_and_a_long_model_name(page, queued_session, width):
+    page.set_viewport(width, 700)
+    queued_session.send("Look into the uploads. " * 12)
+    queued_session.configure("model", "example/claude-opus-5.6-extended-thinking-research-edition")
+    queued_session.send("Then the README. " * 12, mode="queue")
+    page.wait_for("view.waiting.length === 2")
+    previews = "[...document.querySelectorAll('#outbox .queue-preview')].map(n => n.clientWidth)"
+    assert page.eval(previews)[0] > 110
+    ui.click(page, ".queue-more")
+    assert min(page.eval(previews)) > (110 if width == 390 else 300)
+    assert page.eval("$('outbox').scrollWidth <= $('outbox').clientWidth")
+    assert page.eval("document.querySelector('#outbox .queue-model').title").endswith("research-edition")
+
+
 def test_queued_effort_follows_the_message_across_reload_and_composer_changes(page, queued_session):
     page.eval("setEffort('medium')")
     queue_text(page, "same")

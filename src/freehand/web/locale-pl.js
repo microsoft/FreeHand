@@ -1925,4 +1925,8 @@ export default {
     "Tymczasowe: nie jest zapisywane i znika po ponownym wczytaniu strony",
   "ask a side question without interrupting the model": "zadaj pytanie poboczne bez przerywania pracy modelu",
   "Add files and more": "Dodaj pliki i nie tylko",
+  "Send now": "Wyślij teraz",
+  "Stop the current step and send the waiting messages now":
+    "Zatrzymaj bieżący krok i wyślij teraz oczekujące wiadomości",
+  "The model has read it already.": "Model już to przeczytał.",
 };

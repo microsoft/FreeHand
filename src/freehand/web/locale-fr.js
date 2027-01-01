@@ -1979,4 +1979,8 @@ export default {
     "Temporaire : non enregistré, et effacé au rechargement de la page",
   "ask a side question without interrupting the model": "poser une question annexe sans interrompre le modèle",
   "Add files and more": "Ajouter des fichiers et plus",
+  "Send now": "Envoyer maintenant",
+  "Stop the current step and send the waiting messages now":
+    "Arrêter l’étape en cours et envoyer maintenant les messages en attente",
+  "The model has read it already.": "Le modèle l’a déjà lu.",
 };

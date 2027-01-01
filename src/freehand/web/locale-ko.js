@@ -1733,4 +1733,7 @@ export default {
   "Temporary: not saved, and cleared when the page reloads": "임시 대화: 저장되지 않으며 페이지를 새로고침하면 지워집니다",
   "ask a side question without interrupting the model": "모델을 중단하지 않고 곁가지 질문하기",
   "Add files and more": "파일 및 기타 추가",
+  "Send now": "지금 보내기",
+  "Stop the current step and send the waiting messages now": "현재 단계를 중지하고 대기 중인 메시지를 지금 보내기",
+  "The model has read it already.": "모델이 이미 메시지를 읽었습니다.",
 };

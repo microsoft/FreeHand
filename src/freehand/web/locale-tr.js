@@ -1909,4 +1909,7 @@ export default {
   "Temporary: not saved, and cleared when the page reloads": "Geçici: kaydedilmez, sayfa yenilendiğinde silinir",
   "ask a side question without interrupting the model": "modeli bölmeden ara soru sor",
   "Add files and more": "Dosya ve daha fazlasını ekle",
+  "Send now": "Şimdi gönder",
+  "Stop the current step and send the waiting messages now": "Geçerli adımı durdur ve bekleyen mesajları şimdi gönder",
+  "The model has read it already.": "Model bunu zaten okudu.",
 };

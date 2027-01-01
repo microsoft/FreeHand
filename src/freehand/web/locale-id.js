@@ -1926,4 +1926,8 @@ export default {
     "Sementara: tidak disimpan, dan dihapus saat halaman dimuat ulang",
   "ask a side question without interrupting the model": "ajukan pertanyaan sampingan tanpa menyela model",
   "Add files and more": "Tambahkan file dan lainnya",
+  "Send now": "Kirim sekarang",
+  "Stop the current step and send the waiting messages now":
+    "Hentikan langkah saat ini dan kirim pesan yang menunggu sekarang",
+  "The model has read it already.": "Model sudah membacanya.",
 };

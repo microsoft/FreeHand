@@ -2359,7 +2359,7 @@ function showEvent(ev) {
       add(el("div", "receipt", "Stopped"));
       break;
     case "stopping":
-      setStopping(true);
+      setStopping(true, ev.sending_now);
       break;
     case "retry":
       rollbackCall();
@@ -3270,10 +3270,12 @@ function drawStopping() {
   tick();
   drawSendButton();
   hint();
+  for (const now of document.querySelectorAll("#outbox .send-now")) now.disabled = Boolean(view.state?.stopping);
 }
-function setStopping(on) {
+function setStopping(on, sendingNow = false) {
   if (!view.state) return;
-  view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
+  const stopping = Boolean(on && view.state.busy);
+  view.state = { ...view.state, stopping, sending_now: Boolean(stopping && sendingNow) };
   drawStopping();
 }
 function questionPage(q, index, draft) {
@@ -5627,6 +5629,9 @@ function syncOutbox(expanded = queueMore.getAttribute("aria-expanded") === "true
   rows.forEach((node, i) => {
     if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null);
     node.hidden = i > 0 && !expanded;
+    // It sends every steer, so the first row has the one button.
+    const now = node.querySelector(".send-now");
+    if (now) now.hidden = i > 0;
   });
   if (view.menuFrom?.matches(".queue-effort") && !view.menuFrom.isConnected) leaveMenu();
   box.hidden = !rows.length;
@@ -5638,9 +5643,11 @@ function syncOutbox(expanded = queueMore.getAttribute("aria-expanded") === "true
 
 function updateQueueCount() {
   if (!queueMore.isConnected) return;
-  const label = queueMore.getAttribute("aria-expanded") === "true"
-    ? freehandI18n.tr("Show less") : freehandI18n.tr("$1 more", view.waiting.length - 1);
+  const open = queueMore.getAttribute("aria-expanded") === "true";
+  const label = open ? freehandI18n.tr("Show less") : freehandI18n.tr("$1 more", view.waiting.length - 1);
   if (queueCount.textContent !== label) queueCount.textContent = label;
+  queueCount.classList.toggle("sr", open);            // open, the arrow alone says it
+  queueMore.title = open ? label : "";
 }
 
 function removeWaiting(ev) {
@@ -5669,7 +5676,8 @@ function waitingNode(entry) {
   if (entry.id) node.dataset.id = entry.id;
   const details = el("details"), summary = el("summary");
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
-  const lead = el("span", "queue-lead", "Up next");
+  const lead = el("span", "queue-lead");
+  lead.append(el("span", "", "Up next"));
   lead.prepend(icon("clock"));
   lead.title = how;
   const message = splitMessageFiles(entry.text);
@@ -5754,6 +5762,13 @@ function waitingNode(entry) {
     } finally { back.disabled = false; }
   }));
   node.append(lead, details, el("span", "queue-settings"), back);
+  if (entry.mode === "steer") {
+    const now = el("button", "send-now", "Send now");
+    now.type = "button";
+    now.title = "Stop the current step and send the waiting messages now";
+    now.addEventListener("click", () => stop(true));
+    back.before(now);
+  }
   return node;
 }
 
@@ -8084,14 +8099,15 @@ document.addEventListener("drop", (event) => {
   attach([...event.dataTransfer.files], event.shiftKey);    // with Shift, in the desktop app: their paths
   input.focus();
 });
-const stop = () => {
-  if (!view.state || !view.state.busy || view.state.stopping) return;
+const stop = (sendNow = false) => {
+  // Esc still takes back a "Send now" that has not stopped the turn yet.
+  if (!view.state?.busy || (view.state.stopping && (sendNow || !view.state.sending_now))) return;
   const load = sessionLoad;
-  setStopping(true);
-  api(at("interrupt"), {}).catch((err) => {
+  setStopping(true, sendNow);
+  api(at(sendNow ? "send-now" : "interrupt"), {}).catch((err) => {
     if (load !== sessionLoad) return;
     setStopping(false);
-    notice(err.message);
+    if (sendNow) toast(err.message); else notice(err.message);
   });
 };
 $("send").addEventListener("click", (event) => {

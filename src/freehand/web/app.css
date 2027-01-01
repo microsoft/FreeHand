@@ -2208,8 +2208,8 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 }
 
 #outbox { max-height: 30vh; overflow-y: auto; overscroll-behavior: contain; margin-bottom: 7px;
-  padding: 0 6px 0 13px; counter-reset: waiting; }
-#outbox .queued { flex-wrap: nowrap; align-items: flex-start; margin: 0; gap: 12px; counter-increment: waiting;
+  padding: 0 6px 0 13px; counter-reset: waiting; --gap: 12px; --tap: 28px; }
+#outbox .queued { flex-wrap: nowrap; align-items: flex-start; margin: 0; gap: var(--gap); counter-increment: waiting;
   color: var(--ink); font-size: var(--text-l); line-height: 20px; }
 #outbox .queue-lead { display: inline-flex; gap: 7px; height: 28px; align-items: center; flex: none;
   font-weight: 700; font-size: var(--text-m); white-space: nowrap; }
@@ -2236,8 +2236,9 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
   height: 28px; flex: none; }
 #outbox .queue-model { display: inline-flex; align-items: center; flex: none; height: 28px; white-space: nowrap;
   color: var(--ink); }
-#outbox .queue-model .name { display: inline-flex; align-items: center; gap: 5px; }
-#outbox .queue-model svg, #outbox .queue-model img { width: 14px; height: 14px; }
+/* A long name is cut before the message is. The title has all of it. */
+#outbox .queue-model .name { display: block; max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+#outbox .queue-model :is(svg, img) { width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; }
 /* Hidden ones take no room, so a long message keeps the whole line. Opening it shows them without a pointer. */
 #outbox .queue-settings { display: inline-flex; flex: none; gap: 10px; }
 #outbox .queue-settings:empty,
@@ -2247,7 +2248,8 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 #outbox .queued:has(details[open]) { flex-wrap: wrap; row-gap: 0; }
 #outbox .queued:has(details[open]) details { order: 2; flex-basis: 100%; }
 #outbox .queued:has(details[open]) .queue-settings { margin-left: auto; }
-#outbox .queued:has(details[open]) .queue-settings:empty + .link { margin-left: auto; }
+#outbox .queued:has(details[open]) .queue-settings:empty + :is(.send-now, .link),
+#outbox .queued:has(details[open]) .send-now[hidden] + .link { margin-left: auto; }
 #outbox .queued:has(details[open]) .queue-lead::after { display: none; }
 /* What folds the list or an open message stays in reach while it scrolls. */
 #outbox .queued:first-child:not(:has(details[open])), #outbox details[open] summary {
@@ -2259,27 +2261,37 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
   #outbox .queue-effort svg { transition: transform .15s ease; }
 }
 #outbox .link { flex-shrink: 0; }
+#outbox .send-now { flex: none; height: 28px; padding: 0 10px; border-radius: var(--radius-m);
+  background: var(--fill-strong); color: var(--ink); font-size: var(--text-s); white-space: nowrap; }
+#outbox .send-now:hover:not(:disabled) { background: var(--press); }
+#outbox .send-now:disabled { color: var(--muted); cursor: default; }
 #outbox .pics img { height: 64px; }
 #outbox .queue-more { display: inline-flex; align-items: center; flex: none; gap: 7px; height: 28px;
-  padding: 0 8px 0 12px; border-radius: var(--radius-m); background: var(--fill-strong); color: var(--soft);
+  padding: 0 6px 0 8px; border-radius: var(--radius-m); color: var(--soft);
   font-size: var(--text-s); white-space: nowrap; }
+#outbox .queue-more[aria-expanded=true] { position: relative; justify-content: center; width: var(--tap); padding: 0; }
+/* The arrow has the last column to itself: Take back lines up down the rows. */
+#outbox .queued + .queued .link { margin-right: calc(var(--tap) + var(--gap)); }
 #outbox .queue-more .i { width: 15px; height: 15px; }
 #outbox .queue-more[aria-expanded=true] .i { transform: rotate(180deg); }
 #outbox .link:hover, #outbox .queue-more:hover { color: var(--ink); background: var(--press); }
 #outbox :focus-visible { outline-offset: -2px; }
 @media (max-width: 560px) {
-  #outbox { padding: 0 2px 0 5px; }
-  #outbox .queued { gap: 6px; font-size: var(--text-m); }
+  #outbox { padding: 0 2px 0 5px; --gap: 6px; }
+  #outbox .queued { font-size: var(--text-m); }
   #outbox .queue-lead { gap: 5px; font-size: var(--text-s); }
   #outbox .queue-lead::after { margin-left: 2px; }
-  #outbox .queue-more { padding: 0 5px 0 8px; gap: 3px; }
+  #outbox .queue-more:not([aria-expanded=true]) { padding: 0 3px 0 5px; gap: 3px; }
+  /* The clock says it alone where the button needs the room. */
+  #outbox .queued:has(.send-now:not([hidden])):not(:has(details[open])) .queue-lead span { display: none; }
   /* Beside the model's name nothing of the message would be left. */
   #outbox .queued { flex-wrap: wrap; row-gap: 0; }
   #outbox .queued .queue-settings { order: 1; flex-basis: 100%; }
-  #outbox .queued:has(details[open]) .link { margin-left: auto; }
+  #outbox .queued:has(details[open]) .queue-settings + :is(.send-now, .link) { margin-left: auto; }
 }
 @media (pointer: coarse) {
-  #outbox .link, #outbox .queue-more, #outbox .queue-lead, #outbox .queue-effort { height: 36px; }
+  #outbox { --tap: 36px; }
+  #outbox :is(.link, .send-now, .queue-more, .queue-lead, .queue-effort) { height: 36px; }
   #outbox .link { width: 36px; }
   #outbox .queued + .queued::before { line-height: 36px; }
   #outbox summary { padding: 8px 0; }

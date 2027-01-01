@@ -14,11 +14,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+import browser_ui as ui
 import test_web_e2e as e2e
 from browser_ui import review_screenshots
 from fakes import FakeResponses, call, say, send_json, send_sse, stream_events
 from freehand import server, session
 from freehand.runtime.agent import Agent
+from repl_driver import wait_until
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5E"
                        "rkJggg==")
@@ -950,6 +952,72 @@ def test_stopping_returns_a_queued_image_to_the_composer(tmp_path, isolated_home
         assert not page.eval("Boolean(document.querySelector('.note.queued'))")
     finally:
         stop(httpd, srv)
+
+
+def test_send_now_stops_the_command_and_sends_what_waits_for_the_next_step(tmp_path, isolated_home, page):
+    srv = FakeResponses([[call("bash", 1, command="echo begun; sleep 30")], [say("redirected")], [say("followed up")]])
+    httpd, hub = serve(tmp_path, srv.url, page)
+    shown = "[...document.querySelectorAll('#outbox .send-now')].filter(b => b.checkVisibility())"
+    try:
+        send(page, "wait")
+        page.wait_for("Boolean(document.querySelector('[data-kind=tool].running'))")
+        page.eval("input.value = 'later'; send('queue')")
+        page.wait_for("view.waiting.length === 1")
+        assert page.eval(f"{shown}.length") == 0                # a separate follow-up waits for its own turn
+        for n, text in enumerate(("stop, look here", "and here"), 2):
+            page.wait_for("!view.sending")
+            send(page, text)
+            page.wait_for(f"view.waiting.length === {n}")
+        page.eval("document.querySelector('#outbox .queue-more').click()")
+        assert page.eval(f"{shown}.length") == 1                # one button for all of them
+        assert page.eval("document.querySelector('#outbox .queue-more').offsetWidth") == 28     # open: the arrow alone
+        assert page.eval("$('outbox').firstChild.lastChild.matches('.queue-more')")
+        assert page.eval("new Set([...document.querySelectorAll('#outbox .link')]"
+                         ".map(b => Math.round(b.getBoundingClientRect().x))).size") == 1
+        _type(page, "my draft")
+        ui.click(page, "#outbox .send-now")
+        page.wait_for(f"{IDLE} && !view.waiting.length", timeout=15)
+        assert page.eval("input.value") == "my draft"
+        said = page.eval("[...document.querySelectorAll('#log .you > .text')].map(n => n.textContent)")
+        assert said == ["wait", "stop, look here", "and here", "later"]
+        assert "Not sent" not in page.eval("$('log').textContent")
+    finally:
+        stop(httpd, srv)
+    assert len(srv.requests) == 3
+    assert "and here" in json.dumps(srv.requests[1]["input"]) and "later" not in json.dumps(srv.requests[1]["input"])
+
+
+@pytest.mark.parametrize("by", ["Esc", "a late click"])
+def test_send_now_gives_way_to_stop_and_to_a_message_already_read(tmp_path, isolated_home, page, monkeypatch, by):
+    srv = FakeResponses([[call("bash", 1, command="echo begun; sleep 30")]])
+    httpd, hub = serve(tmp_path, srv.url, page)
+    try:
+        send(page, "wait")
+        page.wait_for("Boolean(document.querySelector('[data-kind=tool].running'))")
+        send(page, "look here")
+        page.wait_for("Boolean(document.querySelector('#outbox .send-now'))")
+        c = hub.controller(page.eval("view.session"))
+        wait_until(lambda: c.agent._proc is not None, what="the command to start")
+        if by == "Esc":
+            with monkeypatch.context() as patch:
+                patch.setattr(c.agent, "cancel", lambda: None)  # the command is slow to die
+                ui.click(page, "#outbox .send-now")
+                page.wait_for("view.state.sending_now && document.querySelector('#outbox .send-now').disabled")
+                wait_until(lambda: c.send_next, what="the request")
+            _press(page, "Escape", 27)
+            page.wait_for(f"{IDLE} && input.value === 'look here'")
+        else:
+            waiting, c.waiting = c.waiting, []                  # read, and the page has yet to hear of it
+            ui.click(page, "#outbox .send-now")
+            page.wait_for("document.body.textContent.includes('The model has read it already.')")
+            assert page.eval("view.state.busy && !view.state.stopping && !view.state.sending_now")
+            assert c.agent._proc is not None
+            c.waiting = waiting
+            c.interrupt()
+            page.wait_for(IDLE)
+    finally:
+        stop(httpd, srv)
+    assert len(srv.requests) == 1
 
 
 def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, monkeypatch):

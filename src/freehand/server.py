@@ -1749,6 +1749,9 @@ class Handler(BaseHTTPRequestHandler):
             if action == "interrupt":
                 c.interrupt()
                 return {"ok": True}
+            if action == "send-now":
+                c.send_now()
+                return {"ok": True}
             if action == "question-draft":
                 check, ids = data.get("check"), data.get("ids")
                 if not isinstance(check, str) or not isinstance(ids, list) or not all(isinstance(k, str) for k in ids):
