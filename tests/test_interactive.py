@@ -10,7 +10,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import pytest
 from prompt_toolkit.key_binding import KeyPress
@@ -515,7 +515,117 @@ def test_a_rewound_message_stays_removed_when_an_earlier_context_edit_is_rejecte
     assert [ui.user_item_text(i) for i in requests[3] if i.get("role") == "user"] == ["first", "kept", "again"]
 
 
-def test_the_terminal_names_a_session_after_its_first_exchange(tmp_path, monkeypatch):
+@pytest.fixture()
+def hook_events(monkeypatch):
+    events = []
+
+    def record(command, payload, timeout_s, cwd):
+        events.append(payload)
+        return 1, "", "ignored"  # observational, even on failure
+
+    monkeypatch.setattr(ui.hooks, "_run_shell_json", record)
+    session.save_setting("hooks", {event: "record" for event in ui.hooks.EVENTS})
+    return events
+
+
+def test_input_hooks_observe_submissions_and_idle_waits_for_all_followups(tmp_path, monkeypatch, hook_events):
+    sent = []
+    d = session.create(tmp_path, interactive=True, overrides={"auth": "none"})
+    app = ui.Interactive(d, tmp_path, console=Console(file=io.StringIO()))
+
+    def submit(text, *args, **kwargs):
+        sent.append(text)
+        # Arrive after the last model step, so each starts a follow-up turn rather than steering this one.
+        if len(sent) == 1:
+            app.handle("/review")
+        elif len(sent) == 2:
+            app.handle("and one more")
+        return "replied", "ok"
+
+    monkeypatch.setattr(app.agent, "submit", submit)
+    app.handle("hello")
+    app.worker.join(20)
+    assert not app.busy
+    assert sent[0].endswith("</context>\n\nhello")
+    assert "Do not change any file." in sent[1] and sent[2] == "and one more"
+    base = {"session": d.name, "cwd": str(tmp_path), "interface": "terminal"}
+    turn = dict(base, event="post_turn", status="replied", elapsed_s=ANY)
+    assert hook_events == [
+        dict(base, event="on_session_start", pid=os.getpid()),
+        dict(base, event="on_input", text="hello", queued=False),
+        dict(base, event="on_input", text="/review", queued=True),
+        turn,
+        dict(base, event="on_input", text="and one more", queued=True),
+        turn, turn,
+        dict(base, event="on_idle"),
+    ]
+
+
+@pytest.mark.parametrize("submit", ["handle", "send_answer"])
+def test_queued_input_is_published_before_the_worker_can_go_idle(tmp_path, monkeypatch, hook_events, submit):
+    d = session.create(tmp_path, interactive=True, overrides={"auth": "none"})
+    app = ui.Interactive(d, tmp_path, console=Console(file=io.StringIO()))
+    publishing, release = threading.Event(), threading.Event()
+    sent = []
+    hook = app.hook
+
+    def pause_input(event, **fields):
+        if event == "on_input" and fields["queued"]:
+            publishing.set()
+            assert release.wait(5)
+        hook(event, **fields)
+        if event == "on_idle":
+            release.set()
+
+    def send(text, images):
+        sent.append(text)
+        if text == "first":
+            publishing.wait(5)
+            # Try to drain while publication is paused. If nothing stops us, let idle win the race.
+            if app.queue_lock.acquire(blocking=False):
+                app.queue_lock.release()
+            else:
+                release.set()
+        return True
+
+    monkeypatch.setattr(app, "hook", pause_input)
+    monkeypatch.setattr(app, "send", send)
+    app.start_turn("first")
+    getattr(app, submit)("follow-up")
+    app.worker.join(5)
+    assert sent == ["first", "follow-up"]
+    assert [e["event"] for e in hook_events] == ["on_session_start", "on_input", "on_idle"]
+    assert hook_events[1]["text"] == "follow-up" and hook_events[1]["queued"] is True
+
+
+def test_rename_supersedes_an_automatic_title_waiting_to_be_published(tmp_path, monkeypatch, hook_events):
+    saved, release = threading.Event(), threading.Event()
+
+    def name(d):
+        session.set_title(d, "Automatic")
+        saved.set()
+        release.wait(10)
+        return "Automatic"
+
+    monkeypatch.setattr(session, "auto_titles", lambda: True)
+    monkeypatch.setattr(session, "auto_title", name)
+    d = session.create(tmp_path, interactive=True, overrides={"auth": "none"})
+    app = ui.Interactive(d, tmp_path, console=Console(file=io.StringIO()))
+    monkeypatch.setattr(app.agent, "submit", lambda *args, **kwargs: ("replied", "ok"))
+    assert app.send("hello")
+    worker = app.title_thread
+    try:
+        assert saved.wait(5)
+        app.handle("/rename Manual")
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert session.info(d)["title"] == "Manual"
+    assert [e["title"] for e in hook_events if e["event"] == "on_title_change"] == ["Manual"]
+
+
+def test_the_terminal_names_a_session_after_its_first_exchange(tmp_path, monkeypatch, hook_events):
     monkeypatch.setattr(session, "auto_titles", lambda: True)
     srv = FakeResponses([[say("Hello from the model.")], [say("Greeting the model")]])
     try:
@@ -524,10 +634,48 @@ def test_the_terminal_names_a_session_after_its_first_exchange(tmp_path, monkeyp
         drv = Driver(d, tmp_path)
         drv.turn("hello there")
         wait_until(lambda: session.info(d).get("title") == "Greeting the model", what="the name")
+        wait_until(lambda: any(e["event"] == "on_title_change" for e in hook_events), what="the automatic title hook")
+        drv.send("/rename My greeting\r")
+        wait_until(lambda: session.info(d).get("title") == "My greeting", what="the manual name")
         drv.quit()
     finally:
         srv.close()
     assert len(srv.requests) == 2
+    assert [e["text"] for e in hook_events if e["event"] == "on_input"] == ["hello there"]
+    assert [e for e in hook_events if e["event"] == "on_title_change"] == [
+        {"event": "on_title_change", "session": d.name, "cwd": str(tmp_path), "interface": "terminal", "title": title}
+        for title in ("Greeting the model", "My greeting")
+    ]
+
+
+def test_a_late_automatic_title_does_not_notify_the_next_session(tmp_path, monkeypatch, hook_events):
+    resume = threading.Event()
+
+    def name(d):
+        resume.wait(20)
+        return d.name
+
+    monkeypatch.setattr(session, "auto_titles", lambda: True)
+    monkeypatch.setattr(session, "auto_title", name)
+    srv = FakeResponses([[say("One.")], [say("Two.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        first = session.create(tmp_path, interactive=True)
+        drv = Driver(first, tmp_path)
+        drv.turn("one")
+        old_title = drv.app.title_thread
+        drv.send("/new\r")
+        wait_until(lambda: drv.app.dir != first, what="the new session")
+        resume.set()
+        old_title.join(5)
+        assert not old_title.is_alive()
+        drv.turn("two")
+        drv.app.title_thread.join(5)
+        drv.quit()
+    finally:
+        resume.set()
+        srv.close()
+    assert [e["title"] for e in hook_events if e["event"] == "on_title_change"] == [drv.app.dir.name]
 
 
 def test_terminal_session_end_follows_the_session_being_left(tmp_path, monkeypatch):
@@ -569,7 +717,7 @@ def test_resume_across_folders_pairs_hooks_with_each_directory(tmp_path: Path) -
             app.resume()
         app.end_session()
     assert [(call.args[0], call.args[1], call.kwargs["cwd"]) for call in events.call_args_list] == [
-        (event, {"session": directory.name, "cwd": str(folder)}, folder)
+        (event, {"session": directory.name, "cwd": str(folder), "interface": "terminal", "pid": os.getpid()}, folder)
         for directory, folder in ((first, tmp_path), (second, other))
         for event in ("on_session_start", "on_session_end")
     ]

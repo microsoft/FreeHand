@@ -29,7 +29,8 @@ from typing import Any, Callable
 from freehand import session
 from freehand.runtime import osutil
 
-EVENTS = ("on_session_start", "on_session_end", "pre_bash", "post_bash", "post_turn")
+EVENTS = ("on_session_start", "on_session_end", "on_input", "on_title_change", "on_idle",
+          "pre_bash", "post_bash", "post_turn")
 DEFAULT_TIMEOUT_S = 15.0
 DEFAULT_FOOTER_TIMEOUT_S = 5.0
 MAX_TIMEOUT_S = 120.0
@@ -282,7 +283,7 @@ class StatusLineCommand:
                 self._cond.wait(timeout=min(remaining, 0.5))
 
 
-def attach(agent: Any, session_dir: Path, cwd: Path) -> None:
+def attach(agent: Any, session_dir: Path, cwd: Path, *, interface: str = "headless") -> None:
     """Wire user hooks onto *agent* without making runtime/ depend on hooks.py."""
     sid = session_dir.name
 
@@ -295,4 +296,5 @@ def attach(agent: Any, session_dir: Path, cwd: Path) -> None:
 
     agent.pre_bash_hook = pre_bash
     agent.post_bash_hook = post_bash
-    run_event("on_session_start", {"session": sid, "cwd": str(cwd)}, cwd=cwd, blocking=False)
+    run_event("on_session_start", {"session": sid, "cwd": str(cwd), "interface": interface, "pid": os.getpid()},
+              cwd=cwd)

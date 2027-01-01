@@ -308,7 +308,7 @@ class Controller:
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
-        hooks.attach(self.agent, session_dir, cwd)
+        hooks.attach(self.agent, session_dir, cwd, interface="web")
         resumed = bool(self.agent.start())
         session.apply_conversation_settings(self.agent)
         self.fresh = not resumed or not self.agent.items
@@ -1188,8 +1188,8 @@ class Controller:
         self.emit({"type": "turn_end", "status": status, "turn": self.agent.meta["turn"],
                    "summary": summary if status != "replied" else "",
                    "elapsed_s": elapsed_s, "snapshot_warning": self.snaps.disabled if gate.expired else None})
-        hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
-                                      "elapsed_s": elapsed_s}, cwd=self.cwd, blocking=False)
+        hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "interface": "web",
+                                      "status": status, "elapsed_s": elapsed_s}, cwd=self.cwd)
         if status in ("replied", "done") and not self.titling and session.auto_titles():
             self.titling = True                           # one try per session opened: a failed one is not repeated
             threading.Thread(target=self.name, name="freehand-title", daemon=True).start()

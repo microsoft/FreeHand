@@ -42,7 +42,8 @@ def test_run_headless_uses_session_workdir_for_hooks_renderer_and_commands(tmp_p
     session.set_trust(project, True)
     session_dir = session.create(project, interactive=False)
     seen: dict[str, object] = {}
-    monkeypatch.setattr(hooks, "attach", lambda ag, sdir, wd: seen.setdefault("hook_cwd", wd))
+    events = []
+    monkeypatch.setattr(hooks, "run_event", lambda event, payload, cwd, **kw: events.append((event, payload, cwd)))
     monkeypatch.setattr(session, "credentials_problem", lambda cfg: None)
     monkeypatch.setattr(
         rt.Agent,
@@ -51,7 +52,8 @@ def test_run_headless_uses_session_workdir_for_hooks_renderer_and_commands(tmp_p
     )
     rc, summary = ui.run_headless(session_dir, console=Console(file=io.StringIO()), message="/greet world")
     assert rc == 0 and summary == "ok"
-    assert seen["hook_cwd"] == project
+    assert events == [("on_session_start", {"session": session_dir.name, "cwd": str(project),
+                                            "interface": "headless", "pid": os.getpid()}, project)]
     assert seen["submitted"] == "Say hello to world"
 
 

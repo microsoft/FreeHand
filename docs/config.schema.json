@@ -289,6 +289,9 @@
       "properties": {
         "on_session_start": { "$ref": "#/definitions/hook" },
         "on_session_end": { "$ref": "#/definitions/hook" },
+        "on_input": { "$ref": "#/definitions/hook" },
+        "on_title_change": { "$ref": "#/definitions/hook" },
+        "on_idle": { "$ref": "#/definitions/hook" },
         "pre_bash": { "$ref": "#/definitions/hook" },
         "post_bash": { "$ref": "#/definitions/hook" },
         "post_turn": { "$ref": "#/definitions/hook" }

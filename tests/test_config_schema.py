@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-from freehand import server, session, tui
+from freehand import hooks, server, session, tui
 
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
@@ -13,6 +13,7 @@ def test_editor_schema_covers_user_and_connection_settings():
     schema = json.loads((DOCS / "config.schema.json").read_text(encoding="utf-8"))
     options = schema["properties"]
     assert set(session.USER_SETTINGS) <= options.keys()
+    assert set(hooks.EVENTS) == options["hooks"]["properties"].keys()
     for preset in session.SERVICES.values():
         assert preset["provider"] in options["provider"]["enum"]
         assert preset.get("auth", "api_key") in options["auth"]["enum"]

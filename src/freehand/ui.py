@@ -1464,6 +1464,8 @@ class Interactive:
         self.pt_input, self.pt_output = pt_input, pt_output
         self.prompt: tui.InputArea | None = None
         self.worker: threading.Thread | None = None
+        self.title_thread: threading.Thread | None = None
+        self.title_lock = threading.Lock()
         self.busy = False
         self.stopping = False
         self.quit_requested = False
@@ -1495,8 +1497,21 @@ class Interactive:
         if first and self.setup_due:
             self.prefill = first
 
+    def hook(self, event: str, **fields: Any) -> None:
+        hooks.run_event(event, {"session": self.dir.name, "cwd": str(self.cwd), "interface": "terminal", **fields},
+                        cwd=self.cwd)
+
     def end_session(self) -> None:
-        hooks.run_event("on_session_end", {"session": self.dir.name, "cwd": str(self.cwd)}, cwd=self.cwd)
+        with self.title_lock:
+            self.title_thread = None
+        self.hook("on_session_end", pid=os.getpid())
+
+    def auto_title(self, directory: Path) -> None:
+        title = session.auto_title(directory)
+        # Detaching need not wait for the model, but a late result must not rename another session's terminal.
+        with self.title_lock:
+            if title and self.title_thread is threading.current_thread():
+                self.hook("on_title_change", title=title)
 
     def open(self, session_dir: Path, *, cwd: Path | None = None) -> None:
         if hasattr(self, "dir"):
@@ -1513,7 +1528,7 @@ class Interactive:
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
-        hooks.attach(self.agent, session_dir, self.cwd)
+        hooks.attach(self.agent, session_dir, self.cwd, interface="terminal")
         self.resumed = bool(self.agent.start())
         session.apply_conversation_settings(self.agent)
         self.fresh = not self.resumed or not self.agent.items
@@ -2072,22 +2087,32 @@ class Interactive:
             inline = usercommands.expand_inline(self.cwd, text, project=self.trusted(), taken=COMMANDS)
             model_text = inline if inline != text else None
         model_text, images, labels, problems = self.compose(model_text or text)
-        with self.queue_lock:
-            if self.busy:
-                if images:
-                    self.renderer.notice("Images go with a new message once the model is done (esc stops it); your "
-                                         "message is back in the input.", "warn")
-                    self.prefill = text
-                    return None
-                self.queued.append(text)
-                self.sent_as[text] = model_text
-                self.agent.queue_message(model_text)
-                return None
+        if not self.accept_input(text, model_text, images):
+            return None
         self.renderer.user(stripped, labels)
         for note in problems:
             self.renderer.info(Text(note, style="warn"))
         self.start_turn(model_text, images)
         return None
+
+    def accept_input(self, text: str, model_text: str | None = None,
+                     images: list[tuple[str, bytes]] | None = None) -> bool:
+        """True if the caller should start a turn, rather than queue the message or return it to the input."""
+        with self.queue_lock:
+            queued = self.busy
+            if queued:
+                if images:
+                    self.renderer.notice("Images go with a new message once the model is done (esc stops it); your "
+                                         "message is back in the input.", "warn")
+                    self.prefill = text
+                    return False
+                self.queued.append(text)
+                if model_text is not None:
+                    self.sent_as[text] = model_text
+                self.agent.queue_message(text if model_text is None else model_text)
+            # The worker takes this same lock to drain the inbox and publish on_idle.
+            self.hook("on_input", text=text, queued=queued)
+            return not queued
 
     def shell(self, text: str) -> None:
         """`!command` runs in your shell and the model gets the output with your next message; `!!command` only runs."""
@@ -2149,10 +2174,7 @@ class Interactive:
 
     def send_answer(self, text: str) -> None:
         # The answer is literal user text, not a slash command, shell command or file mention.
-        if self.busy:
-            self.queued.append(text)
-            self.agent.queue_message(text)
-        else:
+        if self.accept_input(text):
             self.renderer.user(text)
             self.start_turn(text)
 
@@ -2168,6 +2190,7 @@ class Interactive:
             self.stopping = False
             self.renderer.close_line()
             self.busy = False
+            self.hook("on_idle")
 
         def work() -> None:
             finished = False
@@ -2336,8 +2359,7 @@ class Interactive:
         self.renderer.close_line()
         elapsed = time.time() - t0
         worked = max(elapsed - self.renderer.waited, 0.0)       # the wait for an answer is not the model's work
-        hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
-                                      "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
+        self.hook("post_turn", status=status, elapsed_s=round(elapsed, 1))
         self.status_cmd.trigger()
         if status == "context_full":
             self.renderer.close_turn(Text(f"The conversation no longer fits: {summary}. /context opens the transcript so "
@@ -2347,9 +2369,10 @@ class Interactive:
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
             self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(worked)}", "dim")))
-            if not getattr(self, "titling", False) and session.auto_titles():
-                self.titling = True                       # one try per session opened: a failed one is not repeated
-                threading.Thread(target=session.auto_title, args=(self.dir,), name="freehand-title", daemon=True).start()
+            if self.title_thread is None and session.auto_titles():
+                self.title_thread = threading.Thread(target=self.auto_title, args=(self.dir,),
+                                                     name="freehand-title", daemon=True)
+                self.title_thread.start()
         self.notify(elapsed, status)
         window = self.agent.cfg.get("context_window")
         if window and self.agent.meta["last_context_tokens"] >= 0.85 * window and status != "context_full":
@@ -2918,7 +2941,10 @@ class Interactive:
             self.resume()
         elif cmd == "/rename":
             if arg:
-                session.set_title(self.dir, arg)
+                with self.title_lock:
+                    session.set_title(self.dir, arg)
+                    self.title_thread = None  # An automatic title may already be saved but not yet announced.
+                    self.hook("on_title_change", title=arg)
                 self.say(f"Renamed: {arg}", "dim")
             else:
                 self.say("Usage: /rename <title>", "dim")
@@ -3835,7 +3861,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     except (OSError, ValueError):
         saved_cfg = {}
     workdir = Path((saved_cfg.get("workdir") if isinstance(saved_cfg, dict) else None) or Path.cwd())
-    hooks.attach(agent, session_dir, workdir)
+    hooks.attach(agent, session_dir, workdir, interface="headless")
     renderer: Any = (JsonEvents(json_out) if json_out is not None else
                      Renderer(console, workdir=workdir,
                               theme=session.load_settings().get("theme")))
