@@ -44,7 +44,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
+from freehand import (__version__, attachments, brand, btw, cli, connections, export, hooks, inputs, meter, questions,
                       rewinds, session, style, tui, updates, usercommands)
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
@@ -58,6 +58,7 @@ COMMAND_GROUPS = [
     ("Conversation", {
         "/diff": "file changes since your last message (/diff all: since the first; /diff PATH: one file)",
         "/undo": "put the files back as they were before your last message",
+        "/btw": "ask a side question without interrupting the model",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
         "/context": "open the model's editable transcript in $EDITOR",
@@ -90,7 +91,7 @@ COMMAND_GROUPS = [
     }),
 ]
 COMMANDS = {name: about for _, group in COMMAND_GROUPS for name, about in group.items()}
-NEEDS_ARG = {"/rename"}
+NEEDS_ARG = {"/btw", "/rename"}
 SCROLLBACK_LINES = 5000                   # of the conversation, written to the terminal on leaving the full screen
 # the words other coding agents use for these, so that habit does not end in "no command"; not in the menu
 ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork"}
@@ -1503,8 +1504,8 @@ class Interactive:
     """The input stays at the bottom while the model works in a background thread. Enter while it works sends a
     message for its next step; Esc or Ctrl-C stops the turn; Ctrl-D quits when idle."""
 
-    BUSY_OK = {"/help", "/status", "/usage", "/thinking", "/theme", "/skills", "/diff", "/copy", "/quit", "/vim",
-               "/mouse"}
+    BUSY_OK = {"/btw", "/help", "/status", "/usage", "/thinking", "/theme", "/skills", "/diff", "/copy", "/quit",
+               "/vim", "/mouse"}
 
     def __init__(self, session_dir: Path, cwd: Path, *, console: Console | None = None,
                  pt_input: Any = None, pt_output: Any = None, first: str | None = None,
@@ -1691,7 +1692,7 @@ class Interactive:
         tokens = round(r.stream_chars / 4)
         if tokens:
             parts.append(f"↓ {kfmt(tokens).lower()} tokens")
-        if not self.stopping and not (self.prompt and self.prompt.question):   # there Esc is the dialog's
+        if not (self.stopping or self.asking or self.prompt and self.prompt.question):   # there Esc is the dialog's
             parts.append("esc to interrupt")
         doing = "Stopping" if self.stopping else r.doing()
         while len(parts) > 1 and tui.get_cwidth(doing) + len("  " + " · ".join(parts)) + 5 > width:
@@ -1790,6 +1791,8 @@ class Interactive:
     def for_history(self, text: str) -> str:
         """What ↑ brings back of a sent message: pasted text whole, an image file by its path (it attaches again);
         a clipboard image, which nothing can bring back, is left out."""
+        if re.match(r"^/btw(?:\s|$)", text):
+            return ""
         text = self.expand_pastes(text)
         def image_history(match: re.Match[str]) -> str:
             n = int(match[1])
@@ -2109,7 +2112,8 @@ class Interactive:
             stripped = ALIASES[cmd] + stripped[len(cmd):]
             cmd = ALIASES[cmd]
         if stripped.startswith("/") and cmd in COMMANDS:
-            self.renderer.command(stripped)
+            if cmd != "/btw":  # a side question belongs only in its temporary window
+                self.renderer.command(stripped)
             if self.busy and cmd not in self.BUSY_OK:
                 # it cannot run mid-turn; back in the input, Enter runs it once the model is done
                 self.prefill = stripped
@@ -2772,7 +2776,34 @@ class Interactive:
         self.say("Additional folders for @ completion:\n" + "\n".join(map(str, paths)) if paths
                  else "No additional folders.", "dim")
 
+    def side_question(self, text: str) -> None:
+        if not text:
+            self.prefill = "/btw "
+            return
+        question = btw.Question(self.agent, text)
+
+        def render(answer: str, width: int) -> list[tui.Fragments]:
+            screen = tui.ScreenLog()
+            # the colours of the conversation above it
+            console = Console(file=screen, width=width, force_terminal=True, highlight=False, legacy_windows=False,
+                              color_system=self.c.color_system or "standard")  # type: ignore[arg-type]
+            console.push_theme(style.rich_theme(self.renderer.p))
+            console.print(Md(answer, self.renderer.syntax))
+            return screen.view(len(screen.lines))
+
+        self.asking = "Side question"
+        try:
+            tui.side_answer(clean(text), question.answer, render, lambda: clean(question.note),
+                            lambda: self.activity() if self.busy else [], style=self.style,
+                            input=self.pt_input, output=self.pt_output, log=self.log)
+        finally:
+            question.cancel()
+            self.asking = None
+
     def command(self, text: str) -> str | None:
+        if re.match(r"^/btw(?:\s|$)", text):
+            self.side_question(self.expand_pastes(text[4:].strip()))
+            return None
         cmd, _, arg = text.partition(" ")
         arg = arg.strip()
         if cmd == "/quit":

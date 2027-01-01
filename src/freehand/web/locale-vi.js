@@ -1,4 +1,14 @@
 export default {
+  "This connection does not support side questions.": "Kết nối này không hỗ trợ câu hỏi bên lề.",
+  "Stopped after 2 minutes. The answer may be incomplete.": "Đã dừng sau 2 phút. Câu trả lời có thể chưa đầy đủ.",
+  "The answer was cut off before it finished.": "Câu trả lời bị cắt trước khi hoàn tất.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "Mô hình đã cố dùng công cụ thay vì trả lời. Hãy thử diễn đạt lại câu hỏi.",
+  "No answer was returned.": "Không nhận được câu trả lời.",
+  "Side question": "Câu hỏi bên lề",
+  "Side questions take text only.": "Câu hỏi bên lề chỉ nhận văn bản.",
+  "ask about the current context (separate request, tools disabled)":
+    "hỏi về ngữ cảnh hiện tại (yêu cầu riêng, tắt công cụ)",
   "$1 d": "$1 ngày",
   "$1 turns · $2–$3 of $4": "$1 lượt · $2–$3 trên $4",
   "Turn $1: $2": "Lượt $1: $2",
@@ -1887,4 +1897,9 @@ export default {
   "Remove worktree?": "Xóa cây làm việc?",
   "Remove skill?": "Xóa kỹ năng?",
   "restored": "Đã khôi phục",
+  "Ask a side question": "Đặt câu hỏi bên lề",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Hỏi về cuộc trò chuyện này mà không làm gián đoạn. Mô hình trả lời dựa trên những gì đã thấy.",
+  "Temporary: not saved, and cleared when the page reloads": "Tạm thời: không được lưu và sẽ bị xóa khi tải lại trang",
+  "ask a side question without interrupting the model": "đặt câu hỏi bên lề mà không làm gián đoạn mô hình",
 };

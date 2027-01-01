@@ -1,4 +1,15 @@
 export default {
+  "This connection does not support side questions.": "Esta conexão não oferece suporte a perguntas paralelas.",
+  "Stopped after 2 minutes. The answer may be incomplete.":
+    "Interrompido após 2 minutos. A resposta pode estar incompleta.",
+  "The answer was cut off before it finished.": "A resposta foi cortada antes de terminar.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "O modelo tentou usar uma ferramenta em vez de responder. Tente reformular a pergunta.",
+  "No answer was returned.": "Nenhuma resposta foi retornada.",
+  "Side question": "Pergunta à parte",
+  "Side questions take text only.": "Perguntas à parte aceitam apenas texto.",
+  "ask about the current context (separate request, tools disabled)":
+    "perguntar sobre o contexto atual (solicitação separada, ferramentas desativadas)",
   "$1 d": "$1 d",
   "$1 turns · $2–$3 of $4": "$1 turnos · $2–$3 de $4",
   "Turn $1: $2": "Turno $1: $2",
@@ -1907,4 +1918,10 @@ export default {
   "Remove worktree?": "Remover a árvore de trabalho?",
   "Remove skill?": "Remover a habilidade?",
   "restored": "Restaurado",
+  "Ask a side question": "Fazer uma pergunta paralela",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Pergunte sobre esta conversa sem interrompê-la. O modelo responde com base no que já viu.",
+  "Temporary: not saved, and cleared when the page reloads":
+    "Temporário: não é salvo e é apagado ao recarregar a página",
+  "ask a side question without interrupting the model": "fazer uma pergunta paralela sem interromper o modelo",
 };

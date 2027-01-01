@@ -1,4 +1,13 @@
 export default {
+  "This connection does not support side questions.": "이 연결에서는 곁가지 질문을 지원하지 않습니다.",
+  "Stopped after 2 minutes. The answer may be incomplete.": "2분이 지나 중지했습니다. 답변이 불완전할 수 있습니다.",
+  "The answer was cut off before it finished.": "답변이 끝나기 전에 잘렸습니다.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "모델이 답변하지 않고 도구를 사용하려고 했습니다. 질문을 바꿔 다시 시도하세요.",
+  "No answer was returned.": "답변이 반환되지 않았습니다.",
+  "Side question": "별도 질문",
+  "Side questions take text only.": "별도 질문에는 텍스트만 입력할 수 있습니다.",
+  "ask about the current context (separate request, tools disabled)": "현재 맥락에 관해 질문하기(별도 요청, 도구 비활성화)",
   "$1 d": "$1일",
   "$1 turns · $2–$3 of $4": "$1턴 · 전체 $4턴 중 $2–$3",
   "Turn $1: $2": "$1번째 턴: $2",
@@ -1718,4 +1727,9 @@ export default {
   "Remove worktree?": "작업 트리를 삭제할까요?",
   "Remove skill?": "스킬을 삭제할까요?",
   "restored": "복원됨",
+  "Ask a side question": "곁가지 질문하기",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "대화를 중단하지 않고 이 대화에 대해 질문하세요. 모델은 이미 본 내용을 바탕으로 답합니다.",
+  "Temporary: not saved, and cleared when the page reloads": "임시 대화: 저장되지 않으며 페이지를 새로고침하면 지워집니다",
+  "ask a side question without interrupting the model": "모델을 중단하지 않고 곁가지 질문하기",
 };

@@ -1,4 +1,15 @@
 export default {
+  "This connection does not support side questions.": "Koneksi ini tidak mendukung pertanyaan sampingan.",
+  "Stopped after 2 minutes. The answer may be incomplete.":
+    "Dihentikan setelah 2 menit. Jawaban mungkin tidak lengkap.",
+  "The answer was cut off before it finished.": "Jawaban terpotong sebelum selesai.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "Model mencoba menggunakan alat, bukan menjawab. Coba ubah kalimat pertanyaannya.",
+  "No answer was returned.": "Tidak ada jawaban yang diterima.",
+  "Side question": "Pertanyaan sampingan",
+  "Side questions take text only.": "Pertanyaan sampingan hanya menerima teks.",
+  "ask about the current context (separate request, tools disabled)":
+    "tanyakan konteks saat ini (permintaan terpisah, alat dinonaktifkan)",
   "$1 d": "$1 hari",
   "$1 turns · $2–$3 of $4": "$1 giliran · $2–$3 dari $4",
   "Turn $1: $2": "Giliran $1: $2",
@@ -1908,4 +1919,10 @@ export default {
   "Remove worktree?": "Hapus pohon kerja?",
   "Remove skill?": "Hapus keterampilan?",
   "restored": "Dipulihkan",
+  "Ask a side question": "Ajukan pertanyaan sampingan",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Tanyakan tentang percakapan ini tanpa menyelanya. Model menjawab dari apa yang sudah dilihatnya.",
+  "Temporary: not saved, and cleared when the page reloads":
+    "Sementara: tidak disimpan, dan dihapus saat halaman dimuat ulang",
+  "ask a side question without interrupting the model": "ajukan pertanyaan sampingan tanpa menyela model",
 };

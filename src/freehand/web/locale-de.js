@@ -1,4 +1,15 @@
 export default {
+  "This connection does not support side questions.": "Diese Verbindung unterstützt keine Zwischenfragen.",
+  "Stopped after 2 minutes. The answer may be incomplete.":
+    "Nach 2 Minuten beendet. Die Antwort ist möglicherweise unvollständig.",
+  "The answer was cut off before it finished.": "Die Antwort wurde vor dem Ende abgeschnitten.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "Das Modell wollte ein Werkzeug verwenden, statt zu antworten. Formulieren Sie die Frage um.",
+  "No answer was returned.": "Es kam keine Antwort zurück.",
+  "Side question": "Zwischenfrage",
+  "Side questions take text only.": "Zwischenfragen sind nur als Text möglich.",
+  "ask about the current context (separate request, tools disabled)":
+    "zum aktuellen Kontext fragen (separate Anfrage, Werkzeuge deaktiviert)",
   "$1 d": "$1 T.",
   "$1 turns · $2–$3 of $4": "$1 Runden · $2–$3 von $4",
   "Turn $1: $2": "Runde $1: $2",
@@ -1940,4 +1951,11 @@ export default {
   "Remove worktree?": "Worktree entfernen?",
   "Remove skill?": "Skill entfernen?",
   "restored": "Wiederhergestellt",
+  "Ask a side question": "Zwischenfrage stellen",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Fragen Sie etwas zu dieser Unterhaltung, ohne sie zu unterbrechen. Das Modell antwortet anhand "
+      + "dessen, was es bereits gesehen hat.",
+  "Temporary: not saved, and cleared when the page reloads":
+    "Temporär: wird nicht gespeichert und beim Neuladen der Seite gelöscht",
+  "ask a side question without interrupting the model": "eine Zwischenfrage stellen, ohne das Modell zu unterbrechen",
 };

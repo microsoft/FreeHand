@@ -113,6 +113,10 @@ add model tools, change messages, or introduce automatic agent workflows.
 
 ## Composer and model picker
 
+- In an open conversation, type `/btw QUESTION` to ask about it in the side panel, even during a turn. You can ask
+  follow-up questions there. They are not saved, and reloading the page clears them. Each one is a
+  [separate model request](usage.md) and may incur additional costs.
+
 - **Settings → General → Next question** optionally suggests your next message in grey after a reply. Off by
   default, with a cost warning: each suggestion is a separate model request. Only Tab or Right fills the editor,
   never sends. Clicking the hint only focuses the editor. Clearing the editor after accepting restores the same

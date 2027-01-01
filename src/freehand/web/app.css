@@ -930,6 +930,24 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--text-s); color: var(--muted);
   margin-bottom: 14px; }
 .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+/* side questions: the thread scrolls, the field stays at the bottom */
+#drawer-body:has(> .side-thread) { display: flex; flex-direction: column; padding-bottom: 10px; overflow: hidden; }
+.side-thread { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex;
+  flex-direction: column; gap: 26px; padding-bottom: 20px; }
+.side-empty { margin: auto; max-width: 300px; text-align: center; color: var(--muted); font-size: var(--text-m);
+  line-height: 1.55; }
+.side-asked { margin: 0 0 10px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+.side-answer { overflow-wrap: anywhere; line-height: 1.55; color: var(--muted); }
+.side-answer.say { color: var(--ink); }
+.side-note { margin: 10px 0 0; color: var(--muted); font-size: var(--text-s); overflow-wrap: anywhere; }
+.side-note:empty { display: none; }
+.side-answer-tools { margin: 6px 0 0 -6px; }
+.side-ask { flex: none; display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 14px;
+  background: var(--raised); border: 1px solid var(--hair); border-radius: var(--radius-l); }
+.side-kept { flex: none; margin: 8px 0 0; text-align: center; color: var(--faint); font-size: var(--text-xs); }
+.side-ask:focus-within { border-color: var(--edge); }
+.side-ask textarea { flex: 1; min-width: 0; padding: 4px 0; border: 0; outline: none; background: none; resize: none;
+  color: var(--ink); font: inherit; line-height: 1.5; }
 /* These grids must fill the drawer. Extend each row into its padding without changing column widths. */
 :is(.items, .data-table) tr { position: relative; }
 :is(.items, .data-table) tr::before, :is(.items, .data-table) tr::after {

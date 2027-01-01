@@ -1,4 +1,14 @@
 export default {
+  "This connection does not support side questions.": "Bu bağlantı ara soruları desteklemiyor.",
+  "Stopped after 2 minutes. The answer may be incomplete.": "2 dakika sonra durduruldu. Yanıt eksik olabilir.",
+  "The answer was cut off before it finished.": "Yanıt tamamlanmadan kesildi.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "Model yanıt vermek yerine bir araç kullanmaya çalıştı. Soruyu farklı şekilde sormayı deneyin.",
+  "No answer was returned.": "Yanıt alınamadı.",
+  "Side question": "Ek soru",
+  "Side questions take text only.": "Ek sorular yalnızca metin içerebilir.",
+  "ask about the current context (separate request, tools disabled)":
+    "mevcut bağlam hakkında soru sor (ayrı istek, araçlar devre dışı)",
   "$1 d": "$1 g",
   "$1 turns · $2–$3 of $4": "$1 tur · $2–$3 / $4",
   "Turn $1: $2": "Tur $1: $2",
@@ -1893,4 +1903,9 @@ export default {
   "Remove worktree?": "Çalışma ağacı kaldırılsın mı?",
   "Remove skill?": "Beceri kaldırılsın mı?",
   "restored": "Geri yüklendi",
+  "Ask a side question": "Ara soru sor",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Bu konuşmayı bölmeden hakkında soru sorun. Model, daha önce gördüklerine dayanarak yanıt verir.",
+  "Temporary: not saved, and cleared when the page reloads": "Geçici: kaydedilmez, sayfa yenilendiğinde silinir",
+  "ask a side question without interrupting the model": "modeli bölmeden ara soru sor",
 };

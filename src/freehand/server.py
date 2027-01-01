@@ -987,6 +987,7 @@ class Hub:
             self.workbench.terminals.pop(terminal.id, None)
         c.emit({"type": "deleted"})                     # a page open on it elsewhere moves on, and says why
         c.closed = True
+        c.cancel_side()
         c.suggestions.cancel()
         with self.lock:
             self.controllers.pop(sid, None)
@@ -1531,7 +1532,8 @@ class Handler(BaseHTTPRequestHandler):
             with self.hub.pending_reply():
                 with self.hub.using_service(activity=not passive):
                     payload = self.post(parts, data)
-                self.json(payload)
+                if payload is not None:  # a streaming reply has already sent its own headers
+                    self.json(payload)
         except ApiError as exc:
             if exc.status in (400, 413):              # perhaps refused before the body was read: as above
                 self.close_connection = True
@@ -1543,7 +1545,31 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             self.json(unexpected(exc), 500)
 
-    def post(self, parts: list[str], data: dict[str, Any]) -> dict[str, Any]:
+    def stream_side(self, c: Controller, key: str, text: str, earlier: list[tuple[str, str]]) -> None:
+        """Only the requesting tab sees this stream. Never put side text on the session event bus."""
+        started = False
+
+        def send(**record: str) -> None:
+            nonlocal started
+            if not started:  # leave normal HTTP errors available until the controller accepts the question
+                self.close_connection = True
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                started = True
+            self.wfile.write((json.dumps(record) + "\n").encode())
+            self.wfile.flush()
+
+        try:
+            reply = c.side_question(key, text, lambda delta: send(delta=delta), earlier)
+            send(**reply)
+        except OSError:
+            self.close_connection = True
+
+    def post(self, parts: list[str], data: dict[str, Any]) -> dict[str, Any] | None:
         hub = self.hub
         if parts == ["api", "model-icons"]:          # the brand icons of model names, asked for in one batch
             asked = data.get("models") if isinstance(data.get("models"), list) else []
@@ -1740,6 +1766,22 @@ class Handler(BaseHTTPRequestHandler):
             if action == "unqueue":
                 c.unqueue(str(data.get("text") or ""), queue_id=str(data.get("queue_id") or ""))
                 return {"state": c.state()}
+            if action == "btw":
+                key, text = data.get("id"), data.get("text")
+                if not isinstance(key, str) or not key:
+                    raise ApiError(400, "Missing side question ID.")
+                if data.get("cancel") is True:
+                    c.cancel_side(key)
+                    return {"ok": True}
+                if not isinstance(text, str) or not text.strip():
+                    raise ApiError(400, "Enter a question after /btw.")
+                asked = data.get("earlier") if isinstance(data.get("earlier"), list) else []
+                earlier = [(str(e.get("question") or ""), str(e.get("answer") or "")) for e in asked[-20:]
+                           if isinstance(e, dict)]
+                if data.get("stream") is True:
+                    self.stream_side(c, key, text.strip(), earlier)
+                    return None
+                return c.side_question(key, text.strip(), earlier=earlier)
             if action == "suggestion":
                 return c.suggest(str(data.get("turn") or ""), cancel=data.get("cancel") is True)
             if action == "config":
@@ -1767,6 +1809,7 @@ def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
     def close_workbench() -> None:
         for controller in list(hub.controllers.values()):
             controller.closed = True
+            controller.cancel_side()
             controller.suggestions.cancel()
         if hub.search_index.worker:
             hub.search_index.worker.join()

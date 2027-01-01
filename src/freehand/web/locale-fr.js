@@ -1,4 +1,15 @@
 export default {
+  "This connection does not support side questions.": "Cette connexion ne prend pas en charge les questions annexes.",
+  "Stopped after 2 minutes. The answer may be incomplete.":
+    "Arrêt après 2 minutes. La réponse est peut-être incomplète.",
+  "The answer was cut off before it finished.": "La réponse a été coupée avant la fin.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "Le modèle a essayé d’utiliser un outil au lieu de répondre. Essayez de reformuler la question.",
+  "No answer was returned.": "Aucune réponse n’a été renvoyée.",
+  "Side question": "Question en aparté",
+  "Side questions take text only.": "Les questions en aparté acceptent uniquement du texte.",
+  "ask about the current context (separate request, tools disabled)":
+    "poser une question sur le contexte actuel (requête distincte, outils désactivés)",
   "$1 d": "$1 j",
   "$1 turns · $2–$3 of $4": "$1 tours · $2–$3 sur $4",
   "Turn $1: $2": "Tour $1 : $2",
@@ -1960,4 +1971,11 @@ export default {
   "Remove worktree?": "Supprimer l’arbre de travail ?",
   "Remove skill?": "Supprimer la compétence ?",
   "restored": "Restauration effectuée",
+  "Ask a side question": "Poser une question annexe",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Posez une question sur cette conversation sans l’interrompre. Le modèle répond à partir de ce qu’il "
+      + "a déjà vu.",
+  "Temporary: not saved, and cleared when the page reloads":
+    "Temporaire : non enregistré, et effacé au rechargement de la page",
+  "ask a side question without interrupting the model": "poser une question annexe sans interrompre le modèle",
 };

@@ -464,7 +464,10 @@
   back.hidden = true;
   back.addEventListener("click", () => openPanel("files"));
   tabs.before(back);
+  // a side question's tab is there while this conversation has one
+  const shown = () => (sideThreads.has(view.session) ? [...TABS, ["side", "Side question"]] : TABS);
   function openPanel(key) {
+    if (key === "side") return openSide();
     if (!TABS.some(([tab]) => tab === key) || (key === "changes" && !view.session)) key = "files";
     keep("freehand.panelTab", key);
     if (key === "changes") return guard(showChanges)();
@@ -474,12 +477,12 @@
     const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.panel : null;
     // a document open from the list is not the list: the panel goes back to it instead
     const active = kind === "workbench" ? window.freehandWorkbench?.selected() : kind === "files" ? null : kind;
-    tabs.hidden = !TABS.some(([key]) => key === active);
+    tabs.hidden = !shown().some(([key]) => key === active);
     back.hidden = kind !== "files";
     $("drawer").classList.toggle("tabbed", !tabs.hidden);
     if (active === "tasks") $("inbox").setAttribute("aria-current", "page");
     else $("inbox").removeAttribute("aria-current");
-    tabs.replaceChildren(...TABS.map(([key, en]) => {
+    tabs.replaceChildren(...shown().map(([key, en]) => {
       const b = button(key === active ? "on" : "", "", tr(en));
       b.dataset.panel = key;
       b.setAttribute("aria-current", String(key === active));

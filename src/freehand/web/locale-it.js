@@ -1,4 +1,15 @@
 export default {
+  "This connection does not support side questions.": "Questa connessione non supporta le domande a parte.",
+  "Stopped after 2 minutes. The answer may be incomplete.":
+    "Interrotto dopo 2 minuti. La risposta potrebbe essere incompleta.",
+  "The answer was cut off before it finished.": "La risposta è stata troncata prima della fine.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "Il modello ha provato a usare uno strumento invece di rispondere. Prova a riformulare la domanda.",
+  "No answer was returned.": "Nessuna risposta ricevuta.",
+  "Side question": "Domanda a parte",
+  "Side questions take text only.": "Le domande a parte accettano solo testo.",
+  "ask about the current context (separate request, tools disabled)":
+    "chiedi del contesto attuale (richiesta separata, strumenti disattivati)",
   "$1 d": "$1 g",
   "$1 turns · $2–$3 of $4": "$1 turni · $2–$3 di $4",
   "Turn $1: $2": "Turno $1: $2",
@@ -1942,4 +1953,11 @@ export default {
   "Remove worktree?": "Rimuovere l’albero di lavoro?",
   "Remove skill?": "Rimuovere la competenza?",
   "restored": "Ripristinato",
+  "Ask a side question": "Fai una domanda a parte",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Chiedi qualcosa su questa conversazione senza interromperla. Il modello risponde in base a ciò che "
+      + "ha già visto.",
+  "Temporary: not saved, and cleared when the page reloads":
+    "Temporaneo: non viene salvato e si cancella ricaricando la pagina",
+  "ask a side question without interrupting the model": "fai una domanda a parte senza interrompere il modello",
 };

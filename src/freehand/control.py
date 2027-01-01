@@ -21,7 +21,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
-from freehand import attachments, export, hooks, inputs, questions, rewinds, session, ui
+from freehand import attachments, btw, export, hooks, inputs, questions, rewinds, session, ui
 from freehand.runtime import imagefiles, osutil
 from freehand.runtime.agent import Agent, Cancelled, Resume, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
@@ -350,6 +350,7 @@ class Controller:
         self._closed = threading.Event()
         self.mcp_names: list[str] | None = None
         self.mcp_refresh: str | None = None
+        self.side: tuple[str, btw.Question] | None = None
         self.suggestions = Suggestions(self.dir / ".state" / "suggestion.json", self.publish_suggestion)
         try:
             marker = json.loads(osutil.read_text((self.dir / ".state" / "workbench.json")))
@@ -529,6 +530,27 @@ class Controller:
                 self.questions.answer(key, answers)
             except ValueError as exc:
                 raise ControlError(str(exc)) from None
+
+    def side_question(self, key: str, text: str, delta: Callable[[str], None] | None = None,
+                      earlier: list[tuple[str, str]] | None = None) -> dict[str, str]:
+        with self.lock:
+            if self.closed or self.side:
+                raise ControlError("This conversation is closed or already answering a side question.")
+            question = btw.Question(self.agent, text, earlier)
+            self.side = key, question
+        try:
+            reply = question.answer(delta)  # never hold the main turn's lock across the network
+            return {"text": reply, "note": question.note}
+        finally:
+            with self.lock:
+                if self.side and self.side[1] is question:
+                    self.side = None
+
+    def cancel_side(self, key: str | None = None) -> None:
+        with self.lock:
+            if self.side and (key is None or key == self.side[0]):
+                self.side[1].cancel()
+                self.side = None
 
     def invalidate_suggestion(self, *, persist: bool = True) -> None:
         self.suggestions.cancel()

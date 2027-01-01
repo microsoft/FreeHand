@@ -1,4 +1,13 @@
 export default {
+  "This connection does not support side questions.": "この接続では補足の質問を利用できません。",
+  "Stopped after 2 minutes. The answer may be incomplete.": "2 分経過したため停止しました。回答が不完全な可能性があります。",
+  "The answer was cut off before it finished.": "回答が途中で途切れました。",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "モデルが回答せずにツールを使おうとしました。質問の表現を変えてお試しください。",
+  "No answer was returned.": "回答が返されませんでした。",
+  "Side question": "ちょっと質問",
+  "Side questions take text only.": "質問にはテキストのみ入力できます。",
+  "ask about the current context (separate request, tools disabled)": "現在のコンテキストについて質問する（別のリクエスト、ツール無効）",
   "$1 d": "$1日",
   "$1 turns · $2–$3 of $4": "$1 ターン · 全 $4 ターン中 $2–$3",
   "Turn $1: $2": "ターン $1：$2",
@@ -1714,4 +1723,9 @@ export default {
   "Remove worktree?": "ワークツリーを削除しますか？",
   "Remove skill?": "スキルを削除しますか？",
   "restored": "復元しました",
+  "Ask a side question": "補足の質問をする",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "会話を中断せずに、その内容について質問できます。モデルはすでに見た内容をもとに回答します。",
+  "Temporary: not saved, and cleared when the page reloads": "一時的な会話です。保存されず、ページを再読み込みすると消えます",
+  "ask a side question without interrupting the model": "モデルを中断せずに補足の質問をする",
 };

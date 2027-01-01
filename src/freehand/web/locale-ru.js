@@ -1,4 +1,14 @@
 export default {
+  "This connection does not support side questions.": "Это подключение не поддерживает побочные вопросы.",
+  "Stopped after 2 minutes. The answer may be incomplete.": "Остановлено через 2 минуты. Ответ может быть неполным.",
+  "The answer was cut off before it finished.": "Ответ оборвался, не закончившись.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "Вместо ответа модель попыталась использовать инструмент. Попробуйте переформулировать вопрос.",
+  "No answer was returned.": "Ответ не получен.",
+  "Side question": "Попутный вопрос",
+  "Side questions take text only.": "Попутный вопрос может содержать только текст.",
+  "ask about the current context (separate request, tools disabled)":
+    "спросить о текущем контексте (отдельный запрос, инструменты отключены)",
   "$1 d": "$1 дн.",
   "$1 turns · $2–$3 of $4": "Ходов: $1 · $2–$3 из $4",
   "Turn $1: $2": "Ход $1: $2",
@@ -1901,4 +1911,10 @@ export default {
   "Remove worktree?": "Удалить рабочее дерево?",
   "Remove skill?": "Удалить навык?",
   "restored": "Восстановлено",
+  "Ask a side question": "Задать побочный вопрос",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Спросите об этом разговоре, не прерывая его. Модель отвечает на основе того, что уже видела.",
+  "Temporary: not saved, and cleared when the page reloads":
+    "Временно: не сохраняется и исчезает при перезагрузке страницы",
+  "ask a side question without interrupting the model": "задать побочный вопрос, не прерывая модель",
 };
