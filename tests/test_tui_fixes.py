@@ -922,3 +922,30 @@ def test_the_model_list_is_kept_and_fetched_again_behind_it_when_old(monkeypatch
     ui.warm_models(other)
     wait_until(lambda: ui.models_key(other) in ui._models_seen, what="the warm fetch")
     assert len(calls) == 3
+
+
+def test_ctrl_s_swaps_multiline_drafts_without_stopping_work(tmp_path):
+    srv, drv = started(tmp_path, [[call("bash", 1, command="echo $$ > pid; sleep 30")]])
+    try:
+        drv.send("work\r")
+        wait_until(lambda: (tmp_path / "pid").exists(), what="the command")
+        buf = drv.app.prompt.buffer
+        drv.send("first\nsecond\x1b[D\x13quick")
+        wait_until(lambda: buf.text.endswith("quick"), what="the second draft")
+        assert buf.text == "quick"
+        drv.send("\x13")
+        wait_until(lambda: buf.text == "first\nsecond", what="the multiline draft")
+        assert buf.cursor_position == len(buf.text) - 1
+        assert buf.text not in buf.history.get_strings()
+        drv.send("\x13")
+        wait_until(lambda: buf.text == "quick", what="the second draft back")
+        assert drv.app.busy
+        drv.send("\x1b")
+        drv.wait_idle()
+        drv.send("\x03\x13")
+        wait_until(lambda: buf.text == "first\nsecond", what="restore after the turn")
+        drv.send("\x13/new\r")
+        wait_until(lambda: not buf.text and drv.app.prompt.stash is None, what="a fresh session")
+        drv.quit()
+    finally:
+        srv.close()

@@ -3285,6 +3285,8 @@ class Interactive:
         self.say(f"Copied the model's {which} ({len(text):,} characters).", "ok")
 
     def forget_inputs(self) -> None:
+        if self.prompt is not None:
+            self.prompt.stash = None
         self.images.clear()
         self.image_paths.clear()
         self.pastes.clear()

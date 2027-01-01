@@ -53,7 +53,7 @@ from freehand.runtime import osutil
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
              ("enter", "send"), ("alt+enter", "new line"), ("↑ ↓", "history"), ("ctrl+r", "search history"),
-             ("ctrl+g", "edit in $EDITOR"), ("alt+p", "switch model"),
+             ("ctrl+s", "stash / restore draft"), ("ctrl+g", "edit in $EDITOR"), ("alt+p", "switch model"),
              ("esc", "stop the model"), ("esc esc", "rewind, or clear"), ("ctrl+o", "command output"),
              ("ctrl+v", "paste an image"), ("pgup pgdn", "scroll"), ("ctrl+f", "search"),
              ("alt+↑ ↓", "your messages"), ("ctrl+l", "redraw"), ("ctrl+d", "quit")]
@@ -921,6 +921,7 @@ class InputArea:
         self.focus: list[int] = []
         self.submit_row = 0                     # on the page that sends several answers: Submit, or Cancel
         self.left: str | None = None           # the request the person went back to the draft from
+        self.stash: Document | None = None
         self.typed_at = 0.0                    # when the draft last changed to something
         self.find = Buffer(multiline=False, on_text_changed=lambda _: self._find_changed())   # Ctrl-F's query
         self.finding: str | None = None        # Ctrl-F: "typing" the query, or "moving" between its matches
@@ -1488,6 +1489,20 @@ class InputArea:
         helping = Condition(lambda: self.help)
         answering = Condition(lambda: self.question is not None)
         typing = ~finding & ~answering
+
+        @kb.add("c-s", filter=typing)
+        def _(event: Any) -> None:
+            draft = self.buffer.document if self.buffer.text else None
+            if draft is None and self.stash is None:
+                self.flash("No draft to stash", 1.5)
+                return
+            previous, self.stash = self.stash, draft
+            self.buffer.reset(previous)
+            self._text_changed()
+            if previous is None:
+                self.flash("Draft stashed · Ctrl-S restores it", 2.0)
+            else:
+                self.flash("Drafts swapped" if draft else "Draft restored", 1.5)
 
         # Without a question the key keeps whatever else it does: it may be one the person chose.
         @kb.add(*self.answer_key, filter=typing & Condition(lambda: bool(self._pending_questions())))
