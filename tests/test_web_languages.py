@@ -162,7 +162,8 @@ def test_runtime_language_change_keeps_state_and_refreshes_dynamic_labels(client
         const answer = el('div', 'say'); answer.innerHTML = markdown('[Copy](demo$1.js)');
         log.append(answer); answerFoot(answer, 0, 1600000000000);
         $('input').value = 'Keep draft';""")
-    page.wait_for("Boolean(document.querySelector('#drawer input'))")
+    # The session's own changes load in the background and would replace the ones set below.
+    page.wait_for("Boolean(document.querySelector('#drawer input')) && Boolean(view.changes)")
     page.eval("""window.filterBox = document.querySelector('#drawer input'); filterBox.value = 'Keep filter';
         document.querySelector('.workspace-menu').click();
         view.changes = {label:'Copy $1', files:[{}]}; window.dispatchEvent(new Event('freehand-changes'));""")
