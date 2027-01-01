@@ -540,7 +540,7 @@ const freehandOffice = (() => {
     tabs.setAttribute("role", "tablist");
     book.sheets.forEach((entry, index) => {
       const tab = button("of-tab raw" + (index === book.active ? " current" : ""), entry.name, entry.name,
-                         () => { if (index !== book.active) ctx.sheet(index); });
+                         () => ctx.sheet(index));
       tab.setAttribute("role", "tab");
       tab.setAttribute("aria-selected", String(index === book.active));
       if (entry.color) tab.style.boxShadow = `inset 0 -3px ${entry.color}`;
@@ -557,7 +557,17 @@ const freehandOffice = (() => {
       return;
     }
     const view = state.views[book.active] ||= { sel: [0, 0], left: 0, top: 0 };
-    const rowCount = Math.max(s.size[0] + 40, 60), colCount = Math.max(s.size[1] + 8, 26);
+    // A chart or picture can sit far below or beside the last cell; the grid has to reach it or it is never seen.
+    let lastRow = s.size[0], lastCol = s.size[1];
+    for (const item of s.drawings || []) {
+      const [row, col] = item.at, end = item.to;
+      if (row >= 1048576 || col >= 16384) continue;
+      lastRow = Math.max(lastRow, Math.min(1048576, end ? end[0] + 1
+        : row + 1 + Math.ceil((item.size?.[1] ?? 160) / Math.max(1, s.height))));
+      lastCol = Math.max(lastCol, Math.min(16384, end ? end[1] + 1
+        : col + 1 + Math.ceil((item.size?.[0] ?? 240) / Math.max(1, s.width))));
+    }
+    const rowCount = Math.max(lastRow + 40, 60), colCount = Math.max(lastCol + 8, 26);
     const hidden = new Set(s.hidden || []);
     const rowsAt = new Map(s.rows.map((row) => [row.r, row]));
     const X = new Float64Array(colCount + 1), Y = new Float64Array(rowCount + 1);
@@ -788,6 +798,7 @@ const freehandOffice = (() => {
       nameBox.textContent = `${letters(c)}${r + 1}`;
       formula.textContent = extra.f || extra.v || cell?.[1] || "";
     };
+    let restored = false;
     function draw(force) {
       const z = state.zoom || 1;
       const vw = scroll.clientWidth / z, vh = scroll.clientHeight / z;
@@ -800,8 +811,10 @@ const freehandOffice = (() => {
       canvas.style.width = `${vw}px`;
       canvas.style.height = `${vh}px`;
       const sx = scroll.scrollLeft / z, sy = scroll.scrollTop / z;
-      view.left = sx;
-      view.top = sy;
+      if (restored) {                           // until the saved place is put back, the scroller is still at zero
+        view.left = sx;
+        view.top = sy;
+      }
       const c0 = Math.max(fc, find(X, FX + sx)), c1 = Math.min(colCount - 1, find(X, FX + sx + vw - HW - FX));
       const r0 = Math.max(fr, find(Y, FY + sy)), r1 = Math.min(rowCount - 1, find(Y, FY + sy + vh - HH - FY));
       const inside = builtRange && c0 >= builtRange[0] && c1 <= builtRange[1] && r0 >= builtRange[2]
@@ -854,14 +867,13 @@ const freehandOffice = (() => {
         draw(false);
       });
     });
-    let restored = false;
     watch(scroll, ctx, () => {
+      draw(true);                                 // sizes the scrolling space, so that there is somewhere to scroll to
+      if (restored) return;
+      restored = true;
+      scroll.scrollLeft = view.left * (state.zoom || 1);
+      scroll.scrollTop = view.top * (state.zoom || 1);
       draw(true);
-      if (!restored) {
-        restored = true;
-        scroll.scrollLeft = view.left * (state.zoom || 1);
-        scroll.scrollTop = view.top * (state.zoom || 1);
-      }
     });
     describe();
   }

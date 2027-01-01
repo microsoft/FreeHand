@@ -658,10 +658,50 @@ class Reader:
         else:
             block["font"] = {k: v for k, v in look.run_css(r).items() if k in ("fontSize", "fontFamily")}
         self.blocks += 1
-        out = [block, *after]
+        out = [*self.split(block, key), *after]
         section = node.find("pPr/sectPr")
         if section is not None:
             out.append({"t": "section", "page": page(section), "refs": references(section)})
+        return out
+
+    def split(self, block: dict[str, Any], key: str | None) -> list[dict[str, Any]]:
+        """Cut a paragraph at the page breaks inside it, so that the text after one starts the next page.
+
+        A break that ends the paragraph stays a run: the page then turns after the paragraph, as Word does when the
+        paragraph mark stays with its break.
+        """
+        parts: list[list[dict[str, Any]]] = [[]]
+        for run in block["runs"]:
+            if run.get("page"):
+                parts.append([])
+            else:
+                parts[-1].append(run)
+        if len(parts) == 1 or not any(parts[1:]):
+            return [block]
+        if not parts[-1]:
+            parts[-2:] = [[*parts[-2], {"page": True}]]
+        room = max(1, BLOCKS_MAX - self.blocks)
+        if len(parts) > room:                          # each piece is a block, and a page: it counts like one
+            del parts[room:]
+            self.full = self.pkg.partial = True
+        self.blocks += len(parts) - 1
+        out: list[dict[str, Any]] = []
+        for index, runs in enumerate(parts):
+            if not runs and not out:                   # a break before any text: the whole paragraph moves on
+                continue
+            piece = {**block, "runs": runs, "css": dict(block["css"])}
+            if index:
+                piece["break"] = True
+            if out:                                    # a continuation: no label, no first-line indent, no gap
+                piece.pop("list", None)
+                piece["css"].pop("textIndent", None)
+                piece["css"].pop("marginTop", None)
+                out[-1]["css"].pop("marginBottom", None)
+            if not runs:
+                piece.setdefault("empty", block.get("font", {}).get("fontSize", "10pt"))
+            out.append(piece)
+        if key:
+            self.tight = (key, out[-1]["css"])
         return out
 
     def table(self, node: Any, depth: int) -> dict[str, Any]:

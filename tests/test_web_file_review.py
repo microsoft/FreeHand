@@ -508,3 +508,94 @@ def test_office_refresh_and_tab_switch_keep_the_page_sheet_and_slide(review):
 
     show('long.docx', place)
     show('workbook.xlsx', second)
+
+
+def test_office_preview_shows_a_chart_far_from_the_cells_and_a_page_break_inside_a_paragraph(review):
+    import office_files
+
+    page, _, folder = review
+    office_files.xlsx(folder / 'far.xlsx', chart_row=64)
+    cut = ('<w:p><w:r><w:t>First page</w:t></w:r><w:r><w:br w:type="page"/></w:r><w:r><w:t>Second page</w:t></w:r>'
+           '</w:p>')
+    office_files.docx(folder / 'break.docx', body=office_files.para('Report') + cut + office_files.para('End'))
+    panel = "document.querySelector('.file-preview:not([hidden])')"
+
+    def show(name, ready):
+        page.eval(f"previewFile(view.session, 'review/{name}')")
+        page.wait_for(f"activeFile?.path === 'review/{name}' && {ready}")
+
+    # the sheet has one row of cells and its chart starts at row 65: the grid must reach the chart
+    show('far.xlsx', f"Boolean({panel}.querySelector('.of-tab'))")
+    page.eval(f"{panel}.querySelectorAll('.of-tab')[1].click()")
+    page.wait_for(f"{panel}.querySelectorAll('.of-tab')[1]?.getAttribute('aria-selected') === 'true'"
+                  f" && {panel}.querySelectorAll('.of-drawing svg').length === 1"
+                  f" && {panel}.querySelector('.of-scroll').scrollHeight > 1500")     # laid out a frame later
+    page.eval(f"{panel}.querySelector('.of-scroll').scrollTop = 1200")
+    page.wait_for("(() => {const box = " + panel + ".querySelector('.of-scroll').getBoundingClientRect(),"
+                  "r = " + panel + ".querySelector('.of-drawing').getBoundingClientRect();"
+                  "return r.height > 100 && r.top >= box.top && r.bottom <= box.bottom"
+                  " && [...document.querySelectorAll('.file-preview:not([hidden]) .of-pane.head .of-head')]"
+                  ".some((n) => n.textContent === '65');})()")
+
+    show('break.docx', f"{panel}.querySelectorAll('.of-page').length === 2")
+    pages = page.eval(f"[...{panel}.querySelectorAll('.of-page .of-body')].map((n) => n.innerText)")
+    assert 'First page' in pages[0] and 'Second page' not in pages[0]
+    assert pages[1].split() == ['Second', 'page', 'End']
+
+
+def test_excel_keeps_each_sheets_place_follows_the_last_tab_chosen_and_closed_views_let_go(review):
+    import office_files
+
+    page, _, folder = review
+    office_files.build(folder)
+    office_files.xlsx(folder / 'big.xlsx', rows=800)
+    for n in range(12):
+        (folder / f'note{n}.txt').write_text(f'note {n}', encoding='utf-8')
+    # every Office view listens for a language change; count the listeners still registered
+    page.eval("window.listening = 0;"
+              "for (const [name, step] of [['addEventListener', 1], ['removeEventListener', -1]]) {"
+              "const real = window[name]; window[name] = function (type, ...rest) {"
+              "if (type === 'freehand-language') listening += step; return real.call(this, type, ...rest); }; }")
+    panel = "document.querySelector('.file-preview:not([hidden])')"
+    scroller = f"{panel}.querySelector('.of-scroll')"
+    chosen = "{panel}.querySelectorAll('.of-tab')[{n}]?.getAttribute('aria-selected') === 'true'"
+    first, second = (chosen.format(panel=panel, n=n) for n in (0, 1))
+
+    def show(name, ready):
+        page.eval(f"previewFile(view.session, 'review/{name}')")
+        page.wait_for(f"activeFile?.path === 'review/{name}' && {ready}")
+
+    def at(top):
+        return f"Math.abs({scroller}?.scrollTop - {top}) < 2"
+
+    show('big.xlsx', f"{scroller}?.scrollHeight > 9000")
+    page.eval(f"{scroller}.scrollTop = 4200")
+    page.wait_for(at(4200) + " && activeFile.office.views[0].top > 4000")
+    page.eval(f"{panel}.querySelectorAll('.of-tab')[1].click()")
+    page.wait_for(second)
+    page.eval(f"{panel}.querySelectorAll('.of-tab')[0].click()")
+    page.wait_for(first + " && " + at(4200))              # back on the sheet, where it was left
+    page.eval(f"{scroller}.scrollTop = 3800")
+    page.wait_for(at(3800) + " && Math.abs(activeFile.office.views[0].top - 3800) < 2")
+    page.eval(f"{panel}.querySelector('.of-xl').dataset.old = '1'; refreshFile(activeFile)")
+    page.wait_for(f"{panel}.querySelector('.of-xl') && !{panel}.querySelector('.of-xl').dataset.old && " + at(3800))
+
+    # the second sheet is slow to arrive and the reader goes back to the first before it does
+    page.eval("window.slow = 0; const real = fetch; window.fetch = (url, ...rest) => String(url).includes('sheet=1')"
+              " ? new Promise((done) => setTimeout(done, 300)).then(() => real(url, ...rest))"
+              ".finally(() => setTimeout(() => { slow += 1; }, 200)) : real(url, ...rest);")
+    page.eval(f"{panel}.querySelector('.of-xl').dataset.old = '1';"
+              f"{panel}.querySelectorAll('.of-tab')[1].click(); {panel}.querySelectorAll('.of-tab')[0].click()")
+    page.wait_for("slow === 1")
+    assert page.eval(first + f" && {panel}.querySelector('.of-xl').dataset.old === '1' && " + at(3800))
+
+    for name in ('document.docx', 'slides.pptx'):
+        show(name, f"Boolean({panel}.querySelector('.of-stage, .of-ppt'))")
+    assert page.eval("listening") == 3
+    for name in ('big.xlsx', 'slides.pptx'):
+        page.eval(f"""document.querySelector('#drawer-tools [aria-label="Close {name}"]').click()""")
+    page.wait_for("listening === 1 && activeFile?.path === 'review/document.docx'")
+    for n in range(12):                                   # only twelve files stay open: the document is the one dropped
+        show(f'note{n}.txt', f"Boolean({panel}.querySelector('.preview-source code'))")
+    left = "[listening, fileTabs.length, fileTabs.some((tab) => tab.path.endsWith('.docx'))]"
+    assert page.eval(left) == [0, 12, False]

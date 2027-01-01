@@ -64,8 +64,9 @@ def cell(text, props=''):
     return f'<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>{props}</w:tcPr>{para(text)}</w:tc>'
 
 
-def docx(path, paragraphs=0):
-    """With ``paragraphs``, a long plain document instead: the size a real report reaches."""
+def docx(path, paragraphs=0, body=''):
+    """With ``paragraphs``, a long plain document instead: the size a real report reaches. ``body`` replaces it."""
+    given = body
     box = ('<w:p><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor><wp:extent cx="1828800" '
            'cy="457200"/><a:graphic><a:graphicData uri="x"><wps:wsp><wps:txbx><w:txbxContent>'
            f'{para("BOX TEXT")}</w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:anchor>'
@@ -95,6 +96,7 @@ def docx(path, paragraphs=0):
     if paragraphs:
         body = ''.join(para(f'Paragraph {n} of a long report with enough words to wrap on the page.',
                             run='<w:i/>') for n in range(paragraphs))
+    body = given or body
     document = (f'<w:document xmlns:w="{W}" xmlns:r="{DOC}" xmlns:mc="{MC}" xmlns:wp="{WP}" xmlns:wps="{WPS}" '
                 f'xmlns:a="{A}" xmlns:pic="{PIC}" xmlns:v="urn:schemas-microsoft-com:vml"><w:body>{body}'
                 '<w:sectPr><w:headerReference w:type="default" r:id="rId3"/><w:footerReference w:type="default" '
@@ -132,8 +134,11 @@ def column(index):
     return name
 
 
-def xlsx(path, rows=0, columns=10):
-    """With ``rows``, one plain sheet of numbers that large instead: an ordinary export, not an attack."""
+def xlsx(path, rows=0, columns=10, chart_row=1):
+    """With ``rows``, one plain sheet of numbers that large instead: an ordinary export, not an attack.
+
+    ``chart_row`` is where the second sheet's chart starts, which can be far below that sheet's only row of cells.
+    """
     styles = (f'<styleSheet xmlns="{S}"><numFmts count="3"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd\\ '
               'hh:mm:ss"/><numFmt numFmtId="165" formatCode="0.0%"/><numFmt numFmtId="166" '
               'formatCode="yyyy&quot;年&quot;m&quot;月&quot;d&quot;日&quot;"/></numFmts>'
@@ -190,9 +195,10 @@ def xlsx(path, rows=0, columns=10):
              '<c:catAx><c:axId val="1"/></c:catAx><c:valAx><c:axId val="2"/></c:valAx></c:plotArea></c:chart>'
              '</c:chartSpace>')
     drawing = (f'<xdr:wsDr xmlns:xdr="{XDR}" xmlns:a="{A}" xmlns:c="{C}" xmlns:r="{DOC}"><xdr:twoCellAnchor>'
-               '<xdr:from><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff>'
-               '</xdr:from><xdr:to><xdr:col>9</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>14</xdr:row><xdr:rowOff>0'
-               '</xdr:rowOff></xdr:to><xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/>'
+               f'<xdr:from><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{chart_row}</xdr:row>'
+               '<xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>9</xdr:col><xdr:colOff>0</xdr:colOff>'
+               f'<xdr:row>{chart_row + 13}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame>'
+               '<xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/>'
                '<xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm/><a:graphic><a:graphicData '
                f'uri="{C}"><c:chart r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/>'
                '</xdr:twoCellAnchor></xdr:wsDr>')

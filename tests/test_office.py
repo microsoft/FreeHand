@@ -10,7 +10,7 @@ import pytest
 import office_files
 import test_web_files as files
 from freehand import office, server
-from freehand.office import numfmt, ooxml, xlsx
+from freehand.office import docx, numfmt, ooxml, xlsx
 
 client = files.client
 
@@ -252,3 +252,25 @@ def test_a_text_box_that_gives_no_position_still_shows_its_words(tmp_path):
     shapes = office.preview(path)['slides'][0]['shapes']
     assert [shape['text']['paras'][0]['runs'][0]['x'] for shape in shapes] == ['First', 'Second']
     assert 0 < shapes[0]['y'] < shapes[1]['y'] < 540 and shapes[0]['x'] + shapes[0]['w'] < 720
+
+
+def test_a_page_break_inside_a_paragraph_sends_the_rest_of_it_to_the_next_page(tmp_path):
+    cut = '<w:r><w:br w:type="page"/></w:r>'
+    numbered = '<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:spacing w:after="200"/></w:pPr>'
+    body = (office_files.para('Report')
+            + f'<w:p>{numbered}<w:r><w:t>First page</w:t></w:r>{cut}<w:r><w:t>Second page</w:t></w:r></w:p>'
+            + f'<w:p>{cut}<w:r><w:t>Third page</w:t></w:r></w:p>'
+            + f'<w:p><w:r><w:t>Still third</w:t></w:r>{cut}</w:p>' + office_files.para('Fourth page'))
+    blocks = office.preview(office_files.docx(tmp_path / 'break.docx', body=body))['sections'][0]['blocks']
+    assert said(blocks) == ['Report', 'First page', 'Second page', 'Third page', 'Still third', 'Fourth page']
+    assert [bool(block.get('break')) for block in blocks] == [False, False, True, True, False, False]
+    first, second = blocks[1:3]
+    # the label and the space below belong to the paragraph once, not to each half of it
+    assert 'list' in first and 'list' not in second
+    assert 'marginBottom' not in first['css'] and second['css']['marginBottom'] == '10pt'
+    # a break that ends a paragraph turns the page after it, and adds no empty paragraph
+    assert blocks[4]['runs'][-1] == {'page': True}
+    # one paragraph cannot become more pages than a whole document may have blocks
+    many = f'<w:p>{(cut + "<w:r><w:t>a</w:t></w:r>") * (docx.BLOCKS_MAX + 50)}</w:p>'
+    doc = office.preview(office_files.docx(tmp_path / 'many.docx', body=many + office_files.para('after')))
+    assert doc['partial'] and len(doc['sections'][0]['blocks']) <= docx.BLOCKS_MAX + 1
