@@ -21,6 +21,7 @@ freehand skills           # the skills a session here is told about
 freehand acp              # ACP v1 over stdio for editors and other clients (see acp.md)
 freehand web              # the same sessions in a browser window (see below)
 freehand mcp              # MCP servers: list, add (--persistent for long-lived stdio), remove (see below)
+freehand context-preview FILE --session ID  # estimate a draft transcript without applying it
 freehand sessions         # list (--all), `sessions export <id> [-o page.html]`, `sessions rm <id>`
 freehand stats            # token use over the last 7 days, next to Codex and Claude Code from their local logs
 freehand doctor           # offline environment and security self-check (no API calls)
@@ -485,6 +486,27 @@ or conversations. Turn off automatic updates first to stay on that version. Old 
 beside the launcher (normally `~/.local/bin/freehand`); they take disk space but may still be serving running sessions.
 `previous` in that directory also launches the previous build directly. These private environments are not managed
 by `uv tool upgrade` or `uv tool uninstall`.
+
+## Preview a context edit
+
+Before replacing `transcript.json`, save the proposed `{"items": [...]}` (or just the list) in a separate file.
+Run `freehand context-preview draft.json --session ID` with the session ID or a unique prefix. In the model's bash
+shell the command defaults to `$FREEHAND_SESSION`. Use `-` for stdin or `--json` for machine-readable estimates.
+This reads the saved session and draft locally. It makes no API call and changes neither the transcript nor usage.
+
+The preview compares **keep** and **edit** at [API prices](#prices). Keeping the first part of the input intact can
+save more than removing the same number of tokens near the beginning: matching items after a change don't extend
+the reusable prefix. Freehand scales local text and image estimates to the last reported input. New tool calls and
+results on disk since that input count as uncached. Older sessions without that boundary use the whole transcript
+as the last input until the next call. The edit notice also shows the estimated matching prefix and cost change.
+
+**Break-even** counts additional warm calls after the next one, assuming constant sizes and rates. In JSON,
+`cost.additional_calls` is `0` for immediate and `null` if the edit never pays back under those assumptions.
+`cost` itself is `null` if prices are missing. The comparison excludes future messages and output, assumes a warm
+matching prefix, and uses cache-write prices for Anthropic or when the last call reported writes. Cache expiry,
+minimum sizes, breakpoints, routing and provider-specific formatting can change actual hits. Only the provider's
+usage report measures them. Wait for an input on the current model after a pending edit or model switch. Copilot
+sessions don't support previews.
 
 ## Long commands and the prompt cache
 

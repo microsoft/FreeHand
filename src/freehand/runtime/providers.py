@@ -411,13 +411,16 @@ class Responses:
         return [it for it in items if not (isinstance(it, dict) and it.get("type") == "reasoning"
                                            and not it.get("encrypted_content"))]
 
+    @classmethod
+    def input_items(cls, items: list[dict[str, Any]], persistent: bool) -> list[dict[str, Any]]:
+        return [{k: v for k, v in it.items() if k != "id"} if it.get("type") in cls.UNSENT_ID and "id" in it else it
+                for it in cls.sendable(items) if persistent or it.get("type") not in cls.TIMING]
+
     def body(self, agent: Any, plan: bool) -> dict[str, Any]:
         cfg = agent.cfg
         effort = cfg.get("reasoning_effort") or "medium"
         persistent = effort == "persistent"
-        items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
-                 for it in self.sendable(imagefiles.outgoing(agent, self.name))
-                 if persistent or it.get("type") not in self.TIMING]
+        items = self.input_items(imagefiles.outgoing(agent, self.name), persistent)
         body: dict[str, Any] = {
             "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),

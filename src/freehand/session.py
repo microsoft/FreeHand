@@ -29,7 +29,7 @@ DEFAULT_MODELS = {providers.RESPONSES: DEFAULT_MODEL, providers.ANTHROPIC: "clau
 DEFAULT_CATALOG_URL = "https://models.dev/api.json"
 TRASHED_AT = ".trashed-at"
 # Appended to the system prompt in web and desktop sessions only, the interfaces that render Markdown images; the
-# terminal interface and headless runs keep prompt.md as the paper gives it.
+# terminal interface and headless runs do not render them.
 DISPLAY_NOTE = ("\n## Displaying images\n\n"
                 "In the web and desktop interfaces, show a local image in your reply with "
                 "`![description](path/to/image.png)`.\n"
@@ -37,7 +37,7 @@ DISPLAY_NOTE = ("\n## Displaying images\n\n"
                 "session directory,\n"
                 "or system temporary directory. Adding an image to your transcript lets you inspect it; it does not "
                 "display it in your\nreply.\n")
-# Appended to the system prompt in interactive sessions only; headless runs use prompt.md unchanged.
+# Appended to the system prompt in interactive sessions only.
 INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply without a tool call ends your turn and is "
                     "shown to them; their next message continues the session.\n")
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
@@ -831,6 +831,12 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     return config
 
 
+def preview_note() -> str:
+    # The standalone benchmark runtime has no CLI, so keep this out of its base prompt.
+    return (f"\nBefore editing your context, `{own_command()} context-preview FILE` estimates the matching prefix, "
+            "input cost and break-even for a draft transcript without applying it (- for stdin, --json for JSON).\n")
+
+
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
            config: dict[str, Any] | None = None) -> Path:
@@ -842,7 +848,7 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
         # Outside the session: trashing its conversation must not remove files a branch still works on.
         cwd = (auth.home() / "workspaces" / sid).resolve()
         cwd.mkdir(parents=True)
-    prompt = PROMPT.read_text(encoding="utf-8")
+    prompt = PROMPT.read_text(encoding="utf-8") + preview_note()
     prompt += DISPLAY_NOTE if web else ""
     (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8", newline="\n")
     if config is None:

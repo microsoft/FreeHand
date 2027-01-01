@@ -197,15 +197,15 @@ def test_interactive_session_layout_and_user_settings(tmp_path):
     cfg = json.loads((d / "config.json").read_text())
     assert cfg["workdir"] == str(tmp_path) and cfg["model"] == "gpt-6.1-sol" and cfg["reasoning_effort"] == "medium"
     assert cfg["max_turns"] is None and cfg["reasoning_summary"] == "auto"
-    # The terminal interface and headless runs get the paper's prompt; only web and desktop sessions, which render
-    # Markdown images, are told how to show one.
+    # All CLI-backed sessions can preview edits. Only the web and desktop interfaces display images.
+    base = session.PROMPT.read_text() + session.preview_note()
+    assert f"`{session.own_command()} context-preview FILE`" in base
     assert "## Displaying images" not in session.PROMPT.read_text()
-    assert (d / "prompt.md").read_text() == session.PROMPT.read_text() + session.INTERACTIVE_NOTE
+    assert (d / "prompt.md").read_text() == base + session.INTERACTIVE_NOTE
     web = session.create(tmp_path, interactive=True, web=True)
-    assert (web / "prompt.md").read_text() == (session.PROMPT.read_text() + session.DISPLAY_NOTE
-                                               + session.INTERACTIVE_NOTE)
+    assert (web / "prompt.md").read_text() == base + session.DISPLAY_NOTE + session.INTERACTIVE_NOTE
     headless = session.create(tmp_path, interactive=False)
-    assert (headless / "prompt.md").read_text() == session.PROMPT.read_text()
+    assert (headless / "prompt.md").read_text() == base
     assert "max_turns" not in json.loads((headless / "config.json").read_text())
 
 

@@ -816,6 +816,57 @@ def cmd_sessions(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_context_preview(args: argparse.Namespace) -> int:
+    """Compare a draft with the running session's checkpoint without starting an Agent or acquiring its lock."""
+    from freehand import session
+    from freehand.runtime import cache_preview
+
+    active = os.environ.get("FREEHAND_SESSION")
+    d = session.find(args.session) if args.session else Path(active) if active else None
+    if not d:
+        print("No matching session. Pass --session ID or run inside Freehand's bash tool.", file=sys.stderr)
+        return 1
+    try:
+        cfg = {**runtime.DEFAULT_CONFIG, **json.loads(osutil.read_text(d / "config.json"))}
+        meta = json.loads(osutil.read_text(d / ".state" / "meta.json"))
+        original = osutil.read_bytes(d / "transcript.json")
+        if meta.get("transcript_sha") and meta["transcript_sha"] != runtime.sha(original):
+            print("The transcript changed; preview a separate draft against a saved checkpoint.", file=sys.stderr)
+            return 1
+        raw = sys.stdin.read().encode("utf-8") if args.draft == "-" else osutil.read_bytes(Path(args.draft))
+        before = runtime.Agent._transcript_items(original)
+        draft = runtime.Agent._transcript_items(raw)
+        preview = cache_preview.estimate(cfg, meta, before, draft, runtime.token_rates,
+                                         mid_turn=meta.get("status") == "running")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError, RecursionError):
+        print('Cannot read the session or draft. Supply UTF-8 JSON: {"items": [{...}, ...]} or a list of items.',
+              file=sys.stderr)
+        return 1
+    if preview is None:
+        print("Preview needs a completed input on the current model, with no pending edit (Copilot unsupported).",
+              file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(preview))
+        return 0
+    print(f"Context edit preview (estimated input tokens): {preview['tokens_before']:,} -> {preview['tokens_after']:,}")
+    print(f"Matching prefix: {preview['prefix_tokens']:,} | "
+          f"Uncached: {preview['uncached_before']:,} -> {preview['uncached_tokens']:,}")
+    cost = preview["cost"]
+    if cost is None:
+        print("Next input cost and break-even unavailable: missing input or cache-read prices.")
+    else:
+        pct = cost["savings_pct"]
+        savings = f" ({abs(pct):.1f}% {'less' if pct > 0 else 'more'})" if pct else ""
+        print(f"Next input at API prices: keep ${cost['keep_usd']:.6f} | edit ${cost['edit_usd']:.6f}{savings}")
+        extra = cost["additional_calls"]
+        payback = ("never" if extra is None else "immediate" if not extra else
+                   f"after {extra:,} more warm call{'s' if extra != 1 else ''}")
+        print(f"Break-even: {payback} (constant sizes).")
+    print("Assumes a warm matching prefix; actual hits can differ. Excludes future messages and output.")
+    return 0
+
+
 def cmd_trace(args: argparse.Namespace) -> int:
     """What every model call of a session was sent and got back, from its log/trace (see runtime/calltrace.py)."""
     import json
@@ -1421,6 +1472,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--html", action="store_true", help="export: a self-contained web page instead of Markdown")
     p.add_argument("-y", "--yes", action="store_true", help="rm: do not ask")
     p.set_defaults(func=cmd_sessions)
+    p = sub.add_parser("context-preview", help="estimate a draft transcript's cache and input cost without applying it")
+    p.add_argument("draft", metavar="FILE", help="proposed transcript JSON; - reads stdin")
+    p.add_argument("--session", metavar="ID", help="session ID or unique prefix; default: $FREEHAND_SESSION")
+    p.add_argument("--json", action="store_true", help="print the estimate as JSON")
+    p.set_defaults(func=cmd_context_preview)
     p = sub.add_parser("trace", help="what each model call of a session was sent and got back")
     p.add_argument("id", nargs="?", help="session ID (a unique prefix; default: the latest session here)")
     p.add_argument("--request", type=int, help="print request N exactly as it was sent (JSON)")

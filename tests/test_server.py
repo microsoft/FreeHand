@@ -148,7 +148,8 @@ def test_a_session_started_in_the_web_interface_is_told_how_to_show_images(tmp_p
         status, made = client.request("/api/sessions", {})
         assert status == 200
         prompt = (session.sessions_dir() / made["id"] / "prompt.md").read_text()
-        assert prompt == session.PROMPT.read_text() + session.DISPLAY_NOTE + session.INTERACTIVE_NOTE
+        base = session.PROMPT.read_text() + session.preview_note()
+        assert prompt == base + session.DISPLAY_NOTE + session.INTERACTIVE_NOTE
     finally:
         srv.close()
 
