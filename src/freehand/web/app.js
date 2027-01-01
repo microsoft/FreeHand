@@ -2312,7 +2312,7 @@ function showEvent(ev) {
       closeBlocks();
       endGroup();
       add(el("div", "note")).append(filesChip(ev));
-      if (!view.replaying) refreshChangedSoon();      // idle normally follows and refreshes immediately
+      if (!view.replaying) { refreshChangedSoon(); refreshChangedFiles(ev.files); }
       break;
     case "external": {                                // another Freehand process works on this session
       if (view.replaying) break;
@@ -2749,8 +2749,26 @@ function refreshFile(tab) {
   delete tab.data;
   delete tab.error;
   tab.requested = false;
+  tab.stale = false;
   tab.loading = true;
   previewFile(tab.sid, tab.path);
+}
+function refreshChangedFiles(files) {
+  for (const tab of fileTabs) {
+    if (tab.sid !== view.session) continue;
+    const path = tab.path.replaceAll("\\", "/").replace(/^\.\//, "");
+    const absolute = (tab.info?.path || (path.startsWith("/") ? path : "")).replaceAll("\\", "/");
+    const cwd = (view.state?.cwd || "").replaceAll("\\", "/").replace(/\/$/, "");
+    const changed = files.some((file) => {
+      if (typeof file?.path !== "string") return false;
+      const candidate = file.path.replaceAll("\\", "/").replace(/^\.\//, "");
+      return path === candidate || absolute === candidate
+        || Boolean(cwd && absolute === `${cwd}/${candidate}`);
+    });
+    if (!changed) continue;
+    if (activeFile === tab && view.drawer === "files" && !document.hidden) refreshFile(tab);
+    else tab.stale = true;                         // do not disturb a mounted document the person cannot see
+  }
 }
 function previewIcon(name, label, action) {
   const button = el("button", "icon");
@@ -2774,15 +2792,19 @@ function previewFile(sid, path) {
     fileTabs.push(tab);
     if (fileTabs.length > 12) fileTabs.shift().panel?.remove();
   }
-  if (activeFile === tab && view.drawer === "files" && tab.panel?.isConnected && !tab.loading) return;
+  if (activeFile === tab && view.drawer === "files" && tab.panel?.isConnected && !tab.loading && !tab.stale) return;
   if (view.drawer === "files") savePreviewScroll();
   activeFile = tab;
   drawFilePreview();
   if (tab.data || tab.error || tab.requested) return;
   tab.requested = true;
+  const request = tab.request = (tab.request || 0) + 1;
   api(`/api/sessions/${sid}/file-preview?path=${encodeURIComponent(path)}`).then((data) => {
-    tab.data = tab.info = data;
-  }).catch((err) => { tab.error = err.message; tab.info = err.file; }).finally(() => {
+    if (request === tab.request) tab.data = tab.info = data;
+  }).catch((err) => {
+    if (request === tab.request) { tab.error = err.message; tab.info = err.file; }
+  }).finally(() => {
+    if (request !== tab.request) return;
     tab.loading = false;
     if (view.session === sid && view.drawer === "files" && activeFile === tab) drawFilePreview();
   });
@@ -2807,6 +2829,36 @@ function resolveMarkdownLinks(body, path) {
   }
 }
 
+// Only the visible preview owns a timer. Invalidate pending responses even if the same tab reopens.
+let fileVersionTimer = 0, fileVersionGeneration = 0;
+function stopFileWatch() {
+  clearTimeout(fileVersionTimer);
+  fileVersionTimer = 0;
+  fileVersionGeneration++;
+}
+function watchFileVersion(immediate = false) {
+  stopFileWatch();
+  const generation = fileVersionGeneration, tab = activeFile;
+  const current = () => generation === fileVersionGeneration && tab && tab === activeFile
+    && tab.sid === view.session && view.drawer === "files" && !tab.loading && !document.hidden;
+  if (!current()) return;
+  if (tab.stale) { refreshFile(tab); return; }
+  if (!tab.data?.version) return;
+  fileVersionTimer = setTimeout(async () => {
+    fileVersionTimer = 0;
+    if (!current()) return;
+    try {
+      const { version } = await api(`/api/sessions/${tab.sid}/file-info?path=${encodeURIComponent(tab.path)}`);
+      if (current() && (version.size !== tab.data.version.size || version.mtime_ns !== tab.data.version.mtime_ns)) {
+        refreshFile(tab);
+      }
+    } catch (err) {
+      if (current() && [403, 404].includes(err.httpStatus)) refreshFile(tab);
+    } finally {
+      if (current()) watchFileVersion();
+    }
+  }, immediate ? 0 : 1500);
+}
 function drawFilePreview() {
   const tab = activeFile;
   if (!tab || tab.sid !== view.session) return;
@@ -2994,6 +3046,7 @@ function drawFilePreview() {
   const selectedTab = tabs.querySelector('[aria-selected="true"]');
   if (focusTabs) selectedTab?.focus({ preventScroll: true });
   selectedTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  watchFileVersion();
 }
 
 // The line a search found, cut so the match is in view however long the line, and the match marked. *before* is
@@ -6716,7 +6769,7 @@ let drawerFocusFrom = null;
 function openDrawer(kind, title, tools, body) {
   if (!view.drawer) drawerFocusFrom = document.activeElement;
   const reading = readingPosition();
-  if (view.drawer === "files" && kind !== "files") savePreviewScroll();
+  if (view.drawer === "files" && kind !== "files") { stopFileWatch(); savePreviewScroll(); }
   if (view.drawer !== kind) drawerRequest++;
   view.drawer = kind;
   $("drawer-title").textContent = title;
@@ -6754,6 +6807,7 @@ function panelEmpty(glyph, title, detail, ...actions) {
 }
 
 function closeDrawer() {
+  stopFileWatch();
   const returnFocus = $("drawer").contains(document.activeElement);
   const reading = readingPosition();
   if (view.drawer === "files") {
@@ -8529,6 +8583,7 @@ if (desktop && desktop.onCommand) {                   // the application menu's 
 
 // Back to the page: the session open is seen now (the tab's mark goes), and what changed meanwhile is drawn.
 document.addEventListener("visibilitychange", () => {
+  watchFileVersion(true);
   if (document.hidden) return;
   pacedAt = 0;                                      // new text did not spend the hidden interval waiting
   catchUpReplies();

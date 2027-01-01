@@ -468,3 +468,101 @@ def test_link_copy_stays_reachable_in_a_scrollable_table_header(preview):
     assert page.eval('window.copied') == 'https://github.com'
     assert page.eval("document.querySelector('#drawer .link-confirmation').getBoundingClientRect().left >= "
                      "document.querySelector('#drawer .table').getBoundingClientRect().left - 1")
+
+
+def test_empty_file_and_automatic_refresh_keep_generic_native_actions(chrome_page, client, launches):
+    sid = client.request('/api/sessions', {})[1]['id']
+    folder = client.hub.cwd
+    empty = folder / 'empty.txt'
+    other = folder / 'other.md'
+    empty.write_bytes(b'')
+    other.write_text('# Other\n')
+    page = chrome_page
+    page.navigate(server.address(client.httpd, client.hub))
+    page.eval(f'openSession({json.dumps(sid)})')
+    page.wait_for('Boolean(view.session)')
+    page.eval(f"previewFile({json.dumps(sid)}, 'empty.txt')")
+    page.wait_for("activeFile?.data?.text === '' && !activeFile.loading")
+    assert page.eval("document.querySelector('.file-preview:not([hidden])').textContent.includes('0 B')")
+    assert page.eval("document.querySelector('.file-preview:not([hidden]) code').textContent") == ''
+    page.eval("fileAction(view.session, 'empty.txt', 'editor')")
+    wait_until(lambda: len(launches) == 1, what='the explicit editor action')
+    assert launches[-1][0][-1] == str(empty)
+
+    # A version poll, not the end-of-turn changes event, picks up an edit while the agent is still working.
+    page.eval("view.state = {...view.state, busy:true}; window.versionReads = 0; window.realApi = api; "
+              "api = (path, body) => { if (path.includes('/file-info?')) versionReads++; return realApi(path, body); }")
+    empty.write_text('first version')
+    page.wait_for("document.querySelector('.file-preview:not([hidden]) code')?.textContent === 'first version'",
+                  timeout=5)
+    assert page.eval('versionReads') >= 1
+    reads = page.eval('versionReads')
+    page.eval('watchFileVersion(true)')
+    page.wait_for(f'versionReads > {reads}')
+    assert page.eval("document.querySelector('.file-preview:not([hidden]) code').textContent") == 'first version'
+
+    page.eval(f"previewFile({json.dumps(sid)}, 'other.md')")
+    page.wait_for("activeFile?.path === 'other.md' && !activeFile.loading")
+    page.eval("window.otherPanel = activeFile.panel")
+    empty.write_text('second version')
+    page.eval("showEvent({type:'changes', files:[{path:'empty.txt', added:1, deleted:1}]})")
+    assert page.eval("fileTabs.find(t => t.path === 'empty.txt').stale") is True
+    assert page.eval("otherPanel.isConnected && otherPanel === activeFile.panel") is True
+    page.eval(f"previewFile({json.dumps(sid)}, 'empty.txt')")
+    page.wait_for("document.querySelector('.file-preview:not([hidden]) code')?.textContent === 'second version'")
+    assert not page.exceptions
+
+
+def test_visible_preview_refresh_preserves_source_mode_and_scroll(chrome_page, client):
+    sid = client.request('/api/sessions', {})[1]['id']
+    path = client.hub.cwd / 'notes.md'
+    path.write_text('# First\n\n' + 'line\n' * 200)
+    page = chrome_page
+    page.navigate(server.address(client.httpd, client.hub))
+    page.eval(f'openSession({json.dumps(sid)})')
+    page.wait_for('Boolean(view.session)')
+    page.eval(f"previewFile({json.dumps(sid)}, 'notes.md')")
+    page.wait_for("Boolean(document.querySelector('.preview-markdown'))")
+    page.eval("document.querySelector('.preview-mode').click()")
+    page.wait_for("Boolean(document.querySelector('.preview-source'))")
+    page.eval('activeFile.panel.scrollTop = 240')
+    path.write_text('# Second\n\n' + 'changed\n' * 200)
+    page.wait_for("document.querySelector('.file-preview:not([hidden]) code')?.textContent.includes('# Second')",
+                  timeout=5)
+    assert page.eval('activeFile.source') is True
+    assert page.eval('activeFile.panel.scrollTop') == 240
+    page.eval('closeDrawer()')
+    assert page.eval('fileVersionTimer') == 0
+    page.eval(f"previewFile({json.dumps(sid)}, 'notes.md')")
+    page.wait_for("view.drawer === 'files' && fileVersionTimer !== 0")
+    path.write_text('# Third\n')
+    page.wait_for("document.querySelector('.file-preview:not([hidden])')?.textContent.includes('# Third')", timeout=5)
+    assert not page.exceptions
+
+
+def test_preview_checks_again_after_returning_to_the_browser(preview):
+    page, sid, cwd = preview
+    page.eval("previewFile(view.session, 'notes.md')")
+    page.wait_for('Boolean(activeFile?.data && fileVersionTimer)')
+    page.eval("Object.defineProperty(document, 'hidden', {configurable:true, value:true})")
+    page.wait_for('fileVersionTimer === 0', timeout=5)
+    (cwd / 'notes.md').write_text('# While away')
+    page.eval("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for("activeFile?.data?.text === '# While away' && fileVersionTimer !== 0")
+    assert not page.exceptions
+
+
+@pytest.mark.parametrize('missing', [False, True])
+def test_late_file_info_cannot_refresh_a_closed_drawer(preview, missing):
+    page, sid, cwd = preview
+    page.eval("previewFile(view.session, 'notes.md')")
+    page.wait_for('Boolean(activeFile?.data && fileVersionTimer)')
+    page.eval("""window.realApi = api; window.oldPanel = activeFile.panel; window.oldRequest = activeFile.request;
+        api = (path, body) => path.includes('/file-info?') ? new Promise((resolve, reject) => {
+          window.finishInfo = missing => missing ? reject({httpStatus:404}) : resolve({version:{size:999}});
+        }) : realApi(path, body); watchFileVersion(true)""")
+    page.wait_for('Boolean(window.finishInfo)')
+    page.eval(f'closeDrawer(); finishInfo({json.dumps(missing)})')
+    assert page.eval('!activeFile.stale && activeFile.panel === oldPanel && activeFile.request === oldRequest '
+                     '&& !view.drawer && fileVersionTimer === 0')
+    assert not page.exceptions
