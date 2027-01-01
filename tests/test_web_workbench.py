@@ -113,6 +113,38 @@ def test_workbench_panels_file_csv_git_and_safe_review(client, chrome_page):
     assert not chrome_page.exceptions
 
 
+def test_git_untracked_files_show_numbered_additions_or_a_notice(client, chrome_page):
+    page, cwd = chrome_page, client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "notes & links.md").write_bytes(b"hello\r\n\r\n++ heading\r\n<em>world</em>")
+    (cwd / "link.md").symlink_to("notes & links.md")
+    (cwd / "binary.bin").write_bytes(b"\xff")
+    (cwd / "zeros.bin").write_bytes(b"abc\x00def")
+    (cwd / "empty.txt").touch()
+    start(page, client, create(client))
+    page.eval("window.violations = []; addEventListener('securitypolicyviolation', "
+              "e => violations.push(e.effectiveDirective)); freehandWorkbench.open('git')")
+
+    def select(name):
+        page.eval(f"""document.querySelector('.git-files [data-path="{name}"] .file-name').click()""")
+        page.wait_for(f"document.querySelector('.git-files .on')?.dataset.path === {json.dumps(name)}")
+
+    select("notes & links.md")
+    assert page.eval("document.querySelector('.git-patch summary span')?.textContent") == "notes & links.md"
+    assert page.eval("document.querySelector('.git-patch .d-hunk').textContent") == "@@ -0,0 +1,4 @@"
+    assert page.eval("[...document.querySelectorAll('.git-patch .d-add')].map(row => "
+                     "[row.querySelector('.d-num').dataset.line, row.querySelector('.d-text').textContent])") == [
+        ["1", "hello"], ["2", " "], ["3", "++ heading"], ["4", "<em>world</em>"]]
+    select("link.md")
+    assert page.eval("document.querySelector('.git-patch .d-add .d-text').textContent") == "notes & links.md"
+    for name in ("binary.bin", "zeros.bin"):
+        select(name)
+        assert "Binary file" in page.eval("document.querySelector('.git-patch').textContent")
+    select("empty.txt")
+    assert page.eval("document.querySelector('.git-patch').textContent") == "No textual difference."
+    assert page.eval("violations") == []
+
+
 @pytest.mark.parametrize("staged", [False, True])
 def test_git_line_feedback_quotes_the_selected_line_in_the_draft(client, chrome_page, staged):
     page, cwd = chrome_page, client.hub.cwd
