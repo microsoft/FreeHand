@@ -571,14 +571,15 @@ class Responses:
                                                   for t in state["accepted"])
                                     consumed.extend(state["accepted"])
                                     state["accepted"] = []
-                                state["current"] = (d.get("response") or {}).get("id")
+                                state["current"] = as_dict(d.get("response")).get("id")
                                 early, state["early"] = state["early"], []
                                 for text in early:
                                     send_steer(text)
                             items, streaming = _ResponseItems(), True
                         agent._on_stream(kind, d)
                         if kind == "response.output_item.done" and isinstance(d.get("item"), dict):
-                            items.add(d)
+                            with _reading(self.name):
+                                items.add(d)
                         elif kind in ("response.completed", "response.incomplete"):
                             final = items.finish(d)
                             output.extend(final.get("output") or [])
