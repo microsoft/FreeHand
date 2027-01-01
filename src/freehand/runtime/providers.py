@@ -1095,6 +1095,33 @@ def _chat_mark_anthropic_cache(messages: list[dict[str, Any]]) -> list[dict[str,
     return out
 
 
+def _merge_chat_usage(usage: dict[str, Any], update: dict[str, Any]) -> None:
+    # Gateways can split counts, including the cache details, across chunks. An explicit zero is a correction.
+    def counts(target: dict[str, Any], fields: dict[str, Any]) -> None:
+        for key, value in fields.items():
+            if not key.endswith("_tokens") or isinstance(value, bool):
+                continue
+            if isinstance(value, float) and not value.is_integer():
+                continue
+            try:
+                tokens = int(value)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if tokens >= 0:
+                target[key] = tokens
+
+    counts(usage, update)
+    # Both names refer to the same counter. Prefer the nested value if a chunk supplies both.
+    if "prompt_cache_hit_tokens" in usage:
+        usage.setdefault("prompt_tokens_details", {})["cached_tokens"] = usage.pop("prompt_cache_hit_tokens")
+    for key in ("prompt_tokens_details", "completion_tokens_details"):
+        if key in update:
+            counts(usage.setdefault(key, {}), as_dict(update[key]))
+    for key in ("cost", "is_byok", "cost_details"):
+        if key in update:
+            usage[key] = update[key]
+
+
 class Chat:
     """OpenAI-compatible Chat Completions (OpenRouter, Gemini, DeepSeek, Kimi, Qwen, vLLM, Ollama, ...). The transcript
     is the `messages` list without the system message, which comes from prompt.md."""
@@ -1360,7 +1387,7 @@ class Chat:
                 err = chunk["error"] if isinstance(chunk["error"], dict) else {"message": str(chunk["error"])}
                 raise StreamFailure(err.get("code") or err.get("type"), json.dumps({"error": err}))
             model = chunk.get("model") or model
-            usage = as_dict(chunk.get("usage")) or usage
+            _merge_chat_usage(usage, as_dict(chunk.get("usage")))
             for choice in chunk.get("choices") or []:
                 if choice is None:
                     continue
