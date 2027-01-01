@@ -1169,6 +1169,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "Просмотренные элементы исчезают из этого списка, но остаются в разделе «Все».",
   "Rewind": "Откатить",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Откат выполнен, но сохранённый контекст не найден, поэтому модель может помнить часть "
+      + "того, что было после этого сообщения.",
   "Rewound": "Откат выполнен",
   "Room between lines of lists and messages": "Межстрочный интервал в списках и сообщениях",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1916,4 +1919,5 @@ export default {
   "Temporary: not saved, and cleared when the page reloads":
     "Временно: не сохраняется и исчезает при перезагрузке страницы",
   "ask a side question without interrupting the model": "задать побочный вопрос, не прерывая модель",
+  "Add files and more": "Добавить файлы и другое",
 };

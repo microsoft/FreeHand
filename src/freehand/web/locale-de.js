@@ -1186,6 +1186,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "Geprüfte Einträge verschwinden aus dieser Liste, bleiben aber unter „Alle“ sichtbar.",
   "Rewind": "Zurückspulen",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Zurückgespult, aber es wurde kein gespeicherter Kontext gefunden. Das Modell erinnert "
+      + "sich eventuell noch an Teile dessen, was nach dieser Nachricht kam.",
   "Rewound": "Zurückgespult",
   "Room between lines of lists and messages": "Zeilenabstand in Listen und Nachrichten",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1958,4 +1961,5 @@ export default {
   "Temporary: not saved, and cleared when the page reloads":
     "Temporär: wird nicht gespeichert und beim Neuladen der Seite gelöscht",
   "ask a side question without interrupting the model": "eine Zwischenfrage stellen, ohne das Modell zu unterbrechen",
+  "Add files and more": "Dateien und mehr hinzufügen",
 };

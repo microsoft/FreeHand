@@ -65,7 +65,10 @@ add model tools, change messages, or introduce automatic agent workflows.
   one in use ticked. During a conversation the composer returns to the bottom.
 - The side panel's tabs (Changes, Files, Git, Preview) are a segmented control in its header; Activity opens from the
   sidebar. Opened from the header, the panel shows the tab last chosen while it has something to show (Preview only
-  where a site was opened), else the conversation's changes, else its files. Empty tabs say what would be there.
+  where a site was opened), else the conversation's changes, else its files. On a project's start page, Files opens
+  an empty conversation and shows its folder without sending a message or calling a model. No project and a
+  preselected new worktree keep the explicit start button: browsing must not create a private folder, branch,
+  worktree, or run setup scripts. Empty tabs say what would be there.
   In Files, the folder is a path of steps; a row's ⋯ button (or a right-click) has its actions, and the ⋯ beside the
   path has the list's options and the folder's actions. A file opened from the list has a back button.
 - Preview has a browser's bar: reload, the address (a local one only), panel or phone width, and open in your
@@ -113,6 +116,8 @@ add model tools, change messages, or introduce automatic agent workflows.
 
 ## Composer and model picker
 
+- **+** in the composer attaches images or files, and opens the additional folders, a side question, skills and MCP
+  servers. Pasting or dropping files works as before, and `/` still lists every command.
 - In an open conversation, type `/btw QUESTION` to ask about it in the side panel, even during a turn. You can ask
   follow-up questions there. They are not saved, and reloading the page clears them. Each one is a
   [separate model request](usage.md) and may incur additional costs.

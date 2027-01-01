@@ -23,6 +23,13 @@
   #composer .bar #model { flex: 0 0 auto; max-width: 66%; }
 }
 
+/* Keep the branch picker reachable even when the composer is narrower than a phone. */
+@container (max-width: 328px) {
+  #composer .bar .chip.branch { flex: none; min-width: 30px; height: 30px; padding: 0; justify-content: center; }
+  #composer .bar .chip.branch span { display: none; }
+  #composer .bar #model { flex-shrink: 1; }
+}
+
 /* The side panel's tabs, in its header where a title would be: one segmented control, as the window's own */
 .drawer-tabs { display: inline-flex; gap: 0; padding: 2px; border-radius: var(--radius-m); background: var(--fill);
                flex: none; overflow-x: auto; scrollbar-width: none; }

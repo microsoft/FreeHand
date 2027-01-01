@@ -934,6 +934,15 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--text-s); color: var(--muted);
   margin-bottom: 14px; }
 .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+/* the composer's + menu: roomier than a context menu, as its rows are looked for and not aimed at */
+.pop.add-menu { width: 256px; padding: 6px; }
+.pop.add-menu button { padding: 8px 10px; border-radius: var(--radius-m); }
+.pop.add-menu .overview-row { gap: 12px; }
+.pop.add-menu .overview-row .i { width: 18px; height: 18px; color: var(--soft); }
+.pop.add-menu .overview-hint { font-family: var(--mono); }
+.pop.add-menu hr { margin: 6px 10px; }
+#attach[aria-expanded="true"] { background: var(--press); color: var(--ink); }
+
 /* side questions: the thread scrolls, the field stays at the bottom */
 #drawer-body:has(> .side-thread) { display: flex; flex-direction: column; padding-bottom: 10px; overflow: hidden; }
 .side-thread { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex;

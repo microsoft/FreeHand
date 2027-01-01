@@ -792,6 +792,7 @@ def test_a_link_in_a_reply_reads_as_its_words_and_address_not_as_escape_codes():
 
 
 def test_retry_compact_continues_original_turn_from_terminal(tmp_path, monkeypatch):
+    from freehand import rewinds
     from freehand.runtime.agent import Agent, ModelError
 
     calls = []
@@ -816,6 +817,8 @@ def test_retry_compact_continues_original_turn_from_terminal(tmp_path, monkeypat
         assert calls == [False, False, True, True, False]
         assert drv.app.agent.meta["status"] == "idle"
         assert len(drv.app.messages()) == 2
+        events = rewinds.Saved(drv.app.dir).events
+        assert [e["time"] for e in events if e["kind"] == rewinds.KIND] == [m["time"] for m in drv.app.messages()]
         drv.send("/retry-compact\r")
         said(drv, "No failed summary to retry")
         assert len(calls) == 5

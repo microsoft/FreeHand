@@ -1171,6 +1171,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "Переглянуті елементи зникають із цього списку, але залишаються в розділі «Усі».",
   "Rewind": "Повернутися назад",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Повернуто назад, але збережений контекст не знайдено, тому модель може пам’ятати частину "
+      + "того, що було після цього повідомлення.",
   "Rewound": "Повернуто до попереднього стану",
   "Room between lines of lists and messages": "Міжрядковий інтервал у списках і повідомленнях",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1921,4 +1924,5 @@ export default {
   "Temporary: not saved, and cleared when the page reloads":
     "Тимчасово: не зберігається і зникає після перезавантаження сторінки",
   "ask a side question without interrupting the model": "поставити побічне запитання, не перериваючи модель",
+  "Add files and more": "Додати файли та інше",
 };

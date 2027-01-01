@@ -1167,6 +1167,9 @@ export default {
   "Review feedback": "Revisar feedback",
   "Reviewed ones leave this list; All still has them.": "Os itens revisados saem desta lista, mas continuam em Todos.",
   "Rewind": "Voltar no tempo",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "A conversa voltou, mas nenhum contexto salvo foi encontrado; o modelo ainda pode se "
+      + "lembrar de parte do que veio depois desta mensagem.",
   "Rewound": "Voltou no tempo",
   "Room between lines of lists and messages": "Espaço entre linhas de listas e mensagens",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1923,4 +1926,5 @@ export default {
   "Temporary: not saved, and cleared when the page reloads":
     "Temporário: não é salvo e é apagado ao recarregar a página",
   "ask a side question without interrupting the model": "fazer uma pergunta paralela sem interromper o modelo",
+  "Add files and more": "Adicionar arquivos e mais",
 };

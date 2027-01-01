@@ -253,3 +253,32 @@ def test_branch_names_are_not_translated_as_controls(client, chrome_page):
     page.wait_for("document.documentElement.lang === 'fr'")
     assert page.eval(f"document.querySelector('{CHIP}').textContent") == 'Copy'
     assert 'Settings' in page.eval("[...document.querySelectorAll('.branch-list button')].map(b => b.title)")
+
+
+def test_narrow_composer_keeps_the_branch_picker_on_one_row(client, chrome_page):
+    repo(client.hub.cwd)
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("freehandPanels.refresh({pr:false})")
+    page.wait_for("document.querySelector('.chip.branch')?.offsetWidth > 0")
+    page.eval("window.chip = document.querySelector('.chip.branch'); chip.focus()")
+    for width, compact in [(1280, False), (320, True), (420, False), (280, True), (1280, False)]:
+        page.set_viewport(width, 730)
+        page.wait_for("(chip.querySelector('span').offsetWidth === 0) === " + json.dumps(compact))
+        assert page.eval("chip.title.includes('main') && chip.getAttribute('aria-label').includes('main')")
+        assert page.eval("chip.offsetWidth >= 30 && chip.querySelector('.i').getBoundingClientRect().width > 0")
+        assert page.eval("""[$('attach'), chip, $('model'), $('send')].every((b, i, all) => {
+            const r = b.getBoundingClientRect(), bar = chip.parentElement.getBoundingClientRect();
+            return r.width > 0 && r.right <= bar.right+1 && Math.abs(b.offsetTop - chip.offsetTop) < 8
+              && (!i || all[i-1].getBoundingClientRect().right <= r.left+1);
+        })""")
+        if compact:
+            assert page.eval('chip.offsetHeight >= 30')
+        if width == 320:
+            key(page, 'Enter')
+            page.wait_for("Boolean(document.querySelector('.branches-menu'))")
+        else:
+            open_picker(page)
+        assert in_view(page)
+        key(page, 'Escape')
+        page.wait_for("!document.querySelector('.branches-menu') && document.activeElement === chip")

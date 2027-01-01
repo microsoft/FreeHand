@@ -8,7 +8,7 @@ from rich.console import Console
 
 from fakes import FakeResponses, call, say
 from freehand import session, ui
-from freehand.control import ControlError, Controller
+from freehand.control import Controller
 from freehand.runtime import compaction
 
 
@@ -73,15 +73,27 @@ def test_rewind_removes_only_what_came_after_the_message(tmp_path, monkeypatch, 
     assert rewind(edited(tmp_path, sent, kept), n, monkeypatch) == left
 
 
-@pytest.mark.parametrize("sent, kept, n", [
-    (["build it, then run the tests", "run the tests", "commit"], ["build it, then run the tests", "commit"], 1),
-    (["continue", "add a header", "continue"], ["continue", "add a header"], 2),
+@pytest.mark.parametrize("rewind", [rewind_browser, rewind_terminal])
+@pytest.mark.parametrize("sent, kept, n, left", [
+    (["build it, then run the tests", "run the tests", "commit"], ["build it, then run the tests", "commit"], 1,
+     ["build it, then run the tests"]),
+    (["continue", "add a header", "continue"], ["continue", "add a header"], 2, ["continue", "add a header"]),
 ])
-def test_a_message_the_edit_took_out_is_not_mistaken_for_another(tmp_path, sent, kept, n):
+def test_without_a_saved_context_a_removed_message_goes_back_to_the_nearest_place(
+        tmp_path, monkeypatch, rewind, sent, kept, n, left):
+    assert rewind(edited(tmp_path, sent, kept), n, monkeypatch) == left
+
+
+def test_the_person_is_told_when_the_context_is_not_exactly_the_one_before_the_message(tmp_path, monkeypatch):
+    sent, kept = ["build it", "add a header", "commit"], ["build it", "commit"]
+    assert edited(tmp_path, sent, kept).rewind(1, "conversation")["warning"] == ui.NOT_EXACT
+    assert edited(tmp_path, sent, sent).rewind(1, "conversation")["warning"] == ""
     c = edited(tmp_path, sent, kept)
-    with pytest.raises(ControlError, match="took this message out"):
-        c.rewind(n, "conversation")
-    assert texts(c.agent.items) == kept
+    app = ui.Interactive(c.dir, c.cwd, console=Console(file=io.StringIO(), width=200))
+    picks = iter([1, 0])
+    monkeypatch.setattr(app, "select", lambda *args, **kwargs: next(picks))
+    app.rewind()
+    assert ui.NOT_EXACT in app.c.file.getvalue()
 
 
 def test_a_branch_keeps_the_conversation_up_to_the_reply(tmp_path):

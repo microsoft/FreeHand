@@ -1160,6 +1160,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "İncelenenler bu listeden kaldırılır ancak Tümü bölümünde görünmeye devam eder.",
   "Rewind": "Geri sar",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Geri sarıldı, ancak kayıtlı bağlam bulunamadı; model bu mesajdan sonra gelenlerin bir "
+      + "kısmını hâlâ hatırlıyor olabilir.",
   "Rewound": "Geri sarıldı",
   "Room between lines of lists and messages": "Listelerin ve mesajların satır aralığı",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1907,4 +1910,5 @@ export default {
     "Bu konuşmayı bölmeden hakkında soru sorun. Model, daha önce gördüklerine dayanarak yanıt verir.",
   "Temporary: not saved, and cleared when the page reloads": "Geçici: kaydedilmez, sayfa yenilendiğinde silinir",
   "ask a side question without interrupting the model": "modeli bölmeden ara soru sor",
+  "Add files and more": "Dosya ve daha fazlasını ekle",
 };

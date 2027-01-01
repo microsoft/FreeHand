@@ -1057,6 +1057,8 @@ export default {
   "Review feedback": "리뷰 피드백",
   "Reviewed ones leave this list; All still has them.": "검토한 항목은 이 목록에서 사라지지만 ‘전체’에서는 계속 볼 수 있습니다.",
   "Rewind": "되감기",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "되감았지만 저장된 컨텍스트를 찾지 못해, 모델이 이 메시지 이후의 내용을 일부 기억하고 있을 수 있습니다.",
   "Rewound": "되감기 완료",
   "Room between lines of lists and messages": "목록과 메시지의 줄 간격",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1732,4 +1734,5 @@ export default {
     "대화를 중단하지 않고 이 대화에 대해 질문하세요. 모델은 이미 본 내용을 바탕으로 답합니다.",
   "Temporary: not saved, and cleared when the page reloads": "임시 대화: 저장되지 않으며 페이지를 새로고침하면 지워집니다",
   "ask a side question without interrupting the model": "모델을 중단하지 않고 곁가지 질문하기",
+  "Add files and more": "파일 및 기타 추가",
 };

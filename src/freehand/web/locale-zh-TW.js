@@ -4,6 +4,7 @@ export default {
   "The answer was cut off before it finished.": "回答尚未完成就被截斷。",
   "The model tried to use a tool instead of answering. Try rephrasing the question.": "模型沒有回答，而是試圖使用工具。請換個問法再試。",
   "No answer was returned.": "沒有傳回回答。",
+  "Add files and more": "新增檔案與更多",
   "Temporary: not saved, and cleared when the page reloads": "臨時對話：不會儲存，重新整理頁面後清空",
   "Ask a side question": "順便問一下",
   ["Ask about this conversation without interrupting it. The model answers from what it "
@@ -1028,6 +1029,8 @@ export default {
   "Review feedback": "評審反饋",
   "Reviewed ones leave this list; All still has them.": "標為已檢視後會離開這個列表，「全部」裡仍然能找到。",
   "Rewind": "回退",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "已回退，但找不到當時的存檔，模型可能還記得這則訊息之後的部分內容。",
   "Rewound": "已回退",
   "Room between lines of lists and messages": "列表與訊息的間距",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":

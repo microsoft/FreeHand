@@ -294,6 +294,7 @@
     if (branchChip.hidden) return;
     const label = next ? `${tr("New worktree")} · ${next.branch}`
       : `${s.branch || tr("detached")}${s.worktree ? ` · ${tr("worktree")}` : ""}`;
+    branchChip.setAttribute("aria-label", `${tr("Choose a branch")}: ${label}`);
     branchChip.replaceChildren(icon("gitbranch"), el("span", "raw", label), icon("down"));
     branchChip.classList.toggle("worktree", Boolean(next || s.worktree));
     const what = next ? tr("The conversation starts in a new folder on branch $1, from $2",

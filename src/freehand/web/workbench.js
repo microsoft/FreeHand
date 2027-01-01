@@ -34,6 +34,8 @@
     if (reset.size) keep("freehand.keybindings", saved);
   }
   let selected = "files";
+  // Only clicks on the same start page share a session. Leaving and returning invalidates even the same path.
+  let openingFiles = null, workbenchRequest = 0;
   // a commit message being written outlives the Git panel being drawn again (a stage, an unstage, a refresh), one per
   // repository; it is let go once committed
   const commitDrafts = new Map(Object.entries(recall("freehand.commitDrafts", {})));
@@ -310,7 +312,24 @@
     const section = sections.find(([id]) => id === key);
     if (!section) return;
     selected = key;
-    const sid = view.session;
+    const request = ++workbenchRequest;
+    let sid = view.session;
+    if (key === "files" && !sid && view.cwd && !view.nextWorktree) {
+      try {
+        // openSession() closes the previous drawer, so finish creating and opening the session before drawing this one.
+        // ensureSession(openSession's carry mode) keeps the start page's draft and attachments in the new conversation.
+        if (openingFiles?.load !== sessionLoad) {
+          const pending = openingFiles = { load: sessionLoad, ready: ensureSession() };
+          const clear = () => { if (openingFiles === pending) openingFiles = null; };
+          pending.ready.then(clear, clear);
+        }
+        if (!await openingFiles.ready || request !== workbenchRequest) return;
+        sid = view.session;
+      } catch (error) {
+        if (request === workbenchRequest) toast(error.message);
+        return;
+      }
+    }
     const body = el("div", "workbench");
     body.dataset.section = key;
     openDrawer("workbench", section[1], [iconButton("refresh", "Refresh", () => open(key), "refresh")],

@@ -21,7 +21,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
-from freehand import attachments, btw, export, hooks, inputs, questions, session, ui
+from freehand import attachments, btw, export, hooks, inputs, questions, rewinds, session, ui
 from freehand.runtime import imagefiles, osutil
 from freehand.runtime.agent import Agent, Cancelled, Resume, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
@@ -1096,6 +1096,8 @@ class Controller:
         at, sent = len(self.agent.items), time.time()
         tools_before = self.agent.meta["tool_calls"]
         entry = {"items": at, "commit": None, "text": asked[:4000], "time": sent}
+        if not resuming:
+            rewinds.save(self.agent, self.agent.items, sent)
         slot: int | None = None
         snap: dict[str, str | None] = {}
 
@@ -1422,10 +1424,7 @@ class Controller:
         record = records[n - offset] if 0 <= n - offset < len(records) else None
         firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
         text = shown[n]["text"]
-        cut = ui.cut_point(self.agent.items, sent, shown[n], record)
         changes: list[tuple[str, str]] = []
-        if talk and cut is None:
-            raise ControlError("A context edit took this message out of the transcript; only the files can go back.")
         overwritten: list[str] = []
         if (code and record and record.get("commit") and not self.snaps.disabled
                 and self.snaps.has_checkpoint(record["commit"])):
@@ -1436,10 +1435,11 @@ class Controller:
                 raise ControlError(f"The files could not be restored: {exc}") from None
         if not talk and not changes:
             raise ControlError("The files have not changed since this message.")
-        if talk and cut is not None:
+        exact = True
+        if talk:
+            items, exact = ui.context_before(self.agent, self.dir, sent, shown[n], record)
             with self.lock:
-                self.agent.cut_items(cut)
-                self.agent.save_transcript()
+                ui.go_back(self.agent, items)
                 self.questions.clear()
                 self.agent.meta.update(status="idle", finish_summary=None)
                 self.agent.journal("rewind", users=n)
@@ -1448,14 +1448,14 @@ class Controller:
                 # A background checkpoint may just have filled in an earlier message's placeholder. Keep it,
                 # and truncate under the same lock as record() so a late callback cannot restore withdrawn rows.
                 self.save_messages(self.messages()[:max(n - offset, 0)])
-            self.fresh = self.fresh or cut == 0
+            self.fresh = self.fresh or not items
         elif code and changes:
             more = f" and {len(changes) - 20} more" if len(changes) > 20 else ""
             listing = ", ".join(p for _, p in changes[:20]) + more
             self.agent.notes.append(f"[harness] the user put the files back as they were before their message "
                                     f"“{firsts[n][:80]}”: {listing}.")
         return {"text": text if talk else "", "files": len(changes) if code else 0, "conversation": talk,
-                "overwritten": overwritten}
+                "overwritten": overwritten, "warning": "" if exact else ui.NOT_EXACT}
 
     def put_back(self, recovery: str | None = None) -> dict[str, Any]:
         """Put back changes replaced by a single-file revert or forced rewind."""
@@ -1502,11 +1502,7 @@ class Controller:
         if n + 1 < len(shown):                             # a reply before the last: cut before the next message
             nxt = n + 1
             record = records[nxt - offset] if 0 <= nxt - offset < len(records) else None
-            cut = ui.cut_point(items, sent, shown[nxt], record)
-            if cut is None:
-                raise ControlError("A context edit took the next message out of the transcript, so the conversation "
-                                   "cannot be cut after this reply.")
-            items = items[:cut]
+            items, _ = ui.context_before(self.agent, self.dir, sent, shown[nxt], record)
         d = session.create(self.cwd, interactive=True, project=session.project_path(session.info(self.dir)) is not None)
         for name in ("config.json", "prompt.md", "snapshots.json"):
             if (self.dir / name).exists():
@@ -1516,6 +1512,7 @@ class Controller:
                 shutil.copytree(self.dir / name, d / name)
         (d / "log").mkdir(exist_ok=True)
         session.copy_journal(self.dir, d)
+        rewinds.copy(self.dir, d)
         if n + 1 < len(shown):                             # what came after, taken back as a rewind takes it back
             with open(d / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps({"ts": round(time.time(), 3), "turn": self.agent.meta.get("turn", 0),

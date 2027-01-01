@@ -1157,6 +1157,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "Các mục đã xem xét sẽ không còn trong danh sách này nhưng vẫn có trong mục Tất cả.",
   "Rewind": "Quay lui",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Đã quay lui, nhưng không tìm thấy ngữ cảnh đã lưu, nên mô hình có thể vẫn nhớ một phần "
+      + "nội dung sau tin nhắn này.",
   "Rewound": "Đã quay lui",
   "Room between lines of lists and messages": "Khoảng cách dòng trong danh sách và tin nhắn",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1901,4 +1904,5 @@ export default {
     "Hỏi về cuộc trò chuyện này mà không làm gián đoạn. Mô hình trả lời dựa trên những gì đã thấy.",
   "Temporary: not saved, and cleared when the page reloads": "Tạm thời: không được lưu và sẽ bị xóa khi tải lại trang",
   "ask a side question without interrupting the model": "đặt câu hỏi bên lề mà không làm gián đoạn mô hình",
+  "Add files and more": "Thêm tệp và nhiều mục khác",
 };

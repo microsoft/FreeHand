@@ -1057,6 +1057,8 @@ export default {
   "Review feedback": "レビューのフィードバック",
   "Reviewed ones leave this list; All still has them.": "確認済みの項目はこのリストから消えますが、「すべて」には引き続き表示されます。",
   "Rewind": "巻き戻す",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "巻き戻しましたが、保存されたコンテキストが見つからなかったため、このメッセージより後の内容の一部をモデルが覚えている可能性があります。",
   "Rewound": "巻き戻しました",
   "Room between lines of lists and messages": "リストやメッセージの行間",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1728,4 +1730,5 @@ export default {
     "会話を中断せずに、その内容について質問できます。モデルはすでに見た内容をもとに回答します。",
   "Temporary: not saved, and cleared when the page reloads": "一時的な会話です。保存されず、ページを再読み込みすると消えます",
   "ask a side question without interrupting the model": "モデルを中断せずに補足の質問をする",
+  "Add files and more": "ファイルなどを追加",
 };
