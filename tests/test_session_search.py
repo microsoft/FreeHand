@@ -38,7 +38,9 @@ def test_search_reuses_unchanged_history_across_queries_and_restarts(tmp_path, m
 
     monkeypatch.setattr(Path, "open", observe)
     assert hub.search("视频摘")[0]["title"] == "Meeting"
-    assert server.Hub(tmp_path).search("CORD")[0]["title"] == "Meeting"
+    hit = server.Hub(tmp_path).search("CORD")[0]
+    assert hit["title"] == "Meeting"
+    assert hit["line"] == "Screen Recording 视频摘要"
     assert not opened
 
 

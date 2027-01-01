@@ -93,6 +93,7 @@ def _lines(db: sqlite3.Connection, found: list[Session], needle: str, limit: int
     # Literal Unicode substrings, including single characters, punctuation and partial words. No tokenizer needed.
     matches = {}
     query = "SELECT body FROM messages WHERE sid=? AND instr(folded, ?) ORDER BY rowid LIMIT 1"
+    needle = needle.lower()
     encoded = needle.encode()
     # The UI needs the entire match in the preview to highlight it.
     width = max(80, len(needle))
