@@ -91,7 +91,7 @@ const context = vm.createContext({
     if (name === "node:fs") return { readFileSync() { throw new Error("No saved state"); } };
     if (name === "node:path" || name === "node:os") return require(name);
     if (name === "./package.json") return {};
-    if (name === "./recovery") return {};
+    if (name === "./recovery" || name === "./shellenv") return {};
     if (name === "node:child_process") return {
       spawn() { throw new Error("Must not start a service"); },
     };

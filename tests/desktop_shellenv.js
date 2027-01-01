@@ -7,6 +7,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { loginShellEnvironment, mergeShellEnvironment } = require("../desktop/shellenv");
 
+const POSIX = { env: {}, platform: "linux", shell: "/bin/sh" };   // the same on a Windows host
+
 function markers(command) {
   return [command.match(/__FREEHAND_ENV_BEGIN_[^']+__/)[0], command.match(/__FREEHAND_ENV_END_[^']+__/)[0]];
 }
@@ -53,21 +55,21 @@ async function check() {
   }
   {
     const fake = shell((start, end) => `${start}\nONE=1\nTWO=a=b\n\n${end}\n`);
-    const env = await loginShellEnvironment({ env: {}, shell: "/bin/sh", spawn: fake.spawn });
+    const env = await loginShellEnvironment({ ...POSIX, spawn: fake.spawn });
     assert.deepEqual(env, { ONE: "1", TWO: "a=b" }, "a shell whose env lacks -0 still contributes ordinary keys");
   }
   {
     const fake = shell("no markers here");
-    assert.deepEqual(await loginShellEnvironment({ env: {}, shell: "/bin/sh", spawn: fake.spawn }), {});
+    assert.deepEqual(await loginShellEnvironment({ ...POSIX, spawn: fake.spawn }), {});
   }
   {
     const fake = shell((start, end) => `${start}\nGOOD=one\n${end}\n`, { code: 1 });
-    assert.deepEqual(await loginShellEnvironment({ env: {}, shell: "/bin/sh", spawn: fake.spawn }), {});
+    assert.deepEqual(await loginShellEnvironment({ ...POSIX, spawn: fake.spawn }), {});
   }
   {
     const fake = shell("", { timeout: true });
     let slow = 0;
-    assert.deepEqual(await loginShellEnvironment({ env: {}, shell: "/bin/sh", spawn: fake.spawn, timeoutMs: 10,
+    assert.deepEqual(await loginShellEnvironment({ ...POSIX, spawn: fake.spawn, timeoutMs: 10,
       onTimeout: () => { slow++; } }), {});
     assert.deepEqual(fake.killed, ["SIGKILL"]);
     assert.equal(slow, 1);
@@ -89,7 +91,7 @@ async function check() {
   }
   {
     const fake = shell("", { failure: new Error("missing shell") });
-    assert.deepEqual(await loginShellEnvironment({ env: {}, shell: "/bin/sh", spawn: fake.spawn }), {});
+    assert.deepEqual(await loginShellEnvironment({ ...POSIX, spawn: fake.spawn }), {});
   }
   {
     const fake = shell("");
