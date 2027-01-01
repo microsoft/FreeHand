@@ -278,6 +278,41 @@ def test_unexpected_model_failure_survives_history_reload_and_can_resume(project
         srv.close()
 
 
+@pytest.mark.parametrize("mode", ["context_full", "stopped_max_turns"])
+def test_non_error_stop_reasons_survive_history_reload(project, monkeypatch, mode):
+    from freehand.runtime.agent import ModelError
+
+    srv = FakeResponses([[call("bash", 1, command="true")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        sid = project.request("/api/sessions", {})[1]["id"]
+        at = f"/api/sessions/{sid}"
+        controller = project.hub.controller(sid)
+        if mode == "context_full":
+            def overflow():
+                raise ModelError(400, '{"error": {"code": "context_length_exceeded", '
+                                     '"message": "input exceeds context length"}}')
+
+            monkeypatch.setattr(controller.agent, "call_model", overflow)
+        else:
+            controller.agent.cfg["max_turns"] = 1
+        assert project.request(at + "/message", {"text": "check this"})[0] == 200
+        wait_until(lambda: not controller.busy, what="the stopped turn")
+        live, = [e for e in controller.buffer if e["type"] == "turn_end"]
+        assert live["status"] == mode and live["summary"]
+        saved, = [e for e in project.request(at)[1]["history"] if e["type"] == "turn_end"]
+        assert saved["status"] == live["status"] == mode
+        assert saved["summary"] == live["summary"] and saved["turn"] == live["turn"]
+        assert controller.asked_count() == 1
+        # A rewind that takes back this message also takes back the stop it ended with.
+        with (controller.dir / "log" / "journal.jsonl").open("a", encoding="utf-8") as out:
+            out.write(json.dumps({"kind": "rewind", "users": 0}) + "\n")
+        assert not [e for e in control.history(controller.dir) if e["type"] == "turn_end"]
+    finally:
+        srv.close()
+
+
 def test_resume_only_accepts_the_current_failure_and_never_queues(project, monkeypatch):
     from freehand.runtime.agent import ModelError
 

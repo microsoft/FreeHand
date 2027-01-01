@@ -2047,7 +2047,8 @@ class Agent:
                 status, summary = "error", f"The turn failed unexpectedly ({type(exc).__name__})."
             self.meta["status"] = "idle" if status in ("replied", "done") else status
             self.meta["finish_summary"] = None if status in ("replied", "done") else summary
-            if status == "error":
+            # Refusals journal their own event; other non-replied stops must still explain themselves on reload.
+            if status not in ("replied", "done", "stopped_refusal"):
                 self.journal("turn_end", status=status, summary=summary)
             self.save_meta()
             return status, summary
