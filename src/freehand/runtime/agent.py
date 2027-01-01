@@ -967,8 +967,14 @@ class Agent:
 
     def journal(self, kind: str, **fields: Any) -> None:
         rec = {"ts": round(now(), 3), "turn": self.meta["turn"], "kind": kind, **fields}
-        with open(self.log_dir / "journal.jsonl", "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        line = (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8")
+        with open(self.log_dir / "journal.jsonl", "a+b") as f:
+            # An interrupted write may end mid-character. Keep it on its own line without decoding it.
+            if f.seek(0, os.SEEK_END):
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) != b"\n":
+                    line = b"\n" + line
+            f.write(line)
 
     def load_config(self) -> None:
         p = self.h / "config.json"
