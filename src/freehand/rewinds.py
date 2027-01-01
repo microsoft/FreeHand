@@ -7,6 +7,7 @@ message from before these lists were kept, the first request that carried it sho
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import difflib
 import functools
@@ -16,7 +17,7 @@ import math
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand.runtime import calltrace, providers
+from freehand.runtime import calltrace, imagefiles, providers
 
 KIND = "before_message"
 BY_HAND = "between turns"                               # an edit made while no turn ran is the person's (/context)
@@ -95,14 +96,24 @@ class Saved:
             if end is None:                             # e.g. the request for a compaction summary
                 continue
             start = int(bool(end) and self._load(listed[:1])[0].get("role") in ("system", "developer"))
-            hashes = listed[start:end]
+            hashes = [self._kept(h) for h in listed[start:end]]
             if event["key"] == "input":
-                return at, [self._with_ids.get(h, h) for h in hashes], providers.RESPONSES
+                return at, hashes, providers.RESPONSES
             if event["key"] == "items":
                 return at, hashes, providers.COPILOT
             [frame] = self._load([event["frame"]])
             return at, hashes, providers.ANTHROPIC if "system" in frame else providers.CHAT
         return None
+
+    def _kept(self, h: str) -> str:
+        """The item as the transcript has it, for one as sent: an edit by hand names what it removed that way."""
+        if h in self._with_ids:
+            return self._with_ids[h]
+        [item] = self._load([h])
+        if item.get("role") == "user" and isinstance(item.get("content"), list):
+            kept = _hash({**item, "content": _by_reference(item["content"])})
+            return kept if kept in self.places else h
+        return h
 
     @functools.cached_property
     def _with_ids(self) -> dict[str, str]:
@@ -117,9 +128,7 @@ class Saved:
                 except ValueError:
                     continue
                 if isinstance(blob["v"], dict) and "id" in blob["v"]:
-                    sent = {k: v for k, v in blob["v"].items() if k != "id"}
-                    text = json.dumps(sent, ensure_ascii=False, separators=(",", ":"))
-                    out[hashlib.sha256(text.encode("utf-8")).hexdigest()] = blob["h"]
+                    out[_hash({k: v for k, v in blob["v"].items() if k != "id"})] = blob["h"]
         return out
 
     def unlisted(self, session_dir: Path) -> dict[int, list[dict[str, Any]]]:
@@ -155,6 +164,25 @@ class Saved:
                 f.seek(self.places[h])
                 values[h] = json.loads(f.readline())["v"]
         return [values[h] for h in hashes]
+
+
+def _hash(item: dict[str, Any]) -> str:
+    """The name the trace gives *item*."""
+    return hashlib.sha256(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _by_reference(value: Any) -> Any:
+    """*value* with its images as the transcript has those from a local file: by a reference to the saved copy."""
+    if isinstance(value, list):
+        return [_by_reference(v) for v in value]
+    if isinstance(value, dict):
+        if value.get("type") == "base64" and isinstance(value.get("data"), str):
+            return {"type": "url", "url": _by_reference("data:image/;base64," + value["data"])}
+        return {k: _by_reference(v) for k, v in value.items()}
+    if isinstance(value, str) and value.startswith("data:image/") and ";base64," in value:
+        data = base64.b64decode(value.split(";base64,", 1)[1])
+        return imagefiles.PREFIX + hashlib.sha256(data).hexdigest()
+    return value
 
 
 def copy(src: Path, new: Path) -> None:
