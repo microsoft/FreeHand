@@ -357,6 +357,8 @@ function notice(text, { copyDiag = false } = {}) {
   }
   box.append(close);
   box.hidden = false;
+  // An open dialog covers the page and this box with it: say it above the dialog too.
+  if (document.querySelector("dialog[open]")) toast(text, ["Dismiss", () => notice("")]);
 }
 
 const guard = (fn, scoped = false) => async (...args) => {

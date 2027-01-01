@@ -705,3 +705,32 @@ def test_plain_http_to_another_machine_is_explained(client, chrome_page, place):
     assert page.eval("dialog.scrollWidth <= dialog.clientWidth + 1")
     page.eval("document.querySelector('#dialog .plain-http').scrollIntoView({block: 'center'})")
     review_screenshots(page, "plain-http-" + place)
+
+
+def test_an_error_in_settings_is_shown_over_the_window(client, chrome_page):
+    page = chrome_page
+    page.set_viewport(1280, 800)
+    start(page, client, wb.create(client))
+    page.wait_for("!view.modelsLoading")
+    page.eval("void openSettings('account', 'custom')")
+    page.wait_for("Boolean(document.querySelector('#dialog input[aria-label=Address]'))")
+    page.eval("""document.querySelector('#dialog input[aria-label=Name]').value = 'Work';
+        document.querySelector('#dialog input[aria-label=Address]').value = 'http://api.example.com/v1';
+        document.querySelector('#dialog input[type=password]').value = 'sk-fixture-only';
+        [...document.querySelectorAll('#dialog button.ink')].at(-1).click()""")
+    page.wait_for("!$('notice').hidden")
+    seen = """(text => [...document.querySelectorAll('.toast')].some(node => {
+        const box = node.getBoundingClientRect();
+        return node.textContent.includes(text)
+            && node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }))($('notice').firstChild.textContent)"""
+    page.wait_for("document.getAnimations().every(a => a.playState !== 'running' || "
+                  "!Number.isFinite(a.effect?.getComputedTiming().endTime))")
+    review_screenshots(page, "settings-error")
+    assert page.eval(seen)
+    assert page.eval("dialog.open && document.querySelector('#dialog input[aria-label=Name]').value === 'Work'")
+    page.eval("[...document.querySelectorAll('.toast button')].at(-1).click()")
+    assert page.eval("$('notice').hidden && !document.querySelector('.toast:not(.out)')")
+
+    page.eval("dialog.close(); notice('Only on the page')")
+    assert page.eval("!$('notice').hidden && !document.querySelector('.toast:not(.out)')")
