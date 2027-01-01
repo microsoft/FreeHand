@@ -300,7 +300,7 @@ def test_recover_compaction_after_tool_and_page_reload(tmp_path, isolated_home, 
     page.navigate(page.eval("location.href"))
     page.wait_for("typeof view !== 'undefined' && Boolean(view.overview) && Boolean(log.querySelector('.welcome'))")
     send(page, "Prepare the report")
-    page.wait_for(f"{IDLE} && log.innerText.includes('Earlier report')")
+    page.wait_for(f"{IDLE} && !view.sending && log.innerText.includes('Earlier report')")
     send(page, "Check the saved report")
     page.wait_for(f"{IDLE} && Boolean(log.querySelector('.compact-retry .again'))")
     assert calls == [False, False, False, True]
