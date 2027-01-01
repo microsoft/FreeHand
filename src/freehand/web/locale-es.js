@@ -1441,6 +1441,8 @@ export default {
   "This conversation's folder is not inside a Git repository, so there are no changes or history to show.":
     "La carpeta de esta conversación no está dentro de un repositorio de Git, por lo que no hay "
       + "cambios ni historial que mostrar.",
+  "This does not clear the shared history of sent messages (↑).":
+    "No se borrará el historial compartido de mensajes enviados (↑).",
   "This document type has no inline preview. Download it or open it with an app instead.":
     "No hay vista previa integrada para este tipo de documento. Descárgalo o ábrelo con una aplicación.",
   "This file recovery is no longer available.": "Esta opción de recuperación de archivos ya no está disponible.",

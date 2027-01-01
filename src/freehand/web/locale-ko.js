@@ -1291,6 +1291,8 @@ export default {
   "This conversation and new ones": "이 대화 및 새 대화",
   "This conversation's folder is not inside a Git repository, so there are no changes or history to show.":
     "이 대화의 폴더가 Git 저장소 안에 있지 않아 표시할 변경 사항이나 기록이 없습니다.",
+  "This does not clear the shared history of sent messages (↑).":
+    "모든 대화에서 공유하는 보낸 메시지 기록(↑)은 삭제되지 않습니다.",
   "This document type has no inline preview. Download it or open it with an app instead.":
     "이 문서 형식은 인라인 미리보기를 지원하지 않습니다. 다운로드하거나 앱에서 여세요.",
   "This file recovery is no longer available.": "이 파일 복구 작업은 더 이상 수행할 수 없습니다.",

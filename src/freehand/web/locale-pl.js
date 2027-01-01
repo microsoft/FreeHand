@@ -1436,6 +1436,8 @@ export default {
   "This conversation and new ones": "Ta rozmowa i nowe rozmowy",
   "This conversation's folder is not inside a Git repository, so there are no changes or history to show.":
     "Folder tej rozmowy nie znajduje się w repozytorium Git, więc nie ma zmian ani historii do wyświetlenia.",
+  "This does not clear the shared history of sent messages (↑).":
+    "Wspólna historia wysłanych wiadomości (↑) nie zostanie usunięta.",
   "This document type has no inline preview. Download it or open it with an app instead.":
     "Ten typ dokumentu nie obsługuje podglądu w tym miejscu. Pobierz dokument lub otwórz go w aplikacji.",
   "This file recovery is no longer available.": "Ta opcja przywracania plików nie jest już dostępna.",

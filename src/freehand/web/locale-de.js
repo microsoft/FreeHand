@@ -1456,6 +1456,8 @@ export default {
   "This conversation's folder is not inside a Git repository, so there are no changes or history to show.":
     "Der Ordner dieser Unterhaltung liegt nicht in einem Git-Repository. Daher gibt es keine "
       + "Änderungen und keinen Verlauf anzuzeigen.",
+  "This does not clear the shared history of sent messages (↑).":
+    "Der gemeinsame Verlauf gesendeter Nachrichten (↑) bleibt erhalten.",
   "This document type has no inline preview. Download it or open it with an app instead.":
     "Für diesen Dokumenttyp gibt es keine eingebettete Vorschau. Lade das Dokument herunter oder "
       + "öffne es mit einer App.",

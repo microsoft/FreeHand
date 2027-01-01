@@ -1242,6 +1242,8 @@
     "This conversation and new ones": "当前会话及新会话",
     "This conversation's folder is not inside a Git repository, so there are no changes or history to show.":
       "此会话的文件夹不在 Git 仓库内，因此没有可显示的改动或历史。",
+    "This does not clear the shared history of sent messages (↑).":
+      "此操作不会清除所有会话共用的已发送消息历史记录（↑）。",
     "This document type has no inline preview. Download it or open it with an app instead.":
       "暂不支持预览此类文件，可以下载或使用默认应用打开。",
     "This file recovery is no longer available.": "这次文件恢复已失效。",

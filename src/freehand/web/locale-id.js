@@ -1427,6 +1427,8 @@ export default {
   "This conversation's folder is not inside a Git repository, so there are no changes or history to show.":
     "Folder percakapan ini tidak berada di dalam repositori Git, jadi tidak ada perubahan atau "
       + "riwayat yang dapat ditampilkan.",
+  "This does not clear the shared history of sent messages (↑).":
+    "Riwayat pesan terkirim yang digunakan bersama di semua percakapan (↑) tidak akan dihapus.",
   "This document type has no inline preview. Download it or open it with an app instead.":
     "Pratinjau langsung tidak tersedia untuk jenis dokumen ini. Unduh atau buka dengan aplikasi.",
   "This file recovery is no longer available.": "Opsi pemulihan berkas ini tidak lagi tersedia.",

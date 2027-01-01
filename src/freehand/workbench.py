@@ -742,6 +742,9 @@ class Workbench:
             trash = auth.home() / "trash"
             require(not (trash / name).is_symlink(), "Not a session.")
             safepath.remove(trash, trash / name)
+            # The window emptying Trash may never have seen a draft saved by another client.
+            keys = ("freehand.drafts", "freehand.draftFiles", "freehand.draftImages")
+            workbench_state.patch({key: {name: None} for key in keys})
             return {"ok": True}
         if action == "endpoint-key":
             name, key = data.get("name"), data.get("key")

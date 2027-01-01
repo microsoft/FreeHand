@@ -369,6 +369,38 @@ def test_reloading_a_session_preserves_the_new_conversation_draft(attachments, r
     page.wait_for("document.querySelector('#thumbs img')?.naturalWidth > 0")
 
 
+def test_permanent_deletion_discards_only_the_trashed_conversations_draft(attachments):
+    page, _ = attachments
+    other, sid = (page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2))
+    page.eval(f"openSession({json.dumps(other)}).then(() => true)")
+    page.eval("setInput('Keep this draft'); grow(); saveDrafts()")
+    page.eval(f"openSession({json.dumps(sid)}).then(() => true)")
+    page.eval("setInput('Discard this draft'); grow(); "
+              "attach([new File(['notes'], 'sample.txt', {type: 'text/plain'}), "
+              "new File(['pixels'], 'shot.png', {type: 'image/png'})])")
+    page.wait_for("view.files.length === 1 && view.images.length === 1")
+    page.eval("void deleteSession(view.session, 'Test')")
+    click(page, "#dialog .btn.danger")
+    page.wait_for("view.session === null")
+    page.eval("saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    keys = ("freehand.drafts", "freehand.draftFiles", "freehand.draftImages")
+    assert all(sid in json.loads(workbench_state.read()[key]) for key in keys)
+
+    page.eval("void openSettings('trash')")
+    page.wait_for("Boolean(dialog.querySelector('.card button.danger'))")
+    click(page, "#dialog .card button.danger")
+    page.wait_for("Boolean(document.querySelector('dialog.stacked .btn.danger'))")
+    assert page.eval("document.querySelector('dialog.stacked').textContent.includes("
+                     "freehandI18n.tr('This does not clear the shared history of sent messages (↑).'))")
+    click(page, "dialog.stacked .btn.danger")
+    page.wait_for("Boolean(dialog.querySelector('.card.empty'))")
+    assert page.eval("freehandStorage.flush()")
+    state = workbench_state.read()
+    assert all(sid not in json.loads(state.get(key, '{}')) for key in keys)
+    assert json.loads(state["freehand.drafts"])[other] == "Keep this draft"
+
+
 def test_a_draft_saved_in_another_tab_leaves_this_ones_attachments(attachments):
     page, _ = attachments
     one, two = (page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2))

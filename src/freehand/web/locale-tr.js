@@ -1423,6 +1423,8 @@ export default {
   "This conversation and new ones": "Bu sohbet ve yeni sohbetler",
   "This conversation's folder is not inside a Git repository, so there are no changes or history to show.":
     "Bu sohbetin klasörü bir Git deposunda olmadığı için gösterilecek değişiklik veya geçmiş yok.",
+  "This does not clear the shared history of sent messages (↑).":
+    "Gönderilen iletilerin tüm konuşmalarda ortak olan geçmişi (↑) silinmez.",
   "This document type has no inline preview. Download it or open it with an app instead.":
     "Bu belge türü için satır içi önizleme yok. Belgeyi indirin veya bir uygulamayla açın.",
   "This file recovery is no longer available.": "Bu dosya kurtarma seçeneği artık kullanılamıyor.",

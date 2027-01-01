@@ -4724,6 +4724,13 @@ function saveDrafts({ accepted } = {}) {
     return true;
   } catch { return false; }
 }
+function discardDraft(id) {
+  delete drafts[id];
+  draftsTouched.add(id);
+  delete draftImages[id];
+  delete draftFiles[id];
+  saveDrafts();
+}
 // The message has arrived: its recovery copy goes, or a reload would offer it to be sent again.
 function settleSend() {
   const accepted = pendingSendDraft;

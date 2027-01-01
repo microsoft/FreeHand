@@ -1259,6 +1259,8 @@ export default {
   "This conversation and new ones": "當前會話及新會話",
   "This conversation's folder is not inside a Git repository, so there are no changes or history to show.":
     "此會話的資料夾不在 Git 倉庫內，因此沒有可顯示的改動或歷史。",
+  "This does not clear the shared history of sent messages (↑).":
+    "這項操作不會清除所有對話共用的已傳送訊息記錄（↑）。",
   "This document type has no inline preview. Download it or open it with an app instead.": "暫不支援預覽此類檔案，可以下載或使用預設應用開啟。",
   "This file recovery is no longer available.": "這次檔案恢復已失效。",
   "This file was added after your last message. Deleting it removes all manual edits too.":

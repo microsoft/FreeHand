@@ -1431,6 +1431,8 @@ export default {
   "This conversation and new ones": "Ця розмова й нові розмови",
   "This conversation's folder is not inside a Git repository, so there are no changes or history to show.":
     "Папка цієї розмови не входить до репозиторію Git, тому немає змін чи історії для показу.",
+  "This does not clear the shared history of sent messages (↑).":
+    "Спільна історія надісланих повідомлень (↑) збережеться.",
   "This document type has no inline preview. Download it or open it with an app instead.":
     "Вбудований перегляд документів цього типу недоступний. Завантажте документ або відкрийте його "
       + "в застосунку.",

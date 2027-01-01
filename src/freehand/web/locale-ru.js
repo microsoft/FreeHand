@@ -1430,6 +1430,8 @@ export default {
   "This conversation and new ones": "Эта беседа и новые беседы",
   "This conversation's folder is not inside a Git repository, so there are no changes or history to show.":
     "Папка этой беседы находится вне репозитория Git, поэтому нет изменений или истории для отображения.",
+  "This does not clear the shared history of sent messages (↑).":
+    "Общая история отправленных сообщений (↑) сохранится.",
   "This document type has no inline preview. Download it or open it with an app instead.":
     "Встроенный предпросмотр документов этого типа недоступен. Скачайте документ или откройте его в "
       + "приложении.",

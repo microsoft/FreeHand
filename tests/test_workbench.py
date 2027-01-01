@@ -116,6 +116,26 @@ def test_export_and_project_promotion_preserve_old_context(client, tmp_path):
     assert session.trust(project) is None
 
 
+def test_purge_removes_drafts_saved_by_another_client(client, tmp_path):
+    sid, keep = create(client), create(client)
+    drafts = {"freehand.drafts": "unsent", "freehand.draftFiles": [{"name": "note.txt", "data": "YQ=="}],
+              "freehand.draftImages": [{"name": "image.png", "data": "Yg=="}]}
+    changes = {key: {sid: value, keep: value} for key, value in drafts.items()}
+    other = Client(tmp_path / "another")
+    try:
+        assert post(other, "state", changes={**changes, "freehand.sent": '["sent"]'})[0] == 200
+        assert client.request(f"/api/sessions/{sid}/delete", {})[0] == 200
+        assert post(client, "purge", id=sid, confirm="wrong")[0] == 400
+        state = get(other, "state")[1]
+        assert all(json.loads(state[key]) == value for key, value in changes.items())
+        assert post(client, "purge", id=sid, confirm=sid)[0] == 200
+        state = get(other, "state")[1]
+        assert all(json.loads(state[key]) == {keep: value} for key, value in drafts.items())
+        assert json.loads(state["freehand.sent"]) == ["sent"]
+    finally:
+        other.close()
+
+
 def test_empty_and_trashed_sessions_keep_workspace_ownership(client):
     sid = create(client, True)
     cwd = client.hub.controller(sid).cwd

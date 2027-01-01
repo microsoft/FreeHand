@@ -1291,6 +1291,8 @@ export default {
   "This conversation and new ones": "この会話と新しい会話",
   "This conversation's folder is not inside a Git repository, so there are no changes or history to show.":
     "この会話のフォルダーは Git リポジトリ内にないため、表示できる変更や履歴はありません。",
+  "This does not clear the shared history of sent messages (↑).":
+    "すべての会話で共有される送信済みメッセージの履歴（↑）は削除されません。",
   "This document type has no inline preview. Download it or open it with an app instead.":
     "この種類のドキュメントはインラインでプレビューできません。ダウンロードするか、アプリで開いてください。",
   "This file recovery is no longer available.": "このファイル復元操作はもう利用できません。",

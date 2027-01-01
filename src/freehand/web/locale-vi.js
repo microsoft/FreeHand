@@ -1415,6 +1415,8 @@ export default {
   "This conversation and new ones": "Cuộc trò chuyện này và các cuộc trò chuyện mới",
   "This conversation's folder is not inside a Git repository, so there are no changes or history to show.":
     "Thư mục của cuộc trò chuyện này không nằm trong kho Git nên không có thay đổi hay lịch sử để hiển thị.",
+  "This does not clear the shared history of sent messages (↑).":
+    "Thao tác này không xóa lịch sử tin nhắn đã gửi dùng chung cho mọi cuộc trò chuyện (↑).",
   "This document type has no inline preview. Download it or open it with an app instead.":
     "Loại tài liệu này không hỗ trợ xem trước tại chỗ. Hãy tải xuống hoặc mở bằng ứng dụng khác.",
   "This file recovery is no longer available.": "Tùy chọn khôi phục tệp này không còn khả dụng.",
