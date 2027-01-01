@@ -41,8 +41,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Literal
 
-from freehand import (__version__, attachments, connections, export, mcp, modelicons, safepath, session, session_search,
-                      snapshots, ui, usercommands, workbench)
+from freehand import (__version__, attachments, connections, export, mcp, modelicons, office, safepath, session,
+                      session_search, snapshots, ui, usercommands, workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, osutil, providers
@@ -74,7 +74,7 @@ def themed(page: bytes) -> bytes:
 MAX_IDLE_CONTROLLERS = 8      # keep recently viewed histories warm without polling every chat ever opened
 PING_S = 15.0                  # a comment line this often keeps an idle event stream open through proxies and sleeps
 TICKET_TTL_S = 1800.0          # a short-lived, path-scoped ticket for URLs that cannot carry an Authorization header
-TICKET_ROUTES = frozenset({"images", "queued-images", "file", "pdf", "events"})
+TICKET_ROUTES = frozenset({"images", "queued-images", "file", "pdf", "office-media", "events"})
 BODY_MAX = 64_000_000          # a message may carry a few images
 IMAGE_MAX = attachments.OUTPUT_MAX       # prepared attachments and local file previews
 FILES_MAX = 20000              # files looked through for an @ mention
@@ -236,11 +236,17 @@ def linked_file_info(path: Path) -> dict[str, Any]:
             "can_preview": can_open and sys.platform == "darwin" and path.suffix.lower() in PREVIEW_FILES}
 
 
-def file_preview(path: Path) -> dict[str, Any]:
+def file_preview(path: Path, sheet: int | None = None) -> dict[str, Any]:
     """Only data; executable documents are served separately by HTMLPreviews."""
     info = linked_file_info(path)
     image = path.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp"}
-    if path.suffix.lower() in {".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".zip"}:
+    if path.suffix.lower() in office.SUFFIXES:
+        document = office.preview(path, sheet)
+        if document:
+            return {**info, "kind": "office", "document": document}
+        raise ApiError(415, "This document could not be previewed. "
+                       "Download it or open it with an app instead.", file=info)
+    if path.suffix.lower() in {".odt", ".ods", ".odp", ".zip"}:
         raise ApiError(415, "This document type has no inline preview. "
                        "Download it or open it with an app instead.", file=info)
     if path.suffix.lower() == ".pdf":
@@ -1285,6 +1291,17 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(413, "PDF is too large.")
             self.reply(200, body, "application/pdf", {"Content-Disposition": "inline",
                        "Content-Security-Policy": "sandbox; frame-ancestors 'self'"})
+        elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "office-media":
+            file = linked_file(hub.controller(parts[2]), query.get("path", ""))
+            try:
+                if file.suffix.lower() not in office.SUFFIXES:
+                    raise office.Unreadable("not a document")
+                body, kind = office.media(file, query.get("part", ""))
+            except office.Unreadable:
+                raise ApiError(404, "This picture could not be read.") from None
+            # A picture inside a document is as untrusted as the document: it is only ever drawn, never navigated to.
+            self.reply(200, body, kind, {"Content-Security-Policy": "sandbox; default-src 'none'; "
+                                                                    "style-src 'unsafe-inline'"})
         elif parts == ["api", "ping"]:              # desktop heartbeat and build replacement safety
             status = {"build": hub.build, "version": __version__,
                       "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid()}
@@ -1398,7 +1415,8 @@ class Handler(BaseHTTPRequestHandler):
             if parts[3] == "file-info":
                 self.json(linked_file_info(path))
             elif parts[3] == "file-preview":
-                info = file_preview(path)
+                sheet = query.get("sheet", "")
+                info = file_preview(path, int(sheet) if sheet.isdecimal() and len(sheet) < 6 else None)
                 if info["kind"] == "html":
                     info["preview_url"] = hub.html_previews.url(path, hub.controller(parts[2]).file_allowed)
                 self.json(info)

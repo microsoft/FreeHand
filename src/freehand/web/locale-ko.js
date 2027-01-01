@@ -1743,4 +1743,17 @@ export default {
   "Send now": "지금 보내기",
   "Stop the current step and send the waiting messages now": "현재 단계를 중지하고 대기 중인 메시지를 지금 보내기",
   "The model has read it already.": "모델이 이미 메시지를 읽었습니다.",
+  "Previous slide": "이전 슬라이드",
+  "Next slide": "다음 슬라이드",
+  "Hidden slide": "숨겨진 슬라이드",
+  "Formula without a saved result": "저장된 결과가 없는 수식",
+  "No slides to display": "표시할 슬라이드 없음",
+  "Partial preview. Open the file in its app to see everything.": "일부만 미리 봅니다. 전체를 보려면 해당 앱에서 파일을 여세요.",
+  "Chart": "차트",
+  "Diagram": "다이어그램",
+  "Picture": "그림",
+  "Embedded object": "포함된 개체",
+  "Shape": "도형",
+  "This document could not be previewed. Download it or open it with an app instead.":
+    "이 문서를 미리 볼 수 없습니다. 다운로드하거나 앱에서 여세요.",
 };

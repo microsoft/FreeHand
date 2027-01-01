@@ -1249,6 +1249,18 @@
       "此会话的文件夹不在 Git 仓库内，因此没有可显示的改动或历史。",
     "This document type has no inline preview. Download it or open it with an app instead.":
       "暂不支持预览此类文件，可以下载或使用默认应用打开。",
+    "Previous slide": "上一张幻灯片",
+    "Next slide": "下一张幻灯片",
+    "Hidden slide": "隐藏的幻灯片",
+    "Formula without a saved result": "没有保存计算结果的公式",
+    "No slides to display": "没有可显示的幻灯片",
+    "Partial preview. Open the file in its app to see everything.": "仅显示部分内容，用对应的应用打开文件可查看全部。",
+    "Chart": "图表",
+    "Diagram": "图示",
+    "Picture": "图片",
+    "Embedded object": "嵌入对象",
+    "Shape": "形状",
+    "This document could not be previewed. Download it or open it with an app instead.": "无法预览此文档，可以下载或使用默认应用打开。",
     "This file recovery is no longer available.": "这次文件恢复已失效。",
     "This file was added after your last message. Deleting it removes all manual edits too.":
       "此文件是在你发送上一条消息后新增的。删除文件也会丢弃你手动做的所有修改。",

@@ -1,0 +1,161 @@
+/* Word, Excel and PowerPoint previews (office.js). Documents keep their own paper: pages, cells and slides are
+   white with the file's colours in both themes, as in the Office apps; only the chrome around follows the theme. */
+.preview-content > .file-preview.preview-office.of-root { position: relative; display: flex; flex-direction: column;
+  padding: 0; overflow: hidden; }
+.of-root [hidden] { display: none !important; }
+.of-root button { font-family: inherit; }
+.of-partial { flex: none; padding: 6px 12px; border-top: 1px solid var(--hair); background: var(--raised);
+  color: var(--amber); font-size: var(--text-s); text-align: center; }
+.of-zoom { display: inline-flex; flex: none; align-items: center; gap: 2px; color: var(--muted);
+  font-size: var(--text-s); }
+.of-zoom-btn { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit;
+  font-size: 15px; line-height: 1; cursor: pointer; }
+.of-zoom-btn:hover, .of-step:hover:not(:disabled), .of-tab:hover { background: var(--hover); }
+.of-zoom-value { min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
+.of-zoom.of-float { position: absolute; right: 18px; bottom: 14px; z-index: 2; padding: 2px 4px;
+  border: 1px solid var(--hair); border-radius: var(--radius-full); background: var(--raised);
+  box-shadow: var(--shadow); }
+.of-frame { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2pt;
+  box-sizing: border-box; max-width: 100%; min-height: 24pt; overflow: hidden; border: 1px dashed #b4b4b4;
+  background: #f6f6f6; color: #666; font: 9pt/1.2 sans-serif; text-indent: 0; vertical-align: bottom; }
+.of-frame-title { max-width: 90%; overflow: hidden; color: #333; text-overflow: ellipsis; white-space: nowrap; }
+.of-p { margin: 0; white-space: pre-wrap; overflow-wrap: break-word; }
+.of-mark { display: inline-block; text-indent: 0; white-space: pre; }
+.of-tabstop { white-space: pre; tab-size: 36pt; }
+
+/* ---- Word: pages on a desk ---- */
+.of-stage.of-word { flex: 1; min-height: 0; overflow: auto; padding: 12px; background: var(--side); outline: none; }
+.of-page { position: relative; box-sizing: border-box; margin: 0 auto 12px; overflow: hidden; background: #fff;
+  color: #000; font-size: 11pt; line-height: normal; text-align: left;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .08), 0 2px 8px rgba(0, 0, 0, .12); }
+.of-page a { color: #0563c1; }
+.of-header, .of-footer { position: absolute; }
+.of-body { column-gap: 36pt; }
+.of-tabstop.placed { display: inline-block; overflow: hidden; vertical-align: baseline; }
+.of-tabstop.lead { border-bottom: 1px dotted currentColor; }
+.of-tabstop.lead-hyphen { border-bottom-style: dashed; }
+.of-tabstop.lead-underscore, .of-tabstop.lead-heavy { border-bottom-style: solid; }
+.of-table { max-width: 100%; border-collapse: collapse; table-layout: fixed; }
+.of-table td { overflow-wrap: anywhere; vertical-align: top; }
+.of-table td.of-gap { border: 0; }
+.of-box { box-sizing: border-box; max-width: 100%; margin: 6pt 0; padding: 3.6pt 7.2pt; border: .75pt solid #000; }
+.of-img { max-width: 100%; vertical-align: bottom; }
+.of-img-block { display: block; }
+.of-img-block.of-center { margin-inline: auto; }
+.of-img-block.of-right { margin-inline-start: auto; }
+.of-footnotes { margin-top: 12pt; font-size: 10pt; }
+.of-footnotes::before { display: block; width: 33%; margin-bottom: 4pt; border-top: .75pt solid #000; content: ""; }
+.of-footnote { display: flex; gap: 3pt; }
+.of-footnote > .of-p { flex: 1; min-width: 0; }
+
+/* ---- Excel: formula bar, grid, sheet tabs ---- */
+.of-xl { display: flex; flex: 1; flex-direction: column; min-height: 0; background: var(--bg); }
+.of-fx { display: flex; flex: none; align-items: center; height: 28px; border-bottom: 1px solid var(--hair);
+  font-size: var(--text-s); }
+.of-name { flex: none; width: 72px; padding: 0 8px; border-right: 1px solid var(--hair); text-align: center;
+  font-variant-numeric: tabular-nums; }
+.of-fx-mark { flex: none; padding: 0 10px; border-right: 1px solid var(--hair); color: var(--faint);
+  font-family: var(--serif); font-style: italic; }
+.of-formula { flex: 1; min-width: 0; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: pre;
+  user-select: text; }
+.of-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; background: #fff; outline: none; }
+.of-scroll.of-empty { display: flex; align-items: center; justify-content: center; }
+.of-scroll.of-empty .of-frame { width: min(70%, 420px); height: min(60%, 260px); }
+.of-space { position: relative; }
+.of-window { position: sticky; top: 0; left: 0; overflow: hidden; }
+.of-canvas { position: relative; overflow: hidden; color: #000; cursor: cell;
+  font: 11pt/1.25 Carlito, Calibri, "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif; }
+.of-pane { position: absolute; overflow: hidden; }
+.of-pane.cells { background: #fff; }
+.of-pane.head { background: #f3f3f3; }
+.of-layer { position: absolute; top: 0; left: 0; }
+.of-cell { position: absolute; display: flex; align-items: flex-end; box-sizing: border-box; padding: 0 2px;
+  overflow: hidden; border: 1px solid transparent; background-clip: padding-box; white-space: pre; }
+.of-cell.grid { border-right-color: #e1e1e1; border-bottom-color: #e1e1e1; }
+.of-cell.spill { z-index: 1; }
+.of-text { flex: 1; min-width: 0; overflow: hidden; }
+.of-text.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.of-text.rot-up { flex: none; margin: 0 auto; transform: rotate(180deg); writing-mode: vertical-rl; }
+.of-text.rot-down { flex: none; margin: 0 auto; writing-mode: vertical-rl; }
+.of-text.rot-stack { flex: none; margin: 0 auto; text-orientation: upright; writing-mode: vertical-rl; }
+.of-head, .of-corner { position: absolute; display: flex; align-items: center; justify-content: center;
+  box-sizing: border-box; border-right: 1px solid #d0d0d0; border-bottom: 1px solid #d0d0d0; background: #f3f3f3;
+  color: #444; font-size: 12px; cursor: default; user-select: none; }
+.of-corner { top: 0; left: 0; z-index: 2; }
+.of-head.on { background: #d3e6da; color: #0e6b38; font-weight: 600; }
+.of-freeze { position: absolute; z-index: 2; background: #9a9a9a; pointer-events: none; }
+.of-select { position: absolute; z-index: 3; box-sizing: border-box; border: 2px solid #107c41; pointer-events: none; }
+.of-drawing { position: absolute; z-index: 2; }
+.of-frame.of-drawing { display: flex; }
+.of-tabs { display: flex; flex: none; align-items: center; gap: 8px; height: 30px; padding-right: 8px;
+  border-top: 1px solid var(--hair); background: var(--side); }
+.of-tablist { display: flex; flex: 1; align-self: stretch; min-width: 0; padding-left: 8px; overflow-x: auto;
+  scrollbar-width: none; }
+.of-tab { flex: none; max-width: 180px; padding: 0 14px; overflow: hidden; border: 0;
+  border-right: 1px solid var(--hair); background: none; color: var(--muted); font-size: var(--text-s);
+  text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.of-tab.current { background: var(--bg); color: var(--ok); font-weight: 600; box-shadow: inset 0 -2px var(--ok); }
+
+/* ---- PowerPoint: thumbnails, the slide, notes ---- */
+.of-ppt { display: flex; flex: 1; min-height: 0; background: var(--side); outline: none; }
+.of-rail { display: flex; flex: none; flex-direction: column; gap: 8px; width: 176px; padding: 8px 6px 8px 2px;
+  overflow-y: auto; border-right: 1px solid var(--hair); background: var(--bg); box-sizing: border-box; }
+.of-thumb { display: flex; flex: none; align-items: flex-start; gap: 6px; padding: 2px; border: 0; background: none;
+  color: var(--muted); font-size: var(--text-xs); text-align: left; cursor: pointer; }
+.of-thumb-n { flex: none; width: 18px; padding-top: 2px; text-align: right; font-variant-numeric: tabular-nums; }
+.of-thumb-face { display: block; flex: none; overflow: hidden; border-radius: 2px; background: #fff;
+  outline: 1px solid var(--edge); pointer-events: none; }
+.of-thumb.current .of-thumb-face { outline: 2px solid #c43e1c; }
+.of-thumb.current .of-thumb-n { color: #c43e1c; font-weight: 600; }
+.of-thumb.dim .of-thumb-face { opacity: .45; }
+.of-thumb.dim .of-thumb-n { text-decoration: line-through; }
+.of-main { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.of-slide-stage { display: flex; flex: 1; align-items: center; justify-content: center; min-height: 0;
+  overflow: hidden; }
+.of-scaled { position: relative; display: block; flex: none; overflow: hidden; background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .08), 0 2px 10px rgba(0, 0, 0, .14); }
+.of-thumb-face .of-scaled { box-shadow: none; }
+.of-slide { position: absolute; top: 0; left: 0; overflow: hidden; background: #fff; color: #000; font-size: 18pt;
+  line-height: normal; text-align: left; transform-origin: 0 0; }
+.of-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.of-shape { position: absolute; box-sizing: border-box; }
+.of-geom { position: absolute; inset: 0; box-sizing: border-box; width: 100%; height: 100%; overflow: visible; }
+.of-clip { overflow: hidden; }
+.of-clip img { position: absolute; max-width: none; }
+.of-text-box { position: absolute; inset: 0; display: flex; flex-direction: column; box-sizing: border-box; }
+.of-text-box.middle { justify-content: center; }
+.of-text-box.bottom { justify-content: flex-end; }
+.of-text-box.centered { align-items: center; }
+.of-text-box.nowrap .of-p { white-space: pre; }
+.of-text-box.up { transform: rotate(180deg); writing-mode: vertical-rl; }
+.of-text-box.down { writing-mode: vertical-rl; }
+.of-text-box > .of-p { flex: none; }
+.of-grid { width: 100%; height: 100%; border-collapse: collapse; table-layout: fixed; }
+.of-grid td { box-sizing: border-box; padding: 3.6pt 7.2pt; overflow: hidden; vertical-align: top; }
+.of-shape > .of-frame { position: absolute; inset: 0; display: flex; max-width: none; }
+.of-notes { flex: none; max-height: 28%; padding: 8px 16px; overflow: auto; border-top: 1px solid var(--hair);
+  background: var(--bg); color: var(--soft); font-size: var(--text-m); white-space: pre-wrap; user-select: text; }
+.of-notes p { margin: 0 0 4px; }
+.of-bar { display: flex; flex: none; align-items: center; gap: 6px; height: 32px; padding: 0 10px;
+  border-top: 1px solid var(--hair); background: var(--bg); color: var(--muted); font-size: var(--text-s); }
+.of-step { width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-s); background: none;
+  color: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+.of-step:disabled, .of-notes-toggle:disabled { opacity: .4; cursor: default; }
+.of-count { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
+.of-hidden { padding: 1px 8px; border-radius: var(--radius-full); background: var(--fill); }
+.of-notes-toggle { margin-left: auto; padding: 2px 10px; border: 1px solid var(--hair);
+  border-radius: var(--radius-s); background: none; color: inherit; font-size: inherit; cursor: pointer; }
+.of-notes-toggle[aria-pressed="true"] { background: var(--fill-strong); color: var(--ink); }
+.of-ppt.narrow { flex-direction: column-reverse; }
+.of-ppt.narrow .of-rail { flex-direction: row; width: auto; padding: 6px; overflow: auto hidden; border-right: 0;
+  border-top: 1px solid var(--hair); zoom: .5; }
+.of-ppt.narrow .of-thumb { flex-direction: column; align-items: center; gap: 2px; }
+.of-ppt.narrow .of-thumb-n { width: auto; padding: 0; font-size: 20px; }
+.of-chart-box { overflow: hidden; }
+.of-chart-box.of-inline { display: inline-block; vertical-align: bottom; }
+.of-chart-box.of-card { box-sizing: border-box; border: 1px solid #d9d9d9; background: #fff; }
+.of-scroll.of-empty > .of-chart-box { width: min(100%, 960px); aspect-ratio: 8 / 5; }
+.of-chart { display: block; width: 100%; height: 100%; font-family: "Calibri", "Carlito", "Helvetica Neue", Arial,
+  sans-serif; }
+.of-shape > .of-chart-box { position: absolute; inset: 0; }
+.of-text.pending { color: #8a8a8a; font-style: italic; }

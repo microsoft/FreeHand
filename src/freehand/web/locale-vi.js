@@ -1913,4 +1913,18 @@ export default {
   "Send now": "Gửi ngay",
   "Stop the current step and send the waiting messages now": "Dừng bước hiện tại và gửi ngay các tin nhắn đang chờ",
   "The model has read it already.": "Mô hình đã đọc tin nhắn này.",
+  "Previous slide": "Trang chiếu trước",
+  "Next slide": "Trang chiếu tiếp theo",
+  "Hidden slide": "Trang chiếu ẩn",
+  "Formula without a saved result": "Công thức chưa có kết quả được lưu",
+  "No slides to display": "Không có trang chiếu để hiển thị",
+  "Partial preview. Open the file in its app to see everything.":
+    "Chỉ xem trước một phần. Hãy mở tệp bằng ứng dụng tương ứng để xem toàn bộ.",
+  "Chart": "Biểu đồ",
+  "Diagram": "Sơ đồ",
+  "Picture": "Hình ảnh",
+  "Embedded object": "Đối tượng nhúng",
+  "Shape": "Hình dạng",
+  "This document could not be previewed. Download it or open it with an app instead.":
+    "Không thể xem trước tài liệu này. Hãy tải xuống hoặc mở bằng ứng dụng khác.",
 };

@@ -1739,4 +1739,17 @@ export default {
   "Send now": "今すぐ送信",
   "Stop the current step and send the waiting messages now": "現在のステップを停止し、送信待ちのメッセージを今すぐ送信",
   "The model has read it already.": "モデルはすでにこのメッセージを読みました。",
+  "Previous slide": "前のスライド",
+  "Next slide": "次のスライド",
+  "Hidden slide": "非表示スライド",
+  "Formula without a saved result": "計算結果が保存されていない数式",
+  "No slides to display": "表示するスライドはありません",
+  "Partial preview. Open the file in its app to see everything.": "一部のみのプレビューです。すべてを見るには、ファイルを対応するアプリで開いてください。",
+  "Chart": "グラフ",
+  "Diagram": "図表",
+  "Picture": "画像",
+  "Embedded object": "埋め込みオブジェクト",
+  "Shape": "図形",
+  "This document could not be previewed. Download it or open it with an app instead.":
+    "このドキュメントはプレビューできませんでした。ダウンロードするか、アプリで開いてください。",
 };

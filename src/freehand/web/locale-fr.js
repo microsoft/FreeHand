@@ -1990,4 +1990,18 @@ export default {
   "Stop the current step and send the waiting messages now":
     "Arrêter l’étape en cours et envoyer maintenant les messages en attente",
   "The model has read it already.": "Le modèle l’a déjà lu.",
+  "Previous slide": "Diapositive précédente",
+  "Next slide": "Diapositive suivante",
+  "Hidden slide": "Diapositive masquée",
+  "Formula without a saved result": "Formule sans résultat enregistré",
+  "No slides to display": "Aucune diapositive à afficher",
+  "Partial preview. Open the file in its app to see everything.":
+    "Aperçu partiel. Ouvrez le fichier dans son application pour tout voir.",
+  "Chart": "Graphique",
+  "Diagram": "Diagramme",
+  "Picture": "Image",
+  "Embedded object": "Objet incorporé",
+  "Shape": "Forme",
+  "This document could not be previewed. Download it or open it with an app instead.":
+    "Impossible d’afficher un aperçu de ce document. Téléchargez-le ou ouvrez-le avec une application.",
 };

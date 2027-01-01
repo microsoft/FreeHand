@@ -33,6 +33,18 @@ add model tools, change messages, or introduce automatic agent workflows.
   the browser's page/zoom/print controls. The folder icon returns to the file browser.
 - Text/code use escaped source; Markdown can switch between
   **Source** and **Rendered**; PNG, JPEG, GIF and WebP use the existing image endpoint. HTML and SVG never run.
+- Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) open as read-only previews laid out like the document. They are
+  drawn locally from the file: nothing is uploaded, and no macro, script or external link in the file is run or
+  fetched. Word shows pages at the document's paper size with its fonts, colours, lists, tables, pictures, headers,
+  footers and footnotes. Excel shows the grid with column letters, row numbers, cell and number formats, merged
+  cells, frozen panes, a formula bar and sheet tabs; it shows the values saved in the file and never recalculates,
+  and a formula with no saved value is shown as the formula. PowerPoint shows one slide at a time at its own
+  proportions, with a thumbnail rail, speaker notes and a mark on hidden slides; the arrow keys, Page Up, Page Down,
+  Home and End move between slides. Bar, line, area, pie, doughnut and scatter charts are drawn from the numbers
+  saved in the file. It is a preview, not the application: page breaks fall where the browser's fonts put them, and
+  SmartArt, other chart types, animations and EMF/WMF pictures appear as labelled placeholders or not at all. Legacy
+  .doc, .xls and .ppt files have no preview. Very large files are cut off with a notice (20,000 rows by 512 columns
+  per sheet, 30,000 paragraphs, 500 slides, six seconds of reading); open or download the original to see everything.
 - Preview tabs preserve their individual view and scroll position. Arrow keys move between tabs. **Refresh** rereads
   a file after it changes; closing a tab does not delete the file. At most twelve previews are kept in page memory.
 - Text previews accept UTF-8 up to 2 MB; image file previews are limited to 4 MB. Unsupported documents,

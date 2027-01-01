@@ -1935,4 +1935,18 @@ export default {
   "Stop the current step and send the waiting messages now":
     "Зупинити поточний крок і негайно надіслати повідомлення, що очікують",
   "The model has read it already.": "Модель уже прочитала це повідомлення.",
+  "Previous slide": "Попередній слайд",
+  "Next slide": "Наступний слайд",
+  "Hidden slide": "Прихований слайд",
+  "Formula without a saved result": "Формула без збереженого результату",
+  "No slides to display": "Немає слайдів для відображення",
+  "Partial preview. Open the file in its app to see everything.":
+    "Частковий перегляд. Відкрийте файл у його програмі, щоб побачити все.",
+  "Chart": "Діаграма",
+  "Diagram": "Схема",
+  "Picture": "Рисунок",
+  "Embedded object": "Вбудований об’єкт",
+  "Shape": "Фігура",
+  "This document could not be previewed. Download it or open it with an app instead.":
+    "Не вдалося показати перегляд цього документа. Завантажте документ або відкрийте його в програмі.",
 };

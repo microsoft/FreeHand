@@ -27,8 +27,8 @@ CASES = [
     ('budget.csv', 'CSV 表格', 'csv'), ('results.tsv', 'TSV 表格', 'csv'),
     ('example.py', 'Python 代码', 'text'), ('app.js', 'JavaScript 代码', 'text'),
     ('config.json', 'JSON 配置', 'text'), ('run.log', '日志', 'text'), ('notes.txt', '纯文本', 'text'),
-    ('document.docx', 'Word 文档', 'unavailable'), ('workbook.xlsx', 'Excel 工作簿', 'unavailable'),
-    ('slides.pptx', 'PowerPoint 演示文稿', 'unavailable'), ('archive.zip', '压缩包', 'unavailable'),
+    ('document.docx', 'Word 文档', 'office'), ('workbook.xlsx', 'Excel 工作簿', 'office'),
+    ('slides.pptx', 'PowerPoint 演示文稿', 'office'), ('archive.zip', '压缩包', 'unavailable'),
     ('program.bin', '二进制文件', 'unavailable'),
 ]
 
@@ -236,7 +236,8 @@ def test_file_matrix_previews_menus_downloads_copy_and_finder(review, launches, 
         else:
             page.wait_for('activeFile?.path === ' + json.dumps('review/' + name) + ' && !activeFile.loading')
             expected = {'html': '.preview-html', 'markdown': '.preview-markdown h1', 'pdf': '.preview-pdf',
-                        'csv': '.data-table', 'text': '.preview-source code', 'unavailable': '.preview-unavailable'}
+                        'csv': '.data-table', 'text': '.preview-source code', 'office': '.of-stage, .of-xl, .of-ppt',
+                        'unavailable': '.preview-unavailable'}
             page.wait_for(f"Boolean(activeFile.panel.querySelector({json.dumps(expected[kind])}))")
             if kind == 'html':
                 page.wait_for('previewChecks.length === 1')
@@ -251,6 +252,9 @@ def test_file_matrix_previews_menus_downloads_copy_and_finder(review, launches, 
         page.eval("freehandLanguage('zh')")
         if kind == 'html':
             assert page.eval("document.querySelector('.preview-mode').textContent") == '源码'
+        if kind == 'office':
+            inner = page.eval("activeFile.panel.textContent")
+            assert 'file preview review' in inner.lower()
         if kind == 'unavailable':
             assert '下载' in page.eval("document.querySelector('.preview-error').textContent")
         page.eval("freehandLanguage('en')")
@@ -343,3 +347,164 @@ def test_html_source_refresh_tabs_browser_actions_and_mobile(review, launches):
         (Path(os.environ['FREEHAND_UI_SCREENSHOTS']) / '19-html-external-browser.png').write_bytes(
             base64.b64decode(image['data']))
     assert not page.exceptions
+
+
+def test_office_files_look_like_their_documents_and_stay_read_only(review):
+    import office_files
+
+    page, _, folder = review
+    office_files.build(folder)
+    page.eval("$('input').value = 'Keep draft'")
+    panel = "document.querySelector('.file-preview:not([hidden])')"
+
+    def open_file(name, selector):
+        click(page, f'#log .file-open[data-file="review/{name}"]')
+        page.wait_for(f"activeFile?.path === 'review/{name}' && Boolean({panel}.querySelector('{selector}'))")
+
+    def text(selector):
+        return page.eval(f"{panel}.querySelector({json.dumps(selector)})?.textContent")
+
+    def refresh():
+        click(page, '.preview-tools button:first-of-type')     # its label follows the language
+
+    # Word: pages of the document's own size, its styles, and nothing from the file treated as markup
+    open_file('document.docx', '.of-page')
+    heading = f"{panel}.querySelector('.of-page [role=heading][aria-level=\"1\"]')"
+    assert page.eval(heading + '.textContent') == '季度销售回顾'
+    assert page.eval(f"getComputedStyle({heading}.firstElementChild).fontWeight") == '700'
+    ratio = page.eval(f"(r => r.width / r.height)({panel}.querySelector('.of-page').getBoundingClientRect())")
+    assert abs(ratio - 595.3 / 841.9) < 0.01
+    body = page.eval(f"{panel}.querySelector('.of-stage').textContent")
+    assert body.count('BOX TEXT') == 1 and '<b>not markup</b>' in body and 'Page 1' in body
+    assert page.eval(f"{panel}.querySelectorAll('.of-page b, .of-page script, .of-page [onerror]').length") == 0
+    spans = page.eval(f"[...{panel}.querySelectorAll('.of-table td')].slice(0, 2).map(td => [td.rowSpan, td.colSpan])")
+    assert spans == [[2, 1], [1, 2]]
+    page.wait_for(f"{panel}.querySelector('.of-page img.of-img')?.naturalWidth > 0")
+    links = page.eval(f"[...{panel}.querySelectorAll('.of-page a')].map(a => [a.href, a.target, a.rel])")
+    assert links == [['https://example.com/report', '_blank', 'noopener noreferrer']]
+
+    # Excel: the grid, formats and formulas as saved; a cell shows what it holds in the formula bar
+    open_file('workbook.xlsx', '.of-cell')
+
+    def cell(r, c):
+        return f"{panel}.querySelector('.of-cell[data-r=\"{r}\"][data-c=\"{c}\"]')"
+
+    shown = [page.eval(cell(r, c) + '.textContent') for r, c in ((1, 1), (1, 2), (3, 0), (3, 2), (4, 2), (5, 1))]
+    assert shown == ['224,000.00', '12.5%', '12/1/2026', '2026年12月1日', '<img src=x onerror=alert(1)>', '=NOW()']
+    assert page.eval(f"getComputedStyle({cell(0, 0)}).backgroundColor") == 'rgb(31, 78, 120)'
+    assert page.eval(f"{panel}.querySelectorAll('.of-canvas img').length") == 0
+    click(page, '.file-preview:not([hidden]) .of-cell[data-r="5"][data-c="0"]')
+    assert (text('.of-name'), text('.of-formula')) == ('A6', '=SUM(B2:B3)')
+    page.eval(f"{panel}.querySelector('.of-scroll').focus()")
+    key(page, 'ArrowUp')
+    key(page, 'ArrowRight')
+    assert (text('.of-name'), text('.of-formula')) == ('B5', '#DIV/0!')
+    assert page.eval(f"[...{panel}.querySelectorAll('.of-tab')].map(tab => tab.textContent)") == ['Sales',
+                                                                                                    'Summary & chart']
+    click(page, '.file-preview:not([hidden]) .of-tab:nth-child(2)')
+    page.wait_for(f"Boolean({panel}.querySelector('svg.of-chart'))")
+    assert page.eval(f"{cell(0, 0)}.textContent") == 'Summary total'
+    chart = page.eval(f"(svg => [svg.querySelectorAll('rect').length >= 2, svg.textContent.includes('East coast'), "
+                      f"svg.textContent.includes('250,000')])({panel}.querySelector('svg.of-chart'))")
+    assert chart == [True, True, True]
+
+    # PowerPoint: one slide at its own proportions, thumbnails, keys, notes and the hidden mark
+    open_file('slides.pptx', '.of-slide')
+    assert page.eval(f"{panel}.querySelectorAll('.of-thumb').length") == 4 and text('.of-count') == '1 / 4'
+    ratio = page.eval(f"(r => r.width / r.height)({panel}.querySelector('.of-slide-stage .of-scaled')"
+                      ".getBoundingClientRect())")
+    assert abs(ratio - 720 / 405) < 0.01
+    assert 'Quarterly review' in text('.of-slide-stage')
+    page.wait_for(f"{panel}.querySelector('.of-slide-stage img')?.naturalWidth > 0")
+    click(page, '.file-preview:not([hidden]) .of-notes-toggle')
+    assert text('.of-notes') == 'Mention the 18% growth.'
+    click(page, '.file-preview:not([hidden]) .of-step[aria-label="Next slide"]')
+    assert text('.of-count') == '2 / 4' and '下一步' in text('.of-slide-stage')
+    assert 'Inside a group' in text('.of-slide-stage')
+    assert page.eval(f"Boolean({panel}.querySelector('.of-slide table'))")
+    page.eval(f"{panel}.querySelector('.of-ppt').focus()")
+    key(page, 'ArrowRight')
+    assert text('.of-count') == '3 / 4' and page.eval(f"!{panel}.querySelector('.of-hidden').hidden")
+    key(page, 'End')
+    assert text('.of-count') == '4 / 4'
+    assert page.eval(f"{panel}.querySelector('.of-step[aria-label=\"Next slide\"]').disabled")
+    click(page, '.file-preview:not([hidden]) .of-thumb:nth-child(2)')
+    assert text('.of-count') == '2 / 4'
+
+    # each tab keeps its place; the interface is translated and the document is not
+    click(page, '.file-tabs .file-tab:nth-child(2) .tab-name')
+    page.wait_for(f"{panel}.querySelector('.of-tab[aria-selected=true]')?.textContent === 'Summary & chart'")
+    refresh()
+    page.wait_for(f"!activeFile.loading && {panel}.querySelector('.of-tab[aria-selected=true]')?.textContent "
+                  "=== 'Summary & chart'")
+    click(page, '.file-tabs .file-tab:nth-child(3) .tab-name')
+    assert text('.of-count') == '2 / 4'
+    page.eval("freehandLanguage('zh')")
+    page.wait_for(f"{panel}.querySelector('.of-notes-toggle').textContent === '备注'")
+    assert page.eval(f"{panel}.querySelector('.of-step').getAttribute('aria-label')") == '上一张幻灯片'
+    assert 'Inside a group' in text('.of-slide-stage')
+    page.set_viewport(390, 750)
+    page.wait_for(f"{panel}.querySelector('.of-ppt').classList.contains('narrow')")
+    assert page.eval('document.documentElement.scrollWidth <= innerWidth')
+    # a page shrunk to fit still keeps "Introduction ..... 3" on one line
+    click(page, '.file-tabs .file-tab:nth-child(1) .tab-name')
+    page.wait_for(f"Boolean({panel}.querySelector('.of-tabstop.lead.placed'))")
+    assert page.eval(f"(() => {{ const line = {panel}.querySelector('.of-tabstop.lead').closest('.of-p');"
+                     "const words = [...line.querySelectorAll('span:not(.of-tabstop)')]"
+                     ".map((x) => x.getBoundingClientRect());"
+                     "return words.length > 1 && Math.abs(words[0].top - words.at(-1).top) < 2"
+                     " && words.at(-1).right <= line.closest('.of-page').getBoundingClientRect().right; })()")
+    click(page, '.file-tabs .file-tab:nth-child(3) .tab-name')
+
+    # a file that stops being readable says so in the reader's language, and comes back when it is whole again
+    path = folder / 'slides.pptx'
+    original = path.read_bytes()
+    path.write_bytes(original[:len(original) // 2])
+    refresh()
+    page.wait_for(f"{panel}.querySelectorAll('.preview-fallback-actions button').length === 2")
+    assert '无法预览此文档' in text('.preview-error')
+    path.write_bytes(original)
+    refresh()
+    page.wait_for(f"{panel}.querySelector('.of-count')?.textContent === '2 / 4'")
+    page.eval("freehandLanguage('en')")
+    assert page.eval("$('input').value") == 'Keep draft'
+    assert not page.exceptions
+
+
+def test_office_refresh_and_tab_switch_keep_the_page_sheet_and_slide(review):
+    import office_files
+
+    page, _, folder = review
+    office_files.build(folder)
+    office_files.docx(folder / 'long.docx', paragraphs=600)
+    panel = "document.querySelector('.file-preview:not([hidden])')"
+
+    def show(name, ready):
+        page.eval(f"previewFile(view.session, 'review/{name}')")
+        page.wait_for(f"activeFile?.path === 'review/{name}' && {ready}")
+
+    def refresh(root, ready):
+        # the old view is marked so the wait cannot be satisfied by what was on screen before the reload
+        page.eval(f"{panel}.querySelector('{root}').dataset.old = '1'; refreshFile(activeFile)")
+        page.wait_for(f"{panel}.querySelector('{root}') && !{panel}.querySelector('{root}').dataset.old && {ready}")
+
+    place = f"Math.abs({panel}.querySelector('.of-stage').scrollTop - 4000) < 2"
+    show('long.docx', f"{panel}.querySelectorAll('.of-page').length > 3")
+    page.eval(f"{panel}.querySelector('.of-stage').scrollTop = 4000")
+    page.wait_for(place + " && activeFile.office.top > 0")       # the scroll event arrives a frame later
+    refresh('.of-stage', place)
+
+    second = f"{panel}.querySelectorAll('.of-tab')[1]?.getAttribute('aria-selected') === 'true'"
+    show('workbook.xlsx', f"Boolean({panel}.querySelector('.of-tab'))")
+    page.eval(f"{panel}.querySelectorAll('.of-tab')[1].click()")
+    page.wait_for(second)
+    refresh('.of-xl', second)
+
+    third = f"{panel}.querySelector('.of-count')?.textContent === '3 / 4'"
+    show('slides.pptx', f"Boolean({panel}.querySelector('.of-count'))")
+    page.eval(f"{panel}.querySelectorAll('.of-thumb')[2].click()")
+    page.wait_for(third)
+    refresh('.of-ppt', third)
+
+    show('long.docx', place)
+    show('workbook.xlsx', second)

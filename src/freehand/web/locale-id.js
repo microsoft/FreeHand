@@ -1937,4 +1937,18 @@ export default {
   "Stop the current step and send the waiting messages now":
     "Hentikan langkah saat ini dan kirim pesan yang menunggu sekarang",
   "The model has read it already.": "Model sudah membacanya.",
+  "Previous slide": "Slide sebelumnya",
+  "Next slide": "Slide berikutnya",
+  "Hidden slide": "Slide tersembunyi",
+  "Formula without a saved result": "Rumus tanpa hasil tersimpan",
+  "No slides to display": "Tidak ada slide untuk ditampilkan",
+  "Partial preview. Open the file in its app to see everything.":
+    "Pratinjau sebagian. Buka file di aplikasinya untuk melihat semuanya.",
+  "Chart": "Bagan",
+  "Diagram": "Diagram",
+  "Picture": "Gambar",
+  "Embedded object": "Objek tersemat",
+  "Shape": "Bentuk",
+  "This document could not be previewed. Download it or open it with an app instead.":
+    "Dokumen ini tidak dapat dipratinjau. Unduh atau buka dengan aplikasi.",
 };

@@ -1920,4 +1920,18 @@ export default {
   "Send now": "Şimdi gönder",
   "Stop the current step and send the waiting messages now": "Geçerli adımı durdur ve bekleyen mesajları şimdi gönder",
   "The model has read it already.": "Model bunu zaten okudu.",
+  "Previous slide": "Önceki slayt",
+  "Next slide": "Sonraki slayt",
+  "Hidden slide": "Gizli slayt",
+  "Formula without a saved result": "Kaydedilmiş sonucu olmayan formül",
+  "No slides to display": "Görüntülenecek slayt yok",
+  "Partial preview. Open the file in its app to see everything.":
+    "Kısmi önizleme. Tamamını görmek için dosyayı kendi uygulamasında açın.",
+  "Chart": "Grafik",
+  "Diagram": "Diyagram",
+  "Picture": "Resim",
+  "Embedded object": "Gömülü nesne",
+  "Shape": "Şekil",
+  "This document could not be previewed. Download it or open it with an app instead.":
+    "Bu belgenin önizlemesi gösterilemedi. Belgeyi indirin veya bir uygulamayla açın.",
 };
