@@ -851,6 +851,79 @@ def test_a_link_in_a_reply_reads_as_its_words_and_address_not_as_escape_codes():
     assert shown == ["See the docs (https://example.com/docs) now.", "linked words"]
 
 
+def test_wide_markdown_table_keeps_full_link_urls_intact_in_narrow_terminal():
+    url_py = "https://docs.python.org/3/library/index.html"
+    url_rich = "https://rich.readthedocs.io/en/stable/markdown.html"
+    table = (
+        "| Tool | Docs | Notes | Extra |\n"
+        "| --- | --- | --- | --- |\n"
+        f"| Python | [Python docs]({url_py}) | Standard library reference | Core |\n"
+        f"| Rich | [Rich docs]({url_rich}) | Terminal formatting | Also [Python]({url_py}) |\n"
+    )
+    log = tui.ScreenLog()
+    c = Console(file=log, force_terminal=True, width=60)
+    c.print(ui.Md(table))
+    lines = ["".join(t for _, t in log._parse(line)).rstrip() for line in log.lines if line.strip()]
+    joined = "\n".join(lines)
+    assert "https://…" not in joined and "…" not in joined
+    # Each full URL sits intact on its own line so the terminal can open or copy it whole.
+    assert any(url_py in line and "│" not in line for line in lines)
+    assert any(url_rich in line and "│" not in line for line in lines)
+    assert sum(url_py in line for line in lines) == 1
+    assert "Python docs" in joined and "Rich docs" in joined
+
+
+def test_a_table_link_that_is_its_own_address_is_shown_once():
+    url = "https://example.com/a/very/long/path/that%20keeps/going"
+    table = ("| File | Mail | Site | Label |\n| --- | --- | --- | --- |\n"
+             f"| [src/a b.py](src/a%20b.py) | <me@x.org> | <{url}> | [app](app/main.py) |\n\n"
+             "Then [app/main.py](app/main.py) and [docs](https://x.dev).\n")
+    console = Console(width=60)
+    shown = "".join(s.text for s in console.render(ui.Md(table)))
+    lines = [line.rstrip() for line in shown.splitlines() if line.strip()]
+    row = [cell.strip() for cell in lines[3].strip("│").split("│")]
+    assert row == ["src/a b.py", "me@x.org", "[1]", "app [2]"]
+    assert lines[5:] == [f"[1] {url}", "[2] app/main.py", "Then app/main.py and docs (https://x.dev)."]
+
+
+@pytest.mark.parametrize("link, cell, address", [
+    ("[//x.org/long-long-long-long-long](//x.org/long-long-long-long-long)", "[1] next [2]",
+     "//x.org/long-long-long-long-long"),                                  # a web address without its scheme
+    ("[x![y](pic.png)](xy)", "x [1] next [2]", "xy"),                      # the picture is drawn outside the cell
+    ("[x![y](pic.png)](x)", "[1] next [2]", "x"),
+])
+def test_a_table_link_whose_address_its_cell_cannot_show_whole_is_listed(link, cell, address):
+    console = Console(width=42)
+    shown = "".join(s.text for s in console.render(ui.Md(f"| A |\n| --- |\n| {link} [next](https://y.org) |\n")))
+    lines = [line.strip("│ ") for line in shown.splitlines()]
+    assert cell in lines and lines[-2:] == [f"[1] {address}", "[2] https://y.org"]
+
+
+def test_a_table_without_links_still_cuts_a_long_word_to_its_column():
+    console = Console(width=18)
+    table = "| A | B | C |\n| --- | --- | --- |\n| abcdefghijk | two | three |\n"
+    lines = "".join(s.text for s in console.render(ui.Md(table))).splitlines()
+    assert len([line for line in lines if line.strip()]) == 5 and "…" in lines[-2]
+
+
+def test_a_link_in_the_alt_text_of_a_table_picture_is_not_listed():
+    table = ("| A | B |\n| --- | --- |\n"
+             "| ![see [docs](https://x.org)](pic.png) [next](https://y.org) | [![alt](pic.png)](https://z.org) |\n")
+    shown = "".join(s.text for s in Console(width=60).render(ui.Md(table)))
+    lines = [line.rstrip() for line in shown.splitlines()]
+    assert lines[-2:] == ["[1] https://y.org", "[2] https://z.org"]
+
+
+def test_a_link_in_a_table_cell_leaves_the_style_of_the_text_after_it_alone():
+    table = ("| A | B |\n| --- | --- |\n| **start [label](https://x.org) finish** plain | [one](https://y.org) |\n"
+             "| next | row |\n\nbelow\n")
+    console = Console(force_terminal=True, width=70)
+    bold = {word: bool(seg.style and seg.style.bold)
+            for seg in console.render(ui.Md(table)) for word in seg.text.split()}
+    assert {w: bold[w] for w in ("start", "finish", "plain", "next", "row", "below")} == {
+        "start": True, "finish": True, "plain": False, "next": False, "row": False, "below": False}
+
+
 def test_retry_compact_continues_original_turn_from_terminal(tmp_path, monkeypatch):
     from freehand import rewinds
     from freehand.runtime.agent import Agent, ModelError

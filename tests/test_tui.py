@@ -341,6 +341,28 @@ def test_selecting_text_over_a_link_copies_it_and_opens_nothing():
     assert copied == ["the docs"] and opened == []
 
 
+def test_a_link_in_a_table_opens_on_a_click_and_its_address_is_copied_whole():
+    url = "https://docs.python.org/3/library/" + "a-long-page-name-" * 4 + "end.html"
+    log, opened, click = linked(f"| Docs | File |\n| --- | --- |\n| [page]({url}) | [notes](docs/notes.md) |\n")
+    copied = []
+    log.on_copy = copied.append
+    for words in ("page", "[1]", "https://", "end.html"):
+        click(words)
+    assert opened == [url] * 4
+    click("notes")                                                # a file is no web link, in its cell or below
+    click("docs/notes.md")
+    assert len(opened) == 4
+    shown = [log.plain(n) for n in range(len(log.lines))]
+    first = next(n for n, line in enumerate(shown) if line.startswith("https://"))
+    last = next(n for n, line in enumerate(shown) if "end.html" in line)
+    assert last > first                                           # it takes several lines, and is copied as one
+    control = tui.LogControl(log)
+    for kind, x, n in ((MouseEventType.MOUSE_DOWN, 0, first), (MouseEventType.MOUSE_MOVE, 5, last),
+                       (MouseEventType.MOUSE_UP, len(shown[last]) - 1, last)):
+        control.mouse_handler(MouseEvent(Point(x=x, y=n - log.top), kind, MouseButton.LEFT, frozenset()))
+    assert copied == [url]
+
+
 def test_only_a_web_link_the_renderer_made_can_be_opened():
     log, opened, click = linked("[file](app/main.py), [mail](mailto:a@b.c), [script](javascript:alert(1)), "
                                 "[ftp](ftp://x.dev/f), ![pic](https://img.dev/p.png)", width=200)

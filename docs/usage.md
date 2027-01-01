@@ -62,7 +62,8 @@ While the model works, a line above the input names the command that is running 
 input and a footer with the model, context use and cost.
 
 A web link in a reply is shown as its words and its address. Click either to open it in your browser; over ssh or
-without a desktop the address is copied instead. With `/mouse` off, clicks belong to the terminal.
+without a desktop the address is copied instead. In a table a link is its words and a number, and the address is listed
+under that number below the table. With `/mouse` off, clicks belong to the terminal.
 
 | Key | What it does |
 |---|---|

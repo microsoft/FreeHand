@@ -40,6 +40,7 @@ from rich.markdown import (
 )
 from rich.padding import Padding
 from rich.segment import Segment
+from rich.style import Style
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
@@ -424,17 +425,28 @@ class _ListItem(ListItem):
 
 
 class _Table(TableElement):
+    @classmethod
+    def create(cls, markdown: Markdown, token: Any) -> _Table:
+        table = cls()
+        table.links = token.meta["links"]
+        return table
+
     def __rich_console__(self, console: Console, options: Any) -> Any:
         table = Table(box=box.SQUARE, show_lines=True, style="markdown.table.border")
         if self.header is not None and self.header.row is not None:
             for column in self.header.row.cells:
                 heading = column.content.copy()
                 heading.justify = "center"
-                table.add_column(heading)
+                table.add_column(heading, overflow="fold" if self.links else "ellipsis")
         if self.body is not None:
             for row in self.body.rows:
                 table.add_row(*[cell.content for cell in row.cells])
         yield table
+        for n, href in enumerate(self.links, 1):       # whole, and outside the borders: a cell cut them off
+            line = Text(f"[{n}] {href}", style="markdown.link_url", overflow="fold")
+            if tui.web_link(href):
+                line.stylize(Style(link=href))
+            yield line
 
 
 class _Rule(HorizontalRule):
@@ -456,17 +468,23 @@ class Md(Markdown):
         # hyperlinks: rich marks what it prints of a link with the address (OSC 8). The full screen reads that mark to
         # open the link on a click and draws none of it: drawn, it came out as "8;id=…;https://…".
         super().__init__(clean(text), code_theme=code_theme, hyperlinks=True)
+        listed: list[str] | None = None                # inside a table: the addresses shown below it
         for token in self.parsed:
+            if token.type == "table_open":
+                listed = token.meta["links"] = []
+            elif token.type == "table_close":
+                listed = None
             if token.children:
-                token.children = self._links(token.children)
+                token.children = self._links(token.children, listed)
 
     inlines = Markdown.inlines | {"link", "link_url"}
 
     @staticmethod
-    def _links(tokens: list[Any]) -> list[Any]:
+    def _links(tokens: list[Any], listed: list[str] | None = None) -> list[Any]:
         """A link as its words and its address after them, as rich shows one that cannot be followed, and both of
         them a link where the address is a web one. A link whose words are its address ([app/main.py](app/main.py),
-        <https://…>) is that address, once."""
+        <https://…>) is that address, once. In a table the address goes to *listed*, and its number there stands for
+        it; only a file or mail address that is its own words, without a picture, stays in the cell."""
         def styled(name: str, *inside: Any) -> list[Any]:                    # drawn in the style markdown.<name>
             return [Token("same_open", name, 1), *inside, Token("same_close", name, -1)]
 
@@ -483,12 +501,24 @@ class Md(Markdown):
                 continue
             end = next(j for j in range(i, len(tokens)) if tokens[j].type == "link_close")
             href = str(token.attrs.get("href", ""))
-            words = "".join(t.content for t in tokens[i + 1:end])
+            # a picture in a table is drawn outside its cell: its title is not among the words there
+            pictures = [t for t in tokens[i + 1:end] if t.type == "image"] if listed is not None else []
+            words = "".join(t.content for t in tokens[i + 1:end] if t not in pictures)
             same = bool(words) and unquote(href).removeprefix("mailto:") == words
-            label, address = styled("link", *tokens[i + 1:end]), styled("link_url", said(href))
+            number = ""
+            if listed is not None and href and (not same or pictures or "://" in href or href.startswith("//")):
+                if href not in listed:
+                    listed.append(href)
+                number = f"[{listed.index(href) + 1}]"
+            label, address = styled("link", *tokens[i + 1:end]), styled("link_url", said(number or href))
             if tui.web_link(href):                                           # rich's own link: the address rides along
                 label, address = [token, *label, tokens[end]], [token, *address, tokens[end]]
-            out += label if same else [*label, said(" ("), *address, said(")")]
+            if number:
+                # the words of an address that is its own words are left out, but not a picture among them
+                out += pictures if same or not words else [*label, said(" ")]
+                out += address
+            else:
+                out += label if same else [*label, said(" ("), *address, said(")")]
             i = end + 1
         return out
 
