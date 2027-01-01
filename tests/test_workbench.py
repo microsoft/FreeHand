@@ -558,3 +558,29 @@ def test_a_folder_outside_any_repository_is_said_to_be_one_rather_than_a_failure
     assert get(client, "git", sid) == (200, {"repo": False})
     git(client.hub.cwd, "init", "-b", "main")
     assert get(client, "git", sid)[1]["branch"] == "main"
+
+
+@pytest.mark.parametrize("raw_seen", ["", "{broken", "null", "[]", "123"])
+def test_usage_and_tasks_survive_corrupt_or_non_object_seen_state(client, raw_seen):
+    sid = create(client, True)
+    (client.hub.controller(sid).dir / "messages.json").write_text('[{"time": 1, "text": "hello"}]')
+    with workbench_state.connect() as db:
+        db.execute("INSERT OR REPLACE INTO ui (key, value) VALUES (?, ?)", ("freehand.seen", raw_seen))
+    for action in ("usage", "tasks"):
+        status, data = get(client, action)
+        assert status == 200, (action, raw_seen, data)
+        assert any(item["id"] == sid and item["seen"] == 0 for item in data["items"])
+
+
+def test_terminals_reject_malformed_offset_and_resize_dimensions_with_400(client):
+    sid = create(client, True)
+    tid = post(client, "terminal", sid, action="start")[1]["id"]
+    try:
+        assert get(client, "terminals", sid, after="not-an-int")[0] == 400
+        assert get(client, "terminals", sid, after="²")[0] == 400
+        for bad in (None, True, "bad", [30], {"n": 30}):
+            assert post(client, "terminal", sid, action="resize", id=tid, rows=bad, cols=100)[0] == 400
+            assert post(client, "terminal", sid, action="resize", id=tid, rows=30, cols=bad)[0] == 400
+        assert post(client, "terminal", sid, action="resize", id=tid, rows=32, cols=90)[0] == 200
+    finally:
+        post(client, "terminal", sid, action="close", id=tid)
