@@ -14,6 +14,13 @@ const ICONS = {
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
   stop: "M8.5 8.5h7v7h-7z", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",
+  clip: "M19.5 11.5l-7.8 7.8a4.6 4.6 0 0 1-6.5-6.5l8.2-8.2a3.1 3.1 0 0 1 4.4 4.4l-8.2 8.2"
+    + "a1.6 1.6 0 0 1-2.2-2.2l7.4-7.4",
+  bubble: "M5.5 5h13A1.5 1.5 0 0 1 20 6.5v9a1.5 1.5 0 0 1-1.5 1.5H12l-4 3.5V17H5.5"
+    + "A1.5 1.5 0 0 1 4 15.5v-9A1.5 1.5 0 0 1 5.5 5z",
+  book: "M6.5 4H19v16H6.5A1.5 1.5 0 0 1 5 18.5v-13A1.5 1.5 0 0 1 6.5 4z"
+    + "M5 18.5A1.5 1.5 0 0 1 6.5 17H19M9 8h6",
+  plug: "M9 3.5V8M15 3.5V8M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v3.5",
   plus: "M12 5v14M5 12h14", search: "M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM20 20l-4.4-4.4",
   chev: "M9 6l6 6-6 6", down: "M7 10l5 5 5-5", up: "M7 14l5-5 5 5", back: "M15 6l-6 6 6 6",
   external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
@@ -8029,7 +8036,29 @@ input.addEventListener("paste", (event) => {
   }
 });
 input.addEventListener("blur", () => setTimeout(hidePopup, 150));
-$("attach").addEventListener("click", () => $("file").click());
+// What can go with a message, files first, and what can be asked beside it. Typing / still offers every command.
+$("attach").addEventListener("click", () => {
+  const row = (label, glyph, action, hint = "") => {
+    const line = el("span", "overview-row");
+    line.append(icon(glyph), el("span", "menu-label", label));
+    if (hint) line.append(el("span", "overview-hint", hint));
+    return [line, action];
+  };
+  const pop = popMenu($("attach"), [
+    row("Attach images or files", "clip", () => $("file").click()),
+    row("Additional folders…", "folder", () => additionalDirectories("manage")),
+    ...(view.session ? ["-", row("Ask a side question", "bubble", () => openSide(), "/btw")] : []),
+    "-",
+    row("Skills", "book", () => openSettings("skills")),
+    row("MCP servers", "plug", () => openSettings("mcp")),
+  ], "add-menu");
+  if (!pop) return;
+  // over the field, from its left edge: it covers neither what was typed nor the sidebar
+  const box = $("composer").getBoundingClientRect();
+  pop.style.left = `${Math.max(8, Math.min(box.left, innerWidth - pop.offsetWidth - 8))}px`;
+  pop.style.top = `${Math.max(8, box.top - pop.offsetHeight - 6)}px`;
+  pop.style.transformOrigin = "bottom left";
+});
 $("file").addEventListener("change", (event) => { attach([...event.target.files]); event.target.value = ""; });
 // Files dropped anywhere on the window attach to the message (the input lights up while they are over it).
 const carriesFiles = (event) => [...(event.dataTransfer?.types || [])].includes("Files");

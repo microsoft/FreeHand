@@ -113,6 +113,8 @@ add model tools, change messages, or introduce automatic agent workflows.
 
 ## Composer and model picker
 
+- **+** in the composer attaches images or files, and opens the additional folders, a side question, skills and MCP
+  servers. Pasting or dropping files works as before, and `/` still lists every command.
 - In an open conversation, type `/btw QUESTION` to ask about it in the side panel, even during a turn. You can ask
   follow-up questions there. They are not saved, and reloading the page clears them. Each one is a
   [separate model request](usage.md) and may incur additional costs.

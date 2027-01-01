@@ -1957,4 +1957,5 @@ export default {
   "Temporary: not saved, and cleared when the page reloads":
     "Temporaneo: non viene salvato e si cancella ricaricando la pagina",
   "ask a side question without interrupting the model": "fai una domanda a parte senza interrompere il modello",
+  "Add files and more": "Aggiungi file e altro",
 };

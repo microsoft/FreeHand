@@ -1914,4 +1914,5 @@ export default {
   "Temporary: not saved, and cleared when the page reloads":
     "Временно: не сохраняется и исчезает при перезагрузке страницы",
   "ask a side question without interrupting the model": "задать побочный вопрос, не прерывая модель",
+  "Add files and more": "Добавить файлы и другое",
 };

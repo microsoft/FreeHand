@@ -1905,4 +1905,5 @@ export default {
     "Bu konuşmayı bölmeden hakkında soru sorun. Model, daha önce gördüklerine dayanarak yanıt verir.",
   "Temporary: not saved, and cleared when the page reloads": "Geçici: kaydedilmez, sayfa yenilendiğinde silinir",
   "ask a side question without interrupting the model": "modeli bölmeden ara soru sor",
+  "Add files and more": "Dosya ve daha fazlasını ekle",
 };

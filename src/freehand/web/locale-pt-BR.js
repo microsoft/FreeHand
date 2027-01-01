@@ -1921,4 +1921,5 @@ export default {
   "Temporary: not saved, and cleared when the page reloads":
     "Temporário: não é salvo e é apagado ao recarregar a página",
   "ask a side question without interrupting the model": "fazer uma pergunta paralela sem interromper o modelo",
+  "Add files and more": "Adicionar arquivos e mais",
 };

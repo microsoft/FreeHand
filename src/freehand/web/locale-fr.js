@@ -1975,4 +1975,5 @@ export default {
   "Temporary: not saved, and cleared when the page reloads":
     "Temporaire : non enregistré, et effacé au rechargement de la page",
   "ask a side question without interrupting the model": "poser une question annexe sans interrompre le modèle",
+  "Add files and more": "Ajouter des fichiers et plus",
 };

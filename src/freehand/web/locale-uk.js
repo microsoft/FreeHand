@@ -1919,4 +1919,5 @@ export default {
   "Temporary: not saved, and cleared when the page reloads":
     "Тимчасово: не зберігається і зникає після перезавантаження сторінки",
   "ask a side question without interrupting the model": "поставити побічне запитання, не перериваючи модель",
+  "Add files and more": "Додати файли та інше",
 };

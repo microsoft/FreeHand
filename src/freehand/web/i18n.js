@@ -7,6 +7,7 @@
     "The answer was cut off before it finished.": "回答尚未完成就被截断。",
     "The model tried to use a tool instead of answering. Try rephrasing the question.": "模型没有回答，而是试图调用工具。请换个问法再试。",
     "No answer was returned.": "没有返回回答。",
+    "Add files and more": "添加文件和更多",
     "Temporary: not saved, and cleared when the page reloads": "临时对话：不会保存，刷新页面后清空",
     "Ask a side question": "顺便问一下",
     ["Ask about this conversation without interrupting it. The model answers from what it "

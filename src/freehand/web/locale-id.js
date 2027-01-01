@@ -1922,4 +1922,5 @@ export default {
   "Temporary: not saved, and cleared when the page reloads":
     "Sementara: tidak disimpan, dan dihapus saat halaman dimuat ulang",
   "ask a side question without interrupting the model": "ajukan pertanyaan sampingan tanpa menyela model",
+  "Add files and more": "Tambahkan file dan lainnya",
 };

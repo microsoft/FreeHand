@@ -4,6 +4,7 @@ export default {
   "The answer was cut off before it finished.": "回答尚未完成就被截斷。",
   "The model tried to use a tool instead of answering. Try rephrasing the question.": "模型沒有回答，而是試圖使用工具。請換個問法再試。",
   "No answer was returned.": "沒有傳回回答。",
+  "Add files and more": "新增檔案與更多",
   "Temporary: not saved, and cleared when the page reloads": "臨時對話：不會儲存，重新整理頁面後清空",
   "Ask a side question": "順便問一下",
   ["Ask about this conversation without interrupting it. The model answers from what it "

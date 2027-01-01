@@ -1932,4 +1932,5 @@ export default {
     "Pregunta sobre esta conversación sin interrumpirla. El modelo responde a partir de lo que ya ha visto.",
   "Temporary: not saved, and cleared when the page reloads": "Temporal: no se guarda y se borra al recargar la página",
   "ask a side question without interrupting the model": "hacer una pregunta aparte sin interrumpir al modelo",
+  "Add files and more": "Añadir archivos y más",
 };
