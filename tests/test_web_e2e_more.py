@@ -960,7 +960,7 @@ def test_send_now_stops_the_command_and_sends_what_waits_for_the_next_step(tmp_p
     shown = "[...document.querySelectorAll('#outbox .send-now')].filter(b => b.checkVisibility())"
     try:
         send(page, "wait")
-        page.wait_for("Boolean(document.querySelector('[data-kind=tool].running'))")
+        page.wait_for("!view.sending && Boolean(document.querySelector('[data-kind=tool].running'))")
         page.eval("input.value = 'later'; send('queue')")
         page.wait_for("view.waiting.length === 1")
         assert page.eval(f"{shown}.length") == 0                # a separate follow-up waits for its own turn
@@ -993,7 +993,7 @@ def test_send_now_gives_way_to_stop_and_to_a_message_already_read(tmp_path, isol
     httpd, hub = serve(tmp_path, srv.url, page)
     try:
         send(page, "wait")
-        page.wait_for("Boolean(document.querySelector('[data-kind=tool].running'))")
+        page.wait_for("!view.sending && Boolean(document.querySelector('[data-kind=tool].running'))")
         send(page, "look here")
         page.wait_for("Boolean(document.querySelector('#outbox .send-now'))")
         c = hub.controller(page.eval("view.session"))
