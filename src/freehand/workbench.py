@@ -608,16 +608,25 @@ class Workbench:
             file = git_entry(root, data.get("path") or ".")
             path = str(file.relative_to(root))
             staged = data.get("staged") == "1"
-            if data.get("untracked") == "1" and file.is_symlink():
-                patch = "+" + os.readlink(file)
-            elif data.get("untracked") == "1":
-                require(file.exists(), "That path no longer exists.", 404)
-                require(file.is_file() and file.stat().st_size <= 1_000_000,
-                  "This file is too large to show as a diff.")
-                try:
-                    patch = "\n".join("+" + line for line in file.read_text(encoding="utf-8").splitlines())
-                except UnicodeError:
+            if data.get("untracked") == "1":
+                if file.is_symlink():
+                    text = os.readlink(file)
+                else:
+                    require(file.exists(), "That path no longer exists.", 404)
+                    require(file.is_file() and file.stat().st_size <= 1_000_000,
+                            "This file is too large to show as a diff.")
+                    try:
+                        text = file.read_bytes().decode("utf-8")
+                    except UnicodeError:
+                        text = None
+                if text is None or "\0" in text:
                     patch = "Binary file. Open the file preview instead."
+                elif text:
+                    # Git counts only LF. Universal newlines or splitlines() would shift review line numbers.
+                    text = text.replace("\r\n", "\n").removesuffix("\n")
+                    patch = "+" + text.replace("\n", "\n+")
+                else:
+                    patch = ""
             else:
                 patch = read_git(root, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv",
                                  "--no-color", "--ignore-submodules=dirty", *(["--cached"] if staged else []),

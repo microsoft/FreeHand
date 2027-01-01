@@ -453,6 +453,24 @@ def test_late_overview_refresh_does_not_replace_a_turn_diff(page):
     page.eval("api=realApi; view.session=null")
 
 
+def test_diff_layouts_respect_csp_and_scroll_long_split_lines(page):
+    data = diff_fixture()
+    data["patch"] = data["patch"].replace("+new text", "+" + "x" * 200, 1)
+    page.eval("window.violations = []; addEventListener('securitypolicyviolation', "
+              "e => violations.push(e.effectiveDirective)); view.session = 'fixture'; "
+              f"showChanges(null, null, false, {json.dumps(data)})")
+    assert page.eval("document.querySelector('.d-add .d-text').textContent") == "x" * 200
+    page.eval("document.querySelector('[aria-label=\"Side-by-side diff\"]').click()")
+    assert page.eval("""(() => {
+      const body = document.querySelector('.diff:not(.wrap) .d-body.split');
+      const pair = body.querySelector('.d-pair'), text = pair.querySelector('.d-add .d-text');
+      body.scrollLeft = body.scrollWidth;
+      return [getComputedStyle(body).getPropertyValue('--split-width'), body.scrollLeft > 0,
+              pair.clientWidth >= 2 * text.scrollWidth];
+    })()""") == ["210ch", True, True]
+    assert page.eval("violations") == []
+
+
 def test_diff_split_wrap_folds_current_file_and_live_refresh_position(page):
     data = diff_fixture()
     page.eval(f"window.changeData={json.dumps(data)}; window.realApi=api; "

@@ -724,12 +724,13 @@
           patch.tabIndex = 0;
           const detail = el("div", "wb-review");
           const show = async (file, staged) => {
-            const id = ++patchRequest;
+            const id = ++patchRequest, untracked = file.index === "?";
             const diff = await request("git-diff", { path: file.path, staged: staged ? "1" : "0",
-              untracked: file.index === "?" ? "1" : "0" }, sid);
+              untracked: untracked ? "1" : "0" }, sid);
             if (id !== patchRequest || !active(list)) return;
             // coloured as the conversation's diffs are, and opened with the file rather than below the fold
-            patch.innerHTML = diff.patch ? diffHtml(diff.patch) : "";
+            patch.innerHTML = diffHtml(diff.patch, false, untracked ? file.path : "");
+            if (!patch.firstChild) patch.textContent = diff.patch || "No textual difference.";
             patch.onclick = (event) => {
               const num = event.target.closest(".d-num");
               if (!num || Number(num.dataset.line) <= 0) return;
@@ -742,7 +743,6 @@
                 event.target.click();
               }
             };
-            if (!diff.patch) patch.textContent = "No textual difference.";
             if (diff.cut) patch.append(text("Diff truncated"));
             list.querySelectorAll(".wb-row").forEach((r) => r.classList.toggle("on", r.dataset.path === file.path));
             detail.replaceChildren(row(text(staged ? "Staged" : "Working tree"),

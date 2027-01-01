@@ -1015,10 +1015,16 @@ const langOf = (path) => {
   return EXT_LANG[name] || EXT_LANG[name.split(".").pop()] || "";
 };
 
-function diffHtml(patch, split = false) {
+function diffFiles(patch, untrackedPath) {
+  const lines = String(patch).split("\n");
+  // The Git panel gets just the additions for an untracked file. Even a line like "+++ title" is content.
+  if (untrackedPath && lines[0].startsWith("+")) {
+    lines.unshift(`@@ -0,0 +1,${lines.length} @@`);
+    return [{ path: untrackedPath, rows: lines }];
+  }
   const files = [];
   let current = null;
-  for (const line of String(patch).split("\n")) {
+  for (const line of lines) {
     if (line.startsWith("diff --git ")) {
       const name = line.match(/ b\/(.*)$/);
       current = { path: name ? name[1] : line.slice(11), rows: [] };
@@ -1027,6 +1033,10 @@ function diffHtml(patch, split = false) {
       current.rows.push(line);
     }
   }
+  return files;
+}
+
+function diffHtml(patch, split = false, untrackedPath = "") {
   // each line with its number (the new file's, or the old one's for a removed line): a click on the number
   // comments on that line
   const cell = (row, lang) => {
@@ -1037,14 +1047,15 @@ function diffHtml(patch, split = false) {
     if (line.startsWith("Binary files")) return '<div class="d-note">Binary file</div>';
     if (line.startsWith("\\ ")) return `<div class="d-note">${esc(line.slice(2))}</div>`;
     const text = cls === "d-hunk" ? line : line.slice(1);
-    const body = cls === "d-hunk" ? esc(text) : lang ? highlight(text, lang) : esc(text);
+    // HTML parsing would turn a literal carriage return within a Git line into a newline.
+    const body = (lang && cls !== "d-hunk" ? highlight(text, lang) : esc(text)).replace(/\r/g, "&#13;");
     const number = cls === "d-hunk" ? "" : `<span class="d-num" data-line="${num}"`
       + ` title="${fileLabel("Comment on line $1", num)}"`
       + ` role="button" tabindex="-1">${num}</span>`;
     return `<div class="${cls}">${number}<span class="d-sign">${cls === "d-add" ? "+" : cls === "d-del" ? "−" : ""}`
       + `</span><span class="d-text">${body || " "}</span></div>`;
   };
-  return files.map((f) => {
+  return diffFiles(patch, untrackedPath).map((f) => {
     const lang = langOf(f.path);
     while (f.rows.length && f.rows[f.rows.length - 1] === "") f.rows.pop();      // the patch's last newline
     let oldNo = 0, newNo = 0;
@@ -1071,12 +1082,15 @@ function diffHtml(patch, split = false) {
       } else if (line.startsWith(" ")) rows.push(`<div class="d-pair">${cell(row, lang)}${cell(row, lang)}</div>`);
       else rows.push(cell(row, lang));
     }
-    const width = f.rows.reduce((longest, line) => Math.max(longest, [...line.slice(1)]
-      .reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0)), 12) + 10;
+    let bodyAttrs = 'class="d-body"';
+    if (split) {
+      const width = f.rows.reduce((longest, line) => Math.max(longest, [...line.slice(1)]
+        .reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0)), 12) + 10;
+      bodyAttrs = `class="d-body split" data-split-width="${width}"`;
+    }
     // a path that needs two lines breaks after a folder, not in the middle of a name
     const path = esc(f.path).replace(/\//g, "/<wbr>");
     return `<details class="d-file" data-path="${esc(f.path)}" open><summary>${fileIcon(f.path)}<span>${path}</span>`
-      + `</summary><div class="d-body${split ? " split" : ""}" style="--split-width:${width}ch">`
-      + `${rows.join("")}</div></details>`;
+      + `</summary><div ${bodyAttrs}>${rows.join("")}</div></details>`;
   }).join("");
 }

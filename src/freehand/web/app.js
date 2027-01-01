@@ -6814,7 +6814,10 @@ function drawChanges(preserve = true) {
     diff.innerHTML = diffHtml(data.patch, diffPreferences.split);
     diff.querySelectorAll(".d-file").forEach((n) => {
       n.open = !folded.has(n.dataset.path);
-      n.querySelector(".d-body").scrollLeft = horizontal.get(n.dataset.path) || 0;
+      const lines = n.querySelector(".d-body");
+      // CSP blocks a style attribute in the diff markup. Size both columns before restoring the scroll position.
+      if (lines.dataset.splitWidth) lines.style.setProperty("--split-width", `${lines.dataset.splitWidth}ch`);
+      lines.scrollLeft = horizontal.get(n.dataset.path) || 0;
       const tools = el("div", "d-tools");
       if (window.freehandWorkbench) {
         const comment = el("button", "quiet review-feedback", "Comment / feedback");
@@ -6828,7 +6831,7 @@ function drawChanges(preserve = true) {
         tools.append(back);
       }
       n.append(tools);
-      n.querySelector(".d-body").addEventListener("click", (event) => {
+      lines.addEventListener("click", (event) => {
         const num = event.target.closest(".d-num");
         if (!num || !window.freehandWorkbench) return;
         const text = num.parentElement.querySelector(".d-text")?.textContent || "";
