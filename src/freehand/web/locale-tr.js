@@ -1482,6 +1482,8 @@ export default {
     "MCP sunucularının sunduğu araçlar. Model bu araçlara bash üzerinden freehand mcp komutuyla erişir.",
   "Trash": "Çöp kutusu",
   "Trash is empty.": "Çöp kutusu boş.",
+  "Retry compaction and continue": "Sıkıştırmayı tekrar dene ve devam et",
+  "Your messages are saved. Retrying may incur charges.": "Mesajlar kaydedildi. Tekrar denemek ücrete tabi olabilir.",
   "Try again": "Tekrar dene",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Listelemek istediğiniz modelleri etkinleştirin. O zamana kadar model seçicide hizmetin sunduğu "

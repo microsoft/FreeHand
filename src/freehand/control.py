@@ -227,7 +227,7 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
             out.append({"type": k, "at": e.get("ts")})
         elif k == "turn_end":
             out.append({"type": k, "status": e["status"], "summary": e["summary"], "at": e.get("ts"),
-                        "turn": e.get("turn")})
+                        "turn": e.get("turn"), **({"retry_compaction": True} if e.get("retry_compaction") else {})})
         elif k == "changes":
             out.append({"type": "changes", "files": e["files"], "commit": e.get("commit"), "to": e.get("to")})
         elif k in ("bash", "apply_patch", "view_image", "request_user_input"):
@@ -1213,6 +1213,7 @@ class Controller:
         elapsed_s = round(time.time() - t0, 1)
         self.emit({"type": "turn_end", "status": status, "turn": self.agent.meta["turn"],
                    "summary": summary if status != "replied" else "",
+                   "retry_compaction": status == "context_full" and self.agent.can_resume(self.agent.meta["turn"]),
                    "elapsed_s": elapsed_s, "snapshot_warning": self.snaps.disabled if gate.expired else None})
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": elapsed_s}, cwd=self.cwd, blocking=False)

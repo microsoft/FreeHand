@@ -681,6 +681,10 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .receipt .again { flex: none; margin: -2px 0 -2px 4px; padding: 1px 9px; border: 1px solid var(--hair);
                   border-radius: var(--radius-s); background: none; font: inherit; color: var(--soft); cursor: pointer;
                     }
+.receipt.err.compact-retry { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+.receipt.compact-retry .hint { grid-column: 2; color: var(--muted); }
+.receipt.compact-retry .again { grid-column: 2; justify-self: start; max-width: 100%; margin: 0;
+                                white-space: normal; overflow-wrap: anywhere; }
 .receipt .again:hover { background: var(--hover); color: var(--ink); }
 .note.warn { color: var(--amber); white-space: pre-wrap; }
 .note .link { border: 0; background: none; padding: 0; font: inherit; color: var(--muted); cursor: pointer;

@@ -1487,6 +1487,8 @@ export default {
     "Инструменты MCP-серверов. Модель обращается к ним из bash с помощью команды freehand mcp.",
   "Trash": "Корзина",
   "Trash is empty.": "Корзина пуста.",
+  "Retry compaction and continue": "Повторить сжатие и продолжить",
+  "Your messages are saved. Retrying may incur charges.": "Сообщения сохранены. Повторная попытка может быть платной.",
   "Try again": "Повторить",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Включите модели, которые нужно показывать в списке. До этого в меню выбора будут видны все "

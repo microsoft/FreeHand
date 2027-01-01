@@ -1533,6 +1533,8 @@ export default {
     "Outils fournis par les serveurs MCP. Le modèle y accède depuis bash avec freehand mcp.",
   "Trash": "Corbeille",
   "Trash is empty.": "La corbeille est vide.",
+  "Retry compaction and continue": "Réessayer de résumer et continuer",
+  "Your messages are saved. Retrying may incur charges.": "Messages enregistrés. Un nouvel essai peut être facturé.",
   "Try again": "Réessayer",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Activez les modèles à afficher. D’ici là, le sélecteur affiche tous les modèles proposés par le service.",

@@ -1472,6 +1472,8 @@ export default {
     "Công cụ từ các máy chủ MCP. Mô hình truy cập các công cụ này từ bash bằng freehand mcp.",
   "Trash": "Thùng rác",
   "Trash is empty.": "Thùng rác trống.",
+  "Retry compaction and continue": "Thử nén lại và tiếp tục",
+  "Your messages are saved. Retrying may incur charges.": "Đã lưu tin nhắn. Bạn có thể mất phí khi thử lại.",
   "Try again": "Thử lại",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Bật các mô hình bạn muốn đưa vào danh sách. Trước đó, bộ chọn sẽ hiển thị mọi mô hình mà dịch "

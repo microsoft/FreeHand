@@ -1300,6 +1300,8 @@ export default {
     "來自 MCP 伺服器的工具。模型透過 bash 中的 freehand mcp 使用它們。",
   "Trash": "垃圾桶",
   "Trash is empty.": "廢紙簍為空。",
+  "Retry compaction and continue": "重試壓縮並繼續",
+  "Your messages are saved. Retrying may incur charges.": "訊息已儲存。重試可能產生費用。",
   "Try again": "重試",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "開啟要列出的模型。在此之前選擇器仍顯示服務提供的全部模型。",

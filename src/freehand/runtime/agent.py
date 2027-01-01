@@ -1601,6 +1601,7 @@ class Agent:
         self.observe(kind, **fields)
 
     def compact_context(self, *, force: bool = False) -> bool:
+        self._summary_failed = False
         opts = _compaction.settings(self.cfg)
         before = _compaction.context_tokens(self)
         # Off, compaction is still a last resort at the window's edge: a turn that overflows is lost anyway, and a
@@ -1656,12 +1657,17 @@ class Agent:
                 self.account(resp)
                 self.meta["last_context_tokens"], self.context_est = last_context, context_est
                 _, calls, reply = self.provider.digest(resp, False)
-                if (resp.get("status") != "completed" or calls or not reply.strip()
-                        or resp.get("refusal") or resp.get("stop_reason") == "refusal"
+                if (resp.get("refusal") or resp.get("stop_reason") == "refusal"
                         or any(p.get("type") == "refusal" for item in resp.get("output") or []
                                if isinstance(item, dict) for p in item.get("content") or []
                                if isinstance(p, dict))):
-                    raise ValueError("the summary was empty, incomplete, refused, or contained tool calls")
+                    raise ValueError("the model declined to summarize the conversation")
+                if calls:
+                    raise ValueError("the model requested a tool while summarizing; no tool was run")
+                if resp.get("status") != "completed":
+                    raise ValueError("the model stopped before finishing the summary")
+                if not reply.strip():
+                    raise ValueError("the model returned an empty summary")
                 parts.append(("## Current Task (Early Messages)\n" if split else "") + reply.strip())
             summary = "\n\n".join(parts)
         except Cancelled:
@@ -1669,6 +1675,7 @@ class Agent:
         except (ModelError, _auth.NeedLogin, ValueError, OSError) as exc:
             # Keep the error out of model context; the person's original history remains authoritative.
             error = self.failure_text(exc) if isinstance(exc, ModelError) else str(exc)
+            self._summary_failed = True
             self.compaction_event("compaction_failed", error=error)
             return False
         finally:
@@ -1689,6 +1696,7 @@ class Agent:
             if deadline and deadline not in kept:
                 replacement.insert(1, deadline)
         if not summary or _compaction.estimate(replacement) >= _compaction.estimate(original):
+            self._summary_failed = True
             self.compaction_event("compaction_failed", error="the summary would not reduce the context")
             return False
         # A concurrent transcript edit must win over the summary of the old version.
@@ -2003,7 +2011,9 @@ class Agent:
                 self.save_meta()
 
     def can_resume(self, turn: int) -> bool:
-        return bool(self.items) and self.meta.get("status") == "error" and self.meta["turn"] == turn
+        status = self.meta.get("status")
+        return bool(self.items) and self.meta["turn"] == turn and (
+            status == "error" or (status == "context_full" and self.meta.get("retry_compaction") is True))
 
     def submit(self, text: str | Resume, images: list[dict[str, Any]] | None = None, clear_cancel: bool = True,
                on_cancel: Callable[[], None] | None = None, *, interactive: bool = True) -> tuple[str, str]:
@@ -2029,6 +2039,8 @@ class Agent:
                 else:
                     self._append_user(text, images)
                     self.journal("user", text=text, images=len(images or []))
+                retry_summary = isinstance(text, Resume) and self.meta.get("status") == "context_full"
+                self.meta.pop("retry_compaction", None)
                 self.meta["status"] = "running"
                 self.save_transcript()
                 if self.edited_pending:
@@ -2036,7 +2048,10 @@ class Agent:
                 started = True
                 checkpoint = self.headless_checkpoint if not interactive and isinstance(text, str) else None
                 with checkpoint(text, before) if checkpoint else contextlib.nullcontext():
-                    status, summary = self.run_turn(interactive=interactive)
+                    if retry_summary:
+                        status, summary = self.run_turn(interactive=interactive, retry_summary=True)
+                    else:
+                        status, summary = self.run_turn(interactive=interactive)
                 if status == "done":  # A headless follow-up still replies within a resumable session.
                     status = "replied"
             except (Cancelled, KeyboardInterrupt):
@@ -2051,7 +2066,11 @@ class Agent:
                 status, summary = "error", f"The turn failed unexpectedly ({type(exc).__name__})."
             self.meta["status"] = "idle" if status in ("replied", "done") else status
             self.meta["finish_summary"] = None if status in ("replied", "done") else summary
-            if status == "error":
+            if status == "context_full":
+                if self._summary_failed:
+                    self.meta["retry_compaction"] = True
+                self.journal("turn_end", status=status, summary=summary, retry_compaction=self._summary_failed)
+            elif status == "error":
                 self.journal("turn_end", status=status, summary=summary)
             self.save_meta()
             return status, summary
@@ -2074,7 +2093,7 @@ class Agent:
         return "context_full", (f"the context no longer fits the model's window{window} tokens "
                                 f"(last request: {tokens:,} tokens before this turn)")
 
-    def run_turn(self, interactive: bool = False) -> tuple[str, str]:
+    def run_turn(self, interactive: bool = False, *, retry_summary: bool = False) -> tuple[str, str]:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
         condition is reached."""
@@ -2086,6 +2105,7 @@ class Agent:
         persistent = self.cfg.get("reasoning_effort") == "persistent"
         deadline = latest_deadline(self.items) if persistent and not interactive else None
         # Keep session-wide turn numbers while giving each run its own loop budget.
+        self._summary_failed = False
         start_turn = self.meta["turn"]
         empty_replies = 0
         progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
@@ -2122,7 +2142,13 @@ class Agent:
             if rollback is None:
                 # The last accepted file can predate queued input or an unverified edit. Compaction replaces the list.
                 before = self.items, self.edited_pending
-                if self.compact_context():
+                if retry_summary:
+                    # A manual retry must not resend a known oversized request if the summary fails again.
+                    retry_summary = False
+                    if not self.compact_context(force=True):
+                        return self._context_full()
+                    rollback = before
+                elif self.compact_context():
                     rollback = before
             if reason := self._budget_stop():
                 return "stopped_max_cost", reason

@@ -1501,6 +1501,8 @@ export default {
     "Herramientas de servidores MCP. El modelo accede a ellas desde bash con freehand mcp.",
   "Trash": "Papelera",
   "Trash is empty.": "La papelera está vacía.",
+  "Retry compaction and continue": "Reintentar la compresión y continuar",
+  "Your messages are saved. Retrying may incur charges.": "Mensajes guardados. Reintentar puede generar cargos.",
   "Try again": "Reintentar",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Activa los modelos que quieras mostrar. Hasta entonces, el selector mostrará todos los que "

@@ -1517,6 +1517,9 @@ export default {
     "Tools von MCP-Servern. Das Modell greift aus bash mit freehand mcp darauf zu.",
   "Trash": "Papierkorb",
   "Trash is empty.": "Der Papierkorb ist leer.",
+  "Retry compaction and continue": "Erneut zusammenfassen und fortfahren",
+  "Your messages are saved. Retrying may incur charges.":
+    "Nachrichten gespeichert. Ein neuer Versuch kann Kosten verursachen.",
   "Try again": "Erneut versuchen",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Aktiviere die Modelle, die aufgelistet werden sollen. Bis dahin zeigt die Modellauswahl alle "

@@ -1339,6 +1339,8 @@ export default {
     "MCP 서버에서 제공하는 도구입니다. 모델은 bash에서 freehand mcp로 이 도구에 접근합니다.",
   "Trash": "휴지통",
   "Trash is empty.": "휴지통이 비어 있습니다.",
+  "Retry compaction and continue": "압축 재시도 후 계속",
+  "Your messages are saved. Retrying may incur charges.": "메시지가 저장되었습니다. 재시도 시 비용이 발생할 수 있습니다.",
   "Try again": "다시 시도",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "목록에 표시할 모델을 켜세요. 모델을 켜기 전까지는 선택 목록에 서비스가 제공하는 모든 모델이 표시됩니다.",

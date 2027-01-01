@@ -1490,6 +1490,8 @@ export default {
     "Інструменти із серверів MCP. Модель отримує до них доступ із bash за допомогою freehand mcp.",
   "Trash": "Кошик",
   "Trash is empty.": "Кошик порожній.",
+  "Retry compaction and continue": "Повторити стиснення й продовжити",
+  "Your messages are saved. Retrying may incur charges.": "Повідомлення збережено. Повторна спроба може бути платною.",
   "Try again": "Спробувати знову",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Увімкніть моделі, які потрібно відображати у списку. Доти у списку вибору будуть усі моделі, "

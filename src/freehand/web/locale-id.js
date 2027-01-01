@@ -1488,6 +1488,8 @@ export default {
     "Alat dari server MCP. Model mengaksesnya dari bash dengan freehand mcp.",
   "Trash": "Sampah",
   "Trash is empty.": "Sampah kosong.",
+  "Retry compaction and continue": "Coba kompresi lagi dan lanjutkan",
+  "Your messages are saved. Retrying may incur charges.": "Pesan tersimpan. Mencoba lagi mungkin dikenai biaya.",
   "Try again": "Coba lagi",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Aktifkan model yang ingin ditampilkan dalam daftar. Sebelum itu, pemilih model akan "

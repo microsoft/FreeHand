@@ -97,6 +97,7 @@ sharing.
 | `/theme auto` | follow terminal appearance where supported; run again to recheck the background |
 | `/resume` keys | Ctrl-A every folder's sessions, Ctrl-R rename, Ctrl-D delete (to `~/.freehand/trash`) |
 | `/init`, `/review` | ask the model to write an AGENTS.md for this repository, or to review the uncommitted changes |
+| `/retry-compact` | after a failed summary, retry compaction and continue the saved request (may incur charges) |
 | `/context` | open the model's editable transcript in `$EDITOR` |
 | `/skills` | the skills this folder's sessions are told about |
 | `/add-dir` | add a folder to this project's `@` file completion (optional path argument) |
@@ -328,6 +329,11 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
 
 Keys: `⌘N` / `Ctrl+N` new session, `⌘K` search sessions, `⌘B` the sidebar, `⌘/` every key, `⌘,` settings, `F2`
 rename.
+
+If a full context stops a request because the summary failed, choose **Retry compaction and continue** (terminal:
+`/retry-compact`). This retries summarization in the same conversation without adding your message again. It can
+incur additional model usage. If the summary fails again, the original history stays intact and the turn stops.
+This option is not offered when there is no older history to summarize, such as a single oversized message.
 
 Not there: editing the transcript by hand (`/context` in the terminal opens it in your editor).
 

@@ -1518,6 +1518,8 @@ export default {
     "Strumenti dei server MCP. Il modello vi accede da bash con freehand mcp.",
   "Trash": "Cestino",
   "Trash is empty.": "Il cestino è vuoto.",
+  "Retry compaction and continue": "Riprova la compressione e continua",
+  "Your messages are saved. Retrying may incur charges.": "Messaggi salvati. Il nuovo tentativo può comportare costi.",
   "Try again": "Riprova",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Attiva i modelli da mostrare nell’elenco. Fino ad allora, il selettore mostra tutti i modelli "

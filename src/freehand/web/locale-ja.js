@@ -1337,6 +1337,8 @@ export default {
     "MCP サーバーが提供するツールです。モデルは bash から freehand mcp を使ってアクセスします。",
   "Trash": "ゴミ箱",
   "Trash is empty.": "ゴミ箱は空です。",
+  "Retry compaction and continue": "圧縮を再試行して続行",
+  "Your messages are saved. Retrying may incur charges.": "メッセージは保存済みです。再試行には料金が発生する場合があります。",
   "Try again": "再試行",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "一覧に表示するモデルをオンにしてください。それまでは、モデル選択欄にサービスが提供するすべてのモデルが表示されます。",

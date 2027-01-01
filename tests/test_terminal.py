@@ -789,3 +789,35 @@ def test_a_link_in_a_reply_reads_as_its_words_and_address_not_as_escape_codes():
     c.print("[link=https://x.example]linked[/link] words")                 # a hyperlink from anywhere else
     shown = ["".join(t for _, t in log._parse(line)).rstrip() for line in log.lines if line.strip()]
     assert shown == ["See the docs (https://example.com/docs) now.", "linked words"]
+
+
+def test_retry_compact_continues_original_turn_from_terminal(tmp_path, monkeypatch):
+    from freehand.runtime.agent import Agent, ModelError
+
+    calls = []
+
+    def answer(agent):
+        calls.append(agent._compacting)
+        if len(calls) == 2:
+            raise ModelError(400, "prompt is too long")
+        outputs = [[say("Previous notes. " * 1000)], [], [], [say("Notes")], [say("Recovered")]]
+        return {"status": "completed", "output": outputs[len(calls) - 1]}
+
+    monkeypatch.setattr(Agent, "call_model", answer)
+    session.save_setting("api_base", "http://127.0.0.1:1")
+    session.save_setting("compaction", {"keep_recent_tokens": 400, "enabled": False})
+    drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+    try:
+        drv.turn("Read my notes")
+        drv.turn("Summarize the result")
+        assert calls == [False, False, True], drv.out[-500:]
+        assert "/retry-compact" in drv.out
+        drv.turn("/retry-compact")
+        assert calls == [False, False, True, True, False]
+        assert drv.app.agent.meta["status"] == "idle"
+        assert len(drv.app.messages()) == 2
+        drv.send("/retry-compact\r")
+        said(drv, "No failed summary to retry")
+        assert len(calls) == 5
+    finally:
+        drv.quit()

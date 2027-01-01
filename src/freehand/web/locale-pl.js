@@ -1494,6 +1494,9 @@ export default {
     "Narzędzia z serwerów MCP. Model uzyskuje do nich dostęp z powłoki bash za pomocą polecenia freehand mcp.",
   "Trash": "Koszyk",
   "Trash is empty.": "Kosz jest pusty.",
+  "Retry compaction and continue": "Ponów kompresję i kontynuuj",
+  "Your messages are saved. Retrying may incur charges.":
+    "Wiadomości zapisane. Ponowienie może wiązać się z opłatami.",
   "Try again": "Spróbuj ponownie",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Włącz modele, które mają się znaleźć na liście. Do tego czasu na liście wyboru będą widoczne "

@@ -47,7 +47,7 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, btw, cli, connections, export, hooks, inputs, meter, questions,
                       session, style, tui, updates, usercommands)
 from freehand.runtime import auth, osutil, providers
-from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
+from freehand.runtime.agent import (PRICING, Agent, Cancelled, Resume, SessionBusy, base_model, catalog_pricing,
                                     image_part, plan_signs)
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
@@ -61,6 +61,7 @@ COMMAND_GROUPS = [
         "/btw": "ask a side question without interrupting the model",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
+        "/retry-compact": "retry a failed summary and continue the same request (may incur charges)",
         "/context": "open the model's editable transcript in $EDITOR",
         "/thinking": "show the model's reasoning summaries (full) or leave them out",
         "/export": "save this session as a web page (or Markdown: /export notes.md)",
@@ -2192,7 +2193,7 @@ class Interactive:
             self.renderer.user(text)
             self.start_turn(text)
 
-    def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> None:
+    def start_turn(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None) -> None:
         self.agent.reset_cancel()
         self.busy, self.stopping, self.quit_requested = True, False, False
         self.turns_started += 1
@@ -2208,7 +2209,7 @@ class Interactive:
         def work() -> None:
             finished = False
             try:
-                message: str | None = text
+                message: str | Resume | None = text
                 attached = images or []
                 while message:
                     if not self.send(message, attached):
@@ -2296,13 +2297,16 @@ class Interactive:
             app.invalidate()
         tui.redraw_questions()                    # a picker open over the log draws it too, as it grows
 
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None) -> bool:
+    def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None) -> bool:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         session.apply_conversation_settings(self.agent)
-        asked, at, sent = text, len(self.agent.items), time.time()
+        asked = text if isinstance(text, str) else "Retry compaction"
+        at, sent = len(self.agent.items), time.time()
 
         def record(commit: str | None) -> None:
+            if isinstance(text, Resume):
+                return
             with self.snap_lock:
                 self.save_messages(self.messages()
                                    + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
@@ -2315,7 +2319,7 @@ class Interactive:
         for _, data in images or []:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
-        if self.fresh:
+        if self.fresh and isinstance(text, str):
             text = session.context_block(self.cwd, project=self.trusted()) + text
             self.fresh = False
         t0 = time.time()
@@ -2376,9 +2380,10 @@ class Interactive:
                                       "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
         self.status_cmd.trigger()
         if status == "context_full":
-            self.renderer.close_turn(Text(f"The conversation no longer fits: {summary}. /context opens the transcript so "
-                                          "you can cut it down (the model's own edits work the same way), /new starts a "
-                                          "fresh session, /model can switch to a model with a larger window.", style="err"))
+            hint = ("Use /retry-compact to retry summarizing and continue here without resending your message. "
+                    "This may incur charges." if self.agent.meta.get("retry_compaction") else
+                    "This request still needs more space. Try a smaller attachment or a shorter selection.")
+            self.renderer.close_turn(Text(f"{summary}. {hint}", style="err"))
         elif status not in ("replied", "done"):
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
@@ -2941,6 +2946,12 @@ class Interactive:
             self.fork()
         elif cmd == "/status":
             self.status()
+        elif cmd == "/retry-compact":
+            turn = self.agent.meta["turn"]
+            if self.busy or arg or self.agent.meta.get("status") != "context_full" or not self.agent.can_resume(turn):
+                self.say("No failed summary to retry. Use /retry-compact without arguments after a failed summary.")
+            else:
+                self.start_turn(Resume(turn))
         elif cmd == "/context":
             editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or (
                 "notepad" if sys.platform == "win32" else "vi")

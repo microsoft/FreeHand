@@ -365,6 +365,8 @@ def test_split_and_rolling_summary(tmp_path, capped):
 @pytest.mark.parametrize("bad", ["empty", "incomplete", "refusal", "tool", "large", "error", "cancel"])
 def test_failed_summary_keeps_original_context_and_settings(tmp_path, bad):
     a, mod = agent(tmp_path)
+    events = []
+    a.observer = lambda kind, data: events.append((kind, data))
     original = copy.deepcopy(a.items)
     original_cfg, original_prompt = a.cfg, a.prompt
     a.meta["last_context_tokens"] = 5000
@@ -385,6 +387,11 @@ def test_failed_summary_keeps_original_context_and_settings(tmp_path, bad):
             a.compact_context()
     else:
         assert not a.compact_context()
+    reason = {"empty": "empty summary", "incomplete": "before finishing", "refusal": "declined",
+              "tool": "no tool was run"}.get(bad)
+    if reason:
+        errors = [data["error"] for kind, data in events if kind == "compaction_failed"]
+        assert len(errors) == 1 and reason in errors[0]
     assert a.items == original and transcript(a.h) == original
     assert a.cfg is original_cfg and a.prompt == original_prompt
     assert a.meta["last_context_tokens"] == 5000
@@ -713,3 +720,40 @@ def test_context_stop_recovers_from_the_accepted_input(tmp_path, last):
         assert transcript(a.h) == expected
         resumed = mod.Agent(a.h)
         assert resumed.start() and resumed.items == expected and not resumed.edited_pending
+
+
+@pytest.mark.parametrize('succeeds', [True, False])
+def test_retry_compaction_after_restart_does_not_resend_or_repeat_failed_summary(tmp_path, succeeds):
+    a, mod = agent(tmp_path, compaction={'threshold_tokens': 500000})
+    calls = []
+
+    def respond():
+        calls.append(a._compacting)
+        if len(calls) == 1:
+            raise mod.ModelError(400, 'prompt is too long')
+        if a._compacting and (len(calls) == 2 or not succeeds):
+            return {'status': 'completed', 'output': []}
+        return {'status': 'completed', 'output': [say('checkpoint' if a._compacting else 'finished')]}
+
+    a.call_model = respond
+    assert a.submit('original question')[0] == 'context_full'
+    assert calls == [False, True]
+    original = copy.deepcopy(a.items)
+    retry = mod.Resume(a.meta['turn'])
+    a = mod.Agent(a.h)
+    a.start()
+    a.call_model = respond
+    assert a.can_resume(retry.turn)
+    status, _ = a.submit(retry)
+    if succeeds:
+        assert status == 'replied' and calls == [False, True, True, False]
+        assert sum('original question' in str(item) for item in a.items) == 1
+    else:
+        assert status == 'context_full' and calls == [False, True, True]
+        assert a.items == original == transcript(a.h)
+        assert a.can_resume(a.meta['turn'])
+    with pytest.raises(ValueError, match='no longer current'):
+        a.submit(retry)
+    records = [json.loads(line) for line in (a.log_dir / 'journal.jsonl').read_text().splitlines()]
+    assert len([r for r in records if r['kind'] == 'user']) == 1
+    assert sum(r['kind'] == 'turn_end' and r['status'] == 'context_full' for r in records) == (1 if succeeds else 2)

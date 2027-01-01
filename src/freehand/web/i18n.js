@@ -1282,6 +1282,8 @@
       "来自 MCP 服务器的工具。模型通过 bash 中的 freehand mcp 使用它们。",
     "Trash": "废纸篓",
     "Trash is empty.": "废纸篓为空。",
+    "Retry compaction and continue": "重试压缩并继续",
+    "Your messages are saved. Retrying may incur charges.": "消息已保存。重试可能产生费用。",
     "Try again": "重试",
     "Turn on the models to list. Until then the picker shows everything the service offers.":
       "打开要列出的模型。在此之前选择器仍显示服务提供的全部模型。",

@@ -247,3 +247,72 @@ def test_a_retry_is_tinted_and_marked_as_a_notice_is_and_has_no_bar_down_its_sid
     })()""")
     assert look["bar"] == "0px" and look["fill"] != look["page"] and look["round"] >= 8, look
     assert look["mark"] and look["first"] == "mark" and look["words"] == look["ink"], look
+
+
+def test_retry_compaction_is_explicit_and_survives_a_failed_click(page):
+    page.set_viewport(320, 680)
+    event = {"type": "turn_end", "status": "context_full", "turn": 19, "summary": "Context full"}
+    history = [{"type": "user", "n": 0, "text": "Check this"}, event]
+    timeline.draw(page, history)
+    assert not page.eval("Boolean(log.querySelector('.again'))")
+    event["retry_compaction"] = True
+    timeline.draw(page, history)
+    page.eval("freehandLanguage('zh')")
+    button = "log.querySelector('.again')"
+    page.wait_for(f"{button}?.textContent === '重试压缩并继续'")
+    assert page.eval("log.innerText.includes('重试可能产生费用')")
+    assert page.eval(f"{button}.getBoundingClientRect().right <= innerWidth")
+    page.eval("window.attempts = []; api = (url, body) => new Promise((_, reject) => {"
+              "attempts.push(body); window.rejectResume = reject; }); "
+              f"{button}.click(); {button}.click()")
+    assert page.eval("attempts") == [{"turn": 19}]
+    page.eval("rejectResume(new Error('Offline'))")
+    page.wait_for(f"!{button}.disabled && {button}.textContent === '重试压缩并继续'")
+    show(page, {"type": "turn_resume"})
+    assert not page.eval("Boolean(log.querySelector('.compact-retry'))")
+
+
+def test_recover_compaction_after_tool_and_page_reload(tmp_path, isolated_home, page, monkeypatch, request):
+    from browser_ui import review_screenshots
+    from fakes import FakeResponses, call, say
+    from freehand.runtime.agent import Agent, ModelError
+    from test_web_e2e_more import IDLE, send
+
+    model = FakeResponses([[say("Earlier report. " * 1000)],
+                           [call("bash", 1, command="echo checked >> checks.txt", description="Check the report")],
+                           [say("Check finished")]])
+    request.addfinalizer(model.close)
+    calls = []
+    original = Agent.call_model
+
+    def answer(agent):
+        calls.append(agent._compacting)
+        if len(calls) == 3:
+            raise ModelError(400, "prompt is too long")
+        if agent._compacting:
+            return {"status": "completed", "output": [] if len(calls) == 4 else [say("Report ready")]}
+        return original(agent)
+
+    monkeypatch.setattr(Agent, "call_model", answer)
+    session.set_trust(tmp_path, True)
+    session.save_setting("compaction", {"keep_recent_tokens": 400, "enabled": False})
+    session.save_setting("api_base", model.url)
+    page.navigate(page.eval("location.href"))
+    page.wait_for("typeof view !== 'undefined' && Boolean(view.overview) && Boolean(log.querySelector('.welcome'))")
+    send(page, "Prepare the report")
+    page.wait_for(f"{IDLE} && log.innerText.includes('Earlier report')")
+    send(page, "Check the saved report")
+    page.wait_for(f"{IDLE} && Boolean(log.querySelector('.compact-retry .again'))")
+    assert calls == [False, False, False, True]
+    before = page.eval("performance.timeOrigin")
+    page.call("Page.reload")
+    page.wait_for(f"performance.timeOrigin !== {before} && Boolean(document.querySelector('.compact-retry .again'))")
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("log.querySelector('.again').textContent === '重试压缩并继续'")
+    review_screenshots(page, "retry-compaction")
+    page.eval("log.querySelector('.again').click()")
+    page.wait_for(f"{IDLE} && log.innerText.includes('Check finished')")
+    assert calls == [False, False, False, True, True, False]
+    assert (tmp_path / "checks.txt").read_text().splitlines() == ["checked"]
+    assert page.eval("log.querySelectorAll('.you').length") == 2
+    assert not page.eval("Boolean(log.querySelector('.again'))")
