@@ -23,6 +23,7 @@ const context = vm.createContext({
     if (name === "electron") return {
       app: { isPackaged: true, getPath: () => "/unused", requestSingleInstanceLock: () => false, quit() {} },
       BrowserWindow: FakeWindow,
+      screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }) },
       ipcMain: { on() {}, handle: (name, handler) => handlers.set(name, handler) },
       nativeImage: { async createThumbnailFromPath(file, size) {
         thumbnails.push({ file, size: JSON.parse(JSON.stringify(size)) });
