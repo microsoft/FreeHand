@@ -469,6 +469,29 @@ def test_each_services_overflow_wording_gets_the_fallback_summary(tmp_path, serv
     assert seen == [False, True, False]
 
 
+def test_output_token_limit_keeps_the_original_error_without_summarizing(tmp_path):
+    detail = "output token count of 8192 exceeds the limit of 4096"
+    server = FakeChat([("error", 400, {"error": {"message": detail}})] * 3)
+    try:
+        a, _ = agent(tmp_path, server.url, providers.CHAT, max_output_tokens=8192, compaction={"enabled": False})
+        original = copy.deepcopy(a.items)
+        status, message = a.run_turn(interactive=True)
+        assert len(server.requests) == 1
+        assert status == "error" and detail in message
+        assert a.items == transcript(a.h) == original
+    finally:
+        server.close()
+
+
+@pytest.mark.parametrize("detail", [
+    "The requested output is longer than the model's context length.",
+    "max_output_tokens is greater than the context length",
+    "Requested 8192 output tokens, but the configured context size is 4096 tokens",
+])
+def test_output_limits_do_not_trigger_compaction(detail):
+    assert not c.overflow(providers.HTTPStatusError(400, detail))
+
+
 def test_throttling_that_mentions_tokens_is_not_an_overflow():
     # Bedrock words throttling as "Too many tokens"; a summary would not help and a retry might.
     assert not c.overflow(providers.HTTPStatusError(400, "ThrottlingException: Too many tokens, please wait "
