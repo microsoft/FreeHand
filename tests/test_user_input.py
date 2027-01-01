@@ -1062,3 +1062,38 @@ def test_terminal_wait_by_id_displays_the_original_titles_and_no_tool_json(tmp_p
         drv.quit()
     finally:
         srv.close()
+
+
+def test_terminal_async_question_replies_emit_on_input_for_idle_and_queued_paths(tmp_path, isolated_home, monkeypatch):
+    from freehand import ui
+
+    events = []
+    monkeypatch.setattr(ui.hooks, "run_event", lambda event, payload, **kw: events.append((event, payload)))
+    drv, srv = drafted_terminal(tmp_path, [say("Updated.")])
+    try:
+        request, = drv.app.questions.snapshot()
+        # Idle path: submitting a late answer starts a new turn with queued=False.
+        started = drv.app.turns_started
+        drv.send("\x1bOQ")
+        shown(drv, 1, "")
+        drv.send("idle.csv\r")
+        reviewing(drv)
+        drv.send("\r")
+        wait_until(lambda: drv.app.turns_started > started, timeout=5)
+        drv.wait_idle(5)
+
+        # Busy path: submitting a late answer while busy queues a steering message with queued=True.
+        drv.app.questions({"questions": QUESTIONS}, lambda: None)
+        second, = drv.app.questions.snapshot()
+        drv.app.busy = True
+        drv.app.questions.answer(second["id"], ["JSON", "busy.csv"])
+        assert drv.app.queued == [f"Reply to {second['id']}:\nExport format?\nJSON\nFile name?\nbusy.csv"]
+        assert drv.app.agent.unqueue(drv.app.queued.pop())
+        drv.app.busy = False
+        drv.quit()
+    finally:
+        srv.close()
+
+    inputs = [(d["text"], d["queued"]) for kind, d in events if kind == "on_input"]
+    assert (f"Reply to {request['id']}:\nExport format?\nCSV\nFile name?\nidle.csv", False) in inputs
+    assert (f"Reply to {second['id']}:\nExport format?\nJSON\nFile name?\nbusy.csv", True) in inputs

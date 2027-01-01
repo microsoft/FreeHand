@@ -569,9 +569,141 @@ def test_resume_across_folders_pairs_hooks_with_each_directory(tmp_path: Path) -
             app.resume()
         app.end_session()
     assert [(call.args[0], call.args[1], call.kwargs["cwd"]) for call in events.call_args_list] == [
-        (event, {"session": directory.name, "cwd": str(folder)}, folder)
+        (event, {"session": directory.name, "cwd": str(folder), "interface": "terminal", "pid": os.getpid()}, folder)
         for directory, folder in ((first, tmp_path), (second, other))
         for event in ("on_session_start", "on_session_end")
+    ]
+
+
+def test_terminal_lifecycle_hooks_follow_the_active_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(session, "auto_titles", lambda: True)
+    events = []
+    monkeypatch.setattr(ui.hooks, "run_event", lambda event, payload, **kw: events.append((event, payload)))
+    srv = FakeResponses([[say("Hello.")], [say("Greeting the model")], [say("Second.")], [say("Next topic")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        first = session.create(tmp_path, interactive=True)
+        drv = Driver(first, tmp_path)
+        drv.turn("hello")
+        wait_until(lambda: any(k == "on_title_change" and d["session"] == first.name for k, d in events),
+                   what="auto title hook")
+        drv.send("/rename Custom name\r")
+        wait_until(lambda: any(k == "on_title_change" and d.get("title") == "Custom name" for k, d in events),
+                   what="rename hook")
+        drv.send("/new\r")
+        wait_until(lambda: drv.app.dir != first, what="new session")
+        second = drv.app.dir
+        drv.turn("again")
+        wait_until(lambda: any(k == "on_title_change" and d["session"] == second.name for k, d in events),
+                   what="second session auto title hook")
+        drv.quit()
+    finally:
+        srv.close()
+    assert all(data.get("interface") == "terminal" for _, data in events)
+    first_events = [kind for kind, data in events if data["session"] == first.name]
+    assert [k for k in first_events if k != "on_title_change"] == [
+        "on_session_start", "on_input", "post_turn", "on_idle", "on_session_end",
+    ]
+    title_positions = [i for i, k in enumerate(first_events) if k == "on_title_change"]
+    assert len(title_positions) == 2
+    assert (first_events.index("post_turn") < title_positions[0] < title_positions[1]
+            < first_events.index("on_session_end"))
+    assert [data["title"] for kind, data in events if kind == "on_title_change" and data["session"] == first.name] == [
+        "Greeting the model", "Custom name",
+    ]
+    assert [data["title"] for kind, data in events if kind == "on_title_change" and data["session"] == second.name] == [
+        "Next topic",
+    ]
+    starts_and_ends = [data for kind, data in events if kind in ("on_session_start", "on_session_end")]
+    assert starts_and_ends and all(data.get("pid") == os.getpid() for data in starts_and_ends)
+    inputs = [data for kind, data in events if kind == "on_input"]
+    assert [(d["text"], d["queued"]) for d in inputs] == [("hello", False), ("again", False)]
+
+
+def test_delayed_auto_title_does_not_emit_after_session_end(tmp_path, monkeypatch):
+    import threading
+
+    started = threading.Event()
+    release = threading.Event()
+    events = []
+
+    def slow_title(d):
+        started.set()
+        release.wait(5)
+        return "Too late"
+
+    monkeypatch.setattr(session, "auto_titles", lambda: True)
+    monkeypatch.setattr(session, "auto_title", slow_title)
+    monkeypatch.setattr(ui.hooks, "run_event", lambda event, payload, **kw: events.append((event, payload)))
+    srv = FakeResponses([[say("Hello.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        first = session.create(tmp_path, interactive=True)
+        drv = Driver(first, tmp_path)
+        drv.turn("hello")
+        assert started.wait(5)
+        drv.quit()
+        release.set()
+        for t in threading.enumerate():
+            if t.name == "freehand-title":
+                t.join(5)
+    finally:
+        release.set()
+        srv.close()
+    kinds = [kind for kind, _ in events]
+    assert "on_session_end" in kinds
+    assert "on_title_change" not in kinds
+
+
+def test_stale_auto_title_does_not_overwrite_rename_event(tmp_path, monkeypatch):
+    import threading
+
+    saved_auto = threading.Event()
+    release = threading.Event()
+    events = []
+
+    def racing_auto_title(d):
+        session.set_title(d, "Stale Auto")
+        saved_auto.set()
+        release.wait(5)
+        return "Stale Auto"
+
+    monkeypatch.setattr(session, "auto_titles", lambda: True)
+    monkeypatch.setattr(session, "auto_title", racing_auto_title)
+    monkeypatch.setattr(ui.hooks, "run_event", lambda event, payload, **kw: events.append((event, payload)))
+    srv = FakeResponses([[say("Hello.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        first = session.create(tmp_path, interactive=True)
+        drv = Driver(first, tmp_path)
+        drv.turn("hello")
+        assert saved_auto.wait(5)
+        drv.send("/rename User Title\r")
+        wait_until(lambda: any(k == "on_title_change" and d.get("title") == "User Title" for k, d in events),
+                   what="rename hook")
+        release.set()
+        for t in threading.enumerate():
+            if t.name == "freehand-title":
+                t.join(5)
+        drv.quit()
+    finally:
+        release.set()
+        srv.close()
+    assert [d["title"] for k, d in events if k == "on_title_change"] == ["User Title"]
+
+
+def test_hooks_attach_marks_web_and_headless_interfaces(tmp_path, monkeypatch):
+    from freehand import control
+
+    events = []
+    monkeypatch.setattr(ui.hooks, "run_event", lambda event, payload, **kw: events.append((event, payload)))
+    d1 = session.create(tmp_path, interactive=False)
+    ui.hooks.attach(ui.Agent(d1), d1, tmp_path)
+    d2 = session.create(tmp_path, interactive=True)
+    control.Controller(d2, tmp_path)
+    assert [(e, p["interface"], p["pid"]) for e, p in events] == [
+        ("on_session_start", "headless", os.getpid()),
+        ("on_session_start", "web", os.getpid()),
     ]
 
 
