@@ -213,6 +213,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "auth": "auto",
     "stream": True,
     "prompt_cache_key": True,
+    "project_prompt_cache": False,
     "reasoning_effort": "high",
     "reasoning_summary": None,
     "service_tier": None,
@@ -252,6 +253,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
                             "every turn of the session to the same prompt cache",
+        "project_prompt_cache": "reuse a salted project-prefix cache key across sessions on an explicitly compatible "
+                                "stateless Responses endpoint",
         "reasoning_effort": "reasoning effort or persistent on supported Responses models",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
         "service_tier": "openai-responses: processing tier sent unchanged, e.g. priority; null = omit the field",
@@ -981,7 +984,7 @@ class Agent:
             if not isinstance(data, dict):
                 raise ValueError("config.json must be a JSON object")
             _compaction.validate(data.get("compaction"))
-            for key in ("progress_updates", "request_user_input"):
+            for key in ("progress_updates", "request_user_input", "project_prompt_cache"):
                 if key in data and type(data[key]) is not bool:
                     raise ValueError(f"{key} must be true or false")
         except Exception as exc:  # noqa: BLE001

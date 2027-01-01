@@ -1516,6 +1516,8 @@ class Interactive:
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
         session.apply_conversation_settings(self.agent)
+        if (self.agent.cfg.get("project_prompt_cache") is True and self.agent.provider.name == "openai-responses"):
+            self.agent.project_prompt_cache_salt = session.project_prompt_cache_salt()
         self.fresh = not self.resumed or not self.agent.items
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
         self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
@@ -2280,7 +2282,11 @@ class Interactive:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
         if self.fresh:
-            text = session.context_block(self.cwd, project=self.trusted()) + text
+            prefix = session.context_block(self.cwd, project=self.trusted())
+            if (self.agent.cfg.get("project_prompt_cache") is True
+                    and self.agent.provider.name == "openai-responses"):
+                session.mark_project_prompt_cache_prefix(self.agent, prefix)
+            text = prefix + text
             self.fresh = False
         t0 = time.time()
         self.renderer.waited = 0.0
