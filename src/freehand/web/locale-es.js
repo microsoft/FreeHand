@@ -921,6 +921,10 @@ export default {
   "Nothing to go back to yet": "Aún no hay ningún punto al que volver",
   "Nothing to revert": "No hay nada que revertir",
   "Nothing used on this plan in this period.": "No se registró uso de este plan en este período.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]:
+    "No se hizo ningún commit: hay conflictos sin resolver en $1. Resuélvelos, prepara los archivos en "
+      + "el panel de Git y vuelve a hacer commit.",
   "Notifications": "Notificaciones",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
@@ -1360,6 +1364,8 @@ export default {
   "The conversation starts in a new folder on branch $1, from $2":
     "La conversación comienza en una carpeta nueva en la rama $1, creada a partir de $2",
   "The conversation will go back to before this message.": "La conversación volverá al estado anterior a este mensaje.",
+  "The current branch changed. Review the branch and try again.":
+    "La rama actual cambió. Revisa la rama e inténtalo de nuevo.",
   "The diff is long; only its beginning is shown.": "La comparación de cambios es extensa. Solo se muestra el inicio.",
   "The editor that Open in editor uses": "El editor que usa la opción «Abrir en el editor»",
   "The file checkpoint is still being saved. Only the conversation will be undone.":

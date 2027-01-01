@@ -916,6 +916,10 @@ export default {
   "Nothing to go back to yet": "Поки немає до чого повернутися",
   "Nothing to revert": "Немає змін для скасування",
   "Nothing used on this plan in this period.": "За цей період на цьому тарифному плані нічого не використано.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]:
+    "Коміт не створено: є нерозв’язані конфлікти в $1. Розв’яжіть їх, додайте файли до індексу на панелі "
+      + "Git і створіть коміт знову.",
   "Notifications": "Сповіщення",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
@@ -1356,6 +1360,8 @@ export default {
   "The conversation starts in a new folder on branch $1, from $2":
     "Розмова почнеться в новій папці на гілці $1, створеній від $2",
   "The conversation will go back to before this message.": "Розмова повернеться до стану перед цим повідомленням.",
+  "The current branch changed. Review the branch and try again.":
+    "Поточна гілка змінилася. Перевірте гілку й спробуйте ще раз.",
   "The diff is long; only its beginning is shown.": "Обсяг змін великий, тому показано лише початок порівняння.",
   "The editor that Open in editor uses": "Редактор для команди «Відкрити в редакторі»",
   "The file checkpoint is still being saved. Only the conversation will be undone.":

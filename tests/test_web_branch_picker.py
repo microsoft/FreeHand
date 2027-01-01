@@ -9,6 +9,7 @@ from browser_ui import click, key, review_screenshots
 from test_gitflow import many_branches, repo
 import test_web_e2e as e2e
 import test_workbench as wb
+from test_web_daily import hold_requests
 from test_web_workbench import start
 
 client = wb.client
@@ -106,6 +107,78 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
         assert page.eval("freehandNewSession()") == {}
     assert page.eval("input.value") == "Keep this draft"
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
+    assert not page.exceptions
+
+
+@pytest.fixture
+def projects(client, chrome_page, tmp_path):
+    page = chrome_page
+    other = tmp_path / "other"
+    other.mkdir()
+    repo(client.hub.cwd)
+    repo(other)
+    assert client.request("/api/projects", {"path": str(other)})[0] == 200
+    wb.git(other, "branch", "feature/only-here")
+    start(page, client, wb.create(client))
+    page.eval(f"openFolder({json.dumps(str(other))})")
+    page.wait_for(f"view.cwd === {json.dumps(str(other))} && !view.opening")
+    page.wait_for(f"document.querySelector('{CHIP}:enabled:not([hidden])')?.textContent === 'main'")
+    return page, json.dumps(str(client.hub.cwd))
+
+
+def choose_worktree(page, branch):
+    open_picker(page)
+    click(page, ".branch-before button:nth-of-type(2)")
+    page.wait_for("dialog.open")
+    page.eval("dialog.querySelector('input').select()")
+    page.call("Input.insertText", {"text": branch})
+    key(page, "Enter")
+    page.wait_for("!dialog.open")
+
+
+def test_switching_projects_before_sending_clears_the_worktree_choice(projects):
+    page, target = projects
+    choose_worktree(page, "feature/new")
+    assert page.eval("freehandNewSession()") == {"worktree": {"branch": "feature/new", "base": "main"}}
+
+    page.eval(f"openFolder({target})")
+    page.wait_for(f"view.cwd === {target} && !view.opening")
+    assert page.eval("freehandNewSession()") == {}
+    page.wait_for(f"document.querySelector('{CHIP}:enabled:not([hidden])')?.textContent === 'main'")
+    assert not page.exceptions
+
+
+def test_loading_project_does_not_offer_the_previous_projects_branches(projects):
+    page, target = projects
+    open_picker(page)
+    assert page.eval("document.querySelector('.branch-list button').title") == "feature/only-here"
+    key(page, "Escape")
+    hold_requests(page, "path.startsWith('/api/state?')")
+    page.eval(f"void openFolder({target})")
+    page.wait_for("held.length === 1")
+    page.eval(f"document.querySelector('{CHIP}').click()")
+    assert page.eval("!document.querySelector('.branches-menu')")
+    page.eval("held[0].resume()")
+    page.wait_for(f"view.cwd === {target} && !view.opening")
+    page.wait_for(f"document.querySelector('{CHIP}:enabled:not([hidden])')?.textContent === 'main'")
+    open_picker(page)
+    assert page.eval("!document.querySelector('.branch-list button')")
+    assert not page.exceptions
+
+
+def test_late_worktree_response_preserves_the_new_projects_choice(projects):
+    page, target = projects
+    choose_worktree(page, "feature/slow")
+    hold_requests(page, "path === '/api/sessions' && body")
+    page.eval("window.firstSession = createSession(); void 0")
+    page.wait_for("held.length === 1")
+    assert page.eval("held[0].body.worktree.branch") == "feature/slow"
+    page.eval(f"openFolder({target})")
+    page.wait_for(f"view.cwd === {target} && !view.opening")
+    page.wait_for(f"document.querySelector('{CHIP}:enabled:not([hidden])')?.textContent === 'main'")
+    choose_worktree(page, "feature/new")
+    assert page.eval("held[0].resolve({id:'earlier'}); firstSession") == "earlier"
+    assert page.eval("freehandNewSession()") == {"worktree": {"branch": "feature/new", "base": "main"}}
     assert not page.exceptions
 
 

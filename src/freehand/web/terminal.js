@@ -218,7 +218,8 @@
     }
     csi(final, raw) {
       const priv = raw.startsWith("?");
-      const args = raw.replace(/^[?>=!]/, "").split(";").map((v) => parseInt(v, 10));
+      const params = raw.replace(/^[?>=!]/, "").split(";");
+      const args = params.map((v) => parseInt(v, 10));
       const n = (i = 0, d = 1) => (Number.isFinite(args[i]) && args[i] > 0 ? args[i] : d);
       // A column shift can split a pair at the insertion point or at the far end of the shifted range.
       if (final === "P" || final === "@") {
@@ -278,7 +279,7 @@
         }
         case "s": this.saved = { x: this.x, y: this.y, attr: this.attr }; break;
         case "u": ({ x: this.x, y: this.y, attr: this.attr } = this.saved); break;
-        case "m": this.sgr(raw === "" ? [0] : args); break;
+        case "m": this.sgr(raw === "" ? ["0"] : params); break;
         case "n": if (args[0] === 6) this.respond(`\x1b[${this.y + 1};${this.x + 1}R`);
           else if (args[0] === 5) this.respond("\x1b[0n"); break;
         case "c": if (!raw.startsWith(">")) this.respond("\x1b[?1;2c"); break;
@@ -307,15 +308,19 @@
         }
       }
     }
-    sgr(args) {
+    sgr(params) {
       const a = { ...this.attr };
+      // A parameter can carry subparameters after a colon. "4:0" is underline style 0, which is no underline,
+      // the way "24" already says it.
+      const args = params.map((p) => p.split(":").map((v) => parseInt(v, 10)));
       for (let i = 0; i < args.length; i++) {
-        const v = Number.isFinite(args[i]) ? args[i] : 0;
+        const head = args[i][0];
+        const v = Number.isFinite(head) ? head : 0;
         if (v === 0) Object.assign(a, PLAIN);
         else if (v === 1) a.bold = true;
         else if (v === 2) a.dim = true;
         else if (v === 3) a.italic = true;
-        else if (v === 4) a.underline = true;
+        else if (v === 4) a.underline = args[i].length > 1 ? args[i][1] > 0 : true;
         else if (v === 7) a.inverse = true;
         else if (v === 22) { a.bold = false; a.dim = false; }
         else if (v === 23) a.italic = false;
@@ -329,9 +334,10 @@
         else if (v === 49) a.bg = null;
         else if (v === 38 || v === 48) {
           const key = v === 38 ? "fg" : "bg";
-          if (args[i + 1] === 5 && Number.isFinite(args[i + 2])) { a[key] = palette(args[i + 2] & 255); i += 2; }
-          else if (args[i + 1] === 2) {
-            const [r, g, b] = [args[i + 2], args[i + 3], args[i + 4]].map((c) => (Number.isFinite(c) ? c & 255 : 0));
+          const next = (k) => args[i + k]?.[0];
+          if (next(1) === 5 && Number.isFinite(next(2))) { a[key] = palette(next(2) & 255); i += 2; }
+          else if (next(1) === 2) {
+            const [r, g, b] = [next(2), next(3), next(4)].map((c) => (Number.isFinite(c) ? c & 255 : 0));
             a[key] = `rgb(${r},${g},${b})`; i += 4;
           }
         }
@@ -368,8 +374,9 @@
     let fg = a.fg, bg = a.bg;
     if (a.inverse !== cursor) { const f = fg; fg = bg || "var(--term-bg)"; bg = f || "var(--term-fg)"; }
     const parts = [];
-    if (fg) parts.push(`color:${fg}`);
-    if (bg) parts.push(`background:${bg}`);
+    // Focus can change without another render. Let CSS paint the cursor from its cell colors.
+    if (fg) parts.push(cursor ? `--cursor-fg:${fg}` : `color:${fg}`);
+    if (bg) parts.push(cursor ? `--cursor-bg:${bg}` : `background:${bg}`);
     if (a.bold) parts.push("font-weight:700");
     if (a.dim) parts.push("opacity:.65");
     if (a.italic) parts.push("font-style:italic");

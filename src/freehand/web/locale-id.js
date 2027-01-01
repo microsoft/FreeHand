@@ -910,6 +910,10 @@ export default {
   "Nothing to go back to yet": "Belum ada tujuan untuk kembali",
   "Nothing to revert": "Tidak ada perubahan yang bisa dibatalkan",
   "Nothing used on this plan in this period.": "Tidak ada penggunaan paket ini dalam periode ini.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]:
+    "Tidak ada yang di-commit: masih ada konflik yang belum diselesaikan di $1. Selesaikan konflik, "
+      + "stage file tersebut di panel Git, lalu commit lagi.",
   "Notifications": "Notifikasi",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
@@ -1348,6 +1352,8 @@ export default {
   "The conversation starts in a new folder on branch $1, from $2":
     "Percakapan dimulai di folder baru pada branch $1 yang dibuat dari $2",
   "The conversation will go back to before this message.": "Percakapan akan dikembalikan ke keadaan sebelum pesan ini.",
+  "The current branch changed. Review the branch and try again.":
+    "Branch saat ini telah berubah. Periksa branch, lalu coba lagi.",
   "The diff is long; only its beginning is shown.": "Diff terlalu panjang. Hanya bagian awalnya yang ditampilkan.",
   "The editor that Open in editor uses": "Editor yang digunakan oleh opsi Buka di editor",
   "The file checkpoint is still being saved. Only the conversation will be undone.":

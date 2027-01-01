@@ -619,9 +619,13 @@ class Workbench:
                 except UnicodeError:
                     patch = "Binary file. Open the file preview instead."
             else:
+                paths = [path]
+                if staged and data.get("from"):
+                    # Git needs both sides of a rename to compare the contents instead of showing a new file.
+                    paths.append(str(git_entry(root, data["from"]).relative_to(root)))
                 patch = read_git(root, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv",
                                  "--no-color", "--ignore-submodules=dirty", *(["--cached"] if staged else []),
-                                 "--", path)
+                                 "--", *paths)
             return {"patch": patch[:400_000], "cut": len(patch) > 400_000, "path": path}
         if action == "terminals":
             return {"items": [t.read(int(data.get("after") or 0)) for t in self.terminals.values()
@@ -671,10 +675,19 @@ class Workbench:
             receipts = data.get("returns")
             if isinstance(receipts, dict):
                 for return_id, sid in receipts.items():
-                    controller = self.hub.controllers.get(sid) if isinstance(sid, str) else None
+                    if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", sid):
+                        continue
+                    if not isinstance(return_id, str) or not re.fullmatch(r"[0-9a-f]{32}", return_id):
+                        continue
+                    # A retry can reach a restarted service before the conversation is opened.
+                    # Serialize with controller creation so it cannot load a return as we remove it.
+                    with self.hub.lock:
+                        controller = self.hub.controllers.get(sid)
+                        if controller is None:
+                            folder = session.sessions_dir() / sid / ".state" / "returns"
+                            (folder / f"{return_id}.json").unlink(missing_ok=True)
                     if controller is not None:
-                        with controller.lock:
-                            controller.pending_returns.pop(return_id, None)
+                        controller.acknowledge_return(return_id)
             return result
         if action == "restore":
             name = data.get("id")
@@ -876,16 +889,27 @@ class Workbench:
                 from freehand import gitflow
                 out = ""
                 require(operation == "commit-all" or data.get("confirm") is True, "Confirm the push.")
-                if operation in ("commit-all", "commit-push"):
-                    out = gitflow.commit_all(root, data.get("message"))
-                if operation in ("commit-push", "push-auto"):
-                    out += gitflow.push(root, expect=data.get("expect"))
-                if operation == "create-pr":
-                    if isinstance(data.get("message"), str) and data["message"].strip():
-                        out = gitflow.commit_all(root, data["message"])
-                    return {**gitflow.create_pr(root, str(data.get("title") or ""), str(data.get("body") or ""),
-                                                expect=data.get("expect")),
-                            "commit": out}
+                message = data.get("message")
+                commit_for_pr = operation == "create-pr" and isinstance(message, str) and bool(message.strip())
+                branch = data.get("branch")
+                if operation == "commit-push" or commit_for_pr:
+                    # Check before staging as well as at push time. Two local branches can share a target.
+                    branch, *_ = gitflow.checked_push_plan(root, None, data.get("expect"), branch)
+                elif operation == "create-pr" and branch is not None:
+                    gitflow.check_branch(branch, git(root, "branch", "--show-current").strip())
+                if operation in ("commit-all", "commit-push") or commit_for_pr:
+                    out = gitflow.commit_all(root, message)
+                try:
+                    if operation in ("commit-push", "push-auto"):
+                        out += gitflow.push(root, expect=data.get("expect"), expected_branch=branch)
+                    if operation == "create-pr":
+                        result = gitflow.create_pr(root, str(data.get("title") or ""), str(data.get("body") or ""),
+                                                   expect=data.get("expect"), expected_branch=branch)
+                        return {**result, "commit": out}
+                except WorkbenchError as exc:
+                    if out and exc.status == 409:
+                        raise WorkbenchError(f"The local commit was created. {exc}", 409, code=exc.code) from None
+                    raise
                 if operation == "merge-back":
                     return gitflow.merge_back(root)
                 return {"output": out}

@@ -85,6 +85,24 @@ def menu_item(page, label):
     page.eval(f"[...document.querySelectorAll('.pop button')].find(b => b.textContent === {json.dumps(label)}).click()")
 
 
+def test_markdown_images_resolve_from_the_document_folder(preview):
+    page, sid, cwd = preview
+    folder = cwd / "docs%20v1"
+    folder.mkdir()
+    links = [("chart.png", "chart.png?v=1#preview"), ("chart 1.png", "./chart%201.png"),
+             ("chart%201.png", "chart%25201.png"), ("100%.png", "100%.png"), ("图#1.png", "%E5%9B%BE%231.png")]
+    for name, _ in links:
+        (folder / name).write_bytes((cwd / "figure.png").read_bytes())
+    body = "\n\n".join(f"![Chart]({url})" for _, url in links)
+    (folder / "notes.md").write_text(body + "\n\n![Parent](../figure.png)")
+    page.eval("previewFile(view.session, 'docs%2520v1/notes.md')")
+    images = "[...document.querySelectorAll('.preview-markdown img.md-img')]"
+    page.wait_for("!!document.querySelector('.preview-markdown')")
+    page.wait_for(f"{images}.filter(img => img.naturalWidth === 1).length === {len(links) + 1}")
+    paths = page.eval(f"{images}.slice(0, -1).map(img => img.dataset.path)")
+    assert [Path(path).resolve() for path in paths] == [folder.resolve() / name for name, _ in links]
+
+
 def test_markdown_preview_resolves_links_relative_to_the_document(preview):
     page, sid, cwd = preview
     docs = cwd / "docs"
@@ -103,6 +121,37 @@ def test_markdown_preview_resolves_links_relative_to_the_document(preview):
     click(page, link)
     page.wait_for("activeFile?.data?.text.startsWith('# Preview notes')")
     assert page.eval("activeFile.data.path") == str(cwd.resolve() / "notes.md")
+
+
+def test_csv_row_numbers_scroll_with_their_data_below_the_fixed_header(preview):
+    page, _, cwd = preview
+    (cwd / "data.csv").write_text('a,b\n' + 'foo,bar\n"two\nlines",baz\n' * 40)
+    page.eval("previewFile(view.session, 'data.csv')")
+    page.wait_for("!!document.querySelector('.data-table')")
+
+    def positions(fraction):
+        # Use the rendered height because quoted newlines make alternate rows taller.
+        return page.eval("""(fraction => {
+          const table = document.querySelector('.data-table'), [header, ...rows] = table.rows;
+          table.closest('.file-preview').scrollTop = table.offsetHeight * fraction;
+          const top = cell => cell.getBoundingClientRect().top;
+          const detached = rows.filter(row => top(row.cells[0]) !== top(row.cells[1]));
+          return [[...header.cells].map(top), top(rows[0].cells[1]), detached.map(row => row.rowIndex)];
+        })""" + f"({fraction})")
+
+    heads, first, detached = positions(0.25)
+    assert heads == [heads[0]] * 3 and first < heads[0]
+    assert not detached
+    for fraction in (0.5, 1):
+        pinned, current, detached = positions(fraction)
+        assert pinned == heads
+        assert not detached
+        assert current < first
+    assert positions(0.25) == [heads, first, []]
+    assert page.eval("""(() => {
+      const header = document.querySelector('.data-table').rows[0].cells[1], box = header.getBoundingClientRect();
+      return document.elementFromPoint(box.left + 12, box.top + box.height / 2) === header;
+    })()""")
 
 
 def test_preview_default_and_context_actions(preview, launches):
@@ -127,6 +176,23 @@ def test_preview_default_and_context_actions(preview, launches):
     wait_until(lambda: len(launches) == 3, what='explicit default application action')
     assert launches[-1][0] == ['/usr/bin/open', str(cwd / 'report.pdf')]
     assert not page.exceptions
+
+
+def test_closing_the_drawer_unloads_html_but_keeps_the_tab_and_pdf(preview):
+    page, sid, cwd = preview
+    (cwd / "sample.html").write_text("<p>Preview</p>")
+    page.eval("previewFile(view.session, 'sample.html')")
+    page.wait_for("!!document.querySelector('.preview-html')")
+    page.eval("window.frameBeforeClose = document.querySelector('.preview-html'); "
+              "previewFile(view.session, 'report.pdf')")
+    page.wait_for("!!document.querySelector('.preview-pdf')")
+    page.eval("window.pdfBeforeClose = document.querySelector('.preview-pdf'); closeDrawer()")
+    assert page.eval("!frameBeforeClose.isConnected && pdfBeforeClose.isConnected")
+    page.eval("previewFile(view.session, 'report.pdf')")
+    assert page.eval("!document.querySelector('.preview-html')")
+    page.eval("previewFile(view.session, 'sample.html')")
+    page.wait_for("!!document.querySelector('.preview-html')?.contentWindow")
+    assert page.eval("document.querySelectorAll('.file-tabs [role=tab]').length") == 2
 
 
 def test_tabs_keep_pdf_mounted_scroll_refresh_and_keyboard(preview, launches):

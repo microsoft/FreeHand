@@ -787,10 +787,11 @@ const log = $("log");
 // Following the newest lines until the person scrolls up, by any amount; back at the bottom, following again.
 const fromBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight;
 const nearBottom = () => view.stuck !== false;
+const showingWelcome = () => log.firstElementChild?.matches(".welcome:only-child");
 const syncLatest = () => {
   const b = $("latest");
   if (b) {
-    b.hidden = (nearBottom() && fromBottom() < 140) || !view.session;
+    b.hidden = !view.session || showingWelcome() || (nearBottom() && fromBottom() < 140);
     b.textContent = view.unseenContent ? "New content · Back to latest ↓" : "Back to latest ↓";
   }
 };
@@ -799,7 +800,8 @@ const toBottom = () => {
   if (view.replaying) return;                       // measuring every appended step forces layout of the growing log
   view.stuck = true;
   view.unseenContent = false;
-  log.scrollTop = log.scrollHeight;
+  // An empty conversation starts with setup instructions, not a latest message.
+  log.scrollTop = showingWelcome() ? 0 : log.scrollHeight;
   lastScrollTop = log.scrollTop;
   syncLatest();
 };
@@ -2786,11 +2788,20 @@ function previewFile(sid, path) {
 
 function resolveMarkdownLinks(body, path) {
   // The server URL-decodes the link, but the document's folder is already a filesystem path.
-  const folder = path.slice(0, pathKey(path).lastIndexOf("/") + 1).replaceAll("%", "%25");
+  const folder = path.slice(0, pathKey(path).lastIndexOf("/") + 1);
+  const relative = (href) => !/^(?:[a-z][a-z0-9+.-]*:|[/\\~])/i.test(href);
   for (const button of body.querySelectorAll(".file-link [data-file]")) {
     const href = button.dataset.file;
-    if (/^(?:[a-z][a-z0-9+.-]*:|[/\\~])/i.test(href)) continue;
-    button.dataset.file = joinPath(folder, href);
+    if (relative(href)) button.dataset.file = joinPath(folder.replaceAll("%", "%25"), href);
+  }
+  // The image endpoint takes a filesystem path directly, including any literal % in the folder name.
+  for (const img of body.querySelectorAll("img.md-img[data-path]")) {
+    const src = img.dataset.path;
+    if (!relative(src)) continue;
+    // Only the link is URL-encoded. Split first so an escaped # or ? stays part of the filename.
+    let name = src.split(/[?#]/, 1)[0];
+    try { name = decodeURIComponent(name); } catch { /* A literal percent is valid in a filename. */ }
+    if (name && relative(name)) img.dataset.path = joinPath(folder, name);
   }
 }
 
@@ -2996,6 +3007,7 @@ function hitLine(line, q, before = 24) {
 
 function commandPalette() {
   closeMenus();
+  const listeners = new AbortController();
   let timer, request;
   const cancel = () => { clearTimeout(timer); request?.abort(); };
   openDialog((box, done) => {
@@ -3027,8 +3039,8 @@ function commandPalette() {
         redraw = false; pendingFound = null;
       });
     };
-    box.addEventListener("pointerup", release);
-    box.addEventListener("pointercancel", release);
+    box.addEventListener("pointerup", release, { signal: listeners.signal });
+    box.addEventListener("pointercancel", release, { signal: listeners.signal });
     const run = (item) => { done(null); item.run(); };
     const mark = () => {
       results.querySelectorAll('[role="option"]').forEach((row, i) => {
@@ -3064,8 +3076,8 @@ function commandPalette() {
           ...(matches("New conversation Start without a project") ? [{ label: "New conversation",
             detail: "Start without a project", run: () => newConversation() }] : []),
           ...(window.freehandWorkbench?.actions() || []).filter((a) => matches(a.label + " " + a.detail)),
-          ...COMMANDS.filter(([name, desc]) => matches(name + " " + desc)).map(([name, detail]) => ({
-            label: name, detail, hint: name === "/new" ? `${MOD}N` : "", run: () => runCommand(name),
+          ...COMMANDS.filter(([name, desc]) => matches(name + " " + desc)).map(([name, detail, run]) => ({
+            label: name, detail, hint: name === "/new" ? `${MOD}N` : "", run,
           })),
         ]],
       ];
@@ -3123,7 +3135,10 @@ function commandPalette() {
     box.append(search, results, status);
     draw();
     setTimeout(() => search.focus());
-  }, "palette").finally(cancel);
+  }, "palette").finally(() => {
+    listeners.abort();
+    cancel();
+  });
 }
 
 function initPanelResize() {
@@ -4802,11 +4817,13 @@ function keepDraft() {
   draftReady = true;
   window.freehandSuggestions?.draftChanged();
   const key = draftKey(), had = hasDraft(key);
-  if ((drafts[key] || "") !== input.value) {
+  // A recalled message is only a preview until edited, including by commands that insert paths.
+  const text = backlog.at >= 0 && input.value === backlog.preview ? backlog.draft : input.value;
+  if ((drafts[key] || "") !== text) {
     draftsTouched.delete(key);  // Several edits can share a save timer.
     draftsTouched.add(key);
   }
-  if (input.value) drafts[key] = input.value; else delete drafts[key];
+  if (text) drafts[key] = text; else delete drafts[key];
   if (view.images.length || pendingAttachments().some((r) => r.image)) draftImages[key] = view.images;
   else delete draftImages[key];
   if (view.files.length || pendingAttachments().some((r) => !r.image)) draftFiles[key] = view.files;
@@ -5171,6 +5188,7 @@ function appendSent(browse, sent) {
 }
 function showBacklog() {
   setInput(backlog.at < 0 ? backlog.draft : backlog.list[backlog.at]);
+  backlog.preview = input.value;
   grow();
 }
 async function olderInputs(browse) {
@@ -5258,6 +5276,8 @@ function drawThumbs() {
     chip.append(remove);
     box.append(chip);
   });
+  // Anchor unfinished reads to the next completed file, even when several reads share that slot.
+  const fileCards = [...box.children];
   view.images.forEach((image, i) => {
     const figure = el("figure", "image-thumb");
     const preview = el("button", "image-preview");
@@ -5307,7 +5327,8 @@ function drawThumbs() {
       drawThumbs();
     });
     chip.append(remove);
-    box.append(chip);
+    if (read.image) box.append(chip);
+    else box.insertBefore(chip, fileCards[fileSlot(view.files, read.order)] || null);
   }
 }
 
@@ -5392,6 +5413,20 @@ function insertPaths(paths) {
 
 const attachmentReads = [];
 const pendingAttachments = () => attachmentReads.filter((r) => r.key === draftKey() && !r.error);
+
+// Reads can finish out of order across picker selections. Keep the order local to this page, out of saved drafts.
+const fileOrder = new WeakMap();
+let nextFileOrder = 0;
+function fileSlot(files, order) {
+  let index = files.length;
+  while (index && fileOrder.get(files[index - 1]) > order) index--;
+  return index;
+}
+function addDraftFile(files, file, order = ++nextFileOrder) {
+  fileOrder.set(file, order);
+  files.splice(fileSlot(files, order), 0, file);
+}
+
 const fileSize = (n) => n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1000).toFixed(1)} KB` : `${(n / 1e6).toFixed(1)} MB`;
 // Keep the wire payload small even when several Retina screenshots are dropped together. Decode
 // large originals one at a time; the preview, draft and message all use the same prepared bytes.
@@ -5457,11 +5492,12 @@ function attach(files, asPaths = false) {
     if (path && asPaths) { paths.push(path); continue; }
     const image = /^image\/(png|jpeg|gif|webp)$/.test(file.type);
     const text = !/^image\//.test(file.type) && isText(file);
+    const order = image ? undefined : ++nextFileOrder;
     if (!text && !image) {
       if (path) {
         if (texts.some((f) => f.path === path)) continue;
         const attached = { name: file.name, size: file.size, path };
-        texts.push(attached);
+        addDraftFile(texts, attached, order);
         if (desktop?.thumbnailFor) {
           // A slow/unavailable system preview must not block sending, move drafts, or resurrect a removed file.
           const preview = Promise.resolve().then(() => desktop.thumbnailFor(file)).catch(() => "").then((url) => {
@@ -5475,12 +5511,12 @@ function attach(files, asPaths = false) {
         }
         continue;
       }
-      attachmentReads.push({ key, name: file.name, error: "Requires a local file path" });
+      attachmentReads.push({ key, name: file.name, order, error: "Requires a local file path" });
       toast(`${file.name}: only images and text files go with a message here. Put it in the project and mention `
         + "it with @, or attach it as a local file in the desktop app");
       continue;
     }
-    const read = { key, name: file.name || "image", image };
+    const read = { key, name: file.name || "image", image, order };
     attachmentReads.push(read);
     const limit = image ? (view.overview?.image_input_max || 20e6) : TEXT_MAX;
     if (file.size > limit) { read.limit = limit; read.error = "Too large · limit $1"; continue; }
@@ -5492,7 +5528,7 @@ function attach(files, asPaths = false) {
     promise.then((data) => {
       if (read.cancelled) return;
       if (text && data.includes("\u0000")) throw new Error("Not a text file");
-      if (text) texts.push({ name: file.name, size: file.size, text: data });
+      if (text) addDraftFile(texts, { name: file.name, size: file.size, text: data }, order);
       else images.push(data);
       draftFiles[key] = texts;
       draftImages[key] = images;
@@ -5775,11 +5811,8 @@ async function send(mode = "steer") {
   notice("");
   hidePopup();
   if (text.startsWith("!")) return runShell(text);
-  if (input.value.startsWith("/")) {                 // " /like this" goes to the model as it is
-    const ran = runCommand(text);
-    if (ran === "ran") { setInput(""); grow(); return; }
-    if (ran === "unknown") return;
-  }
+  // " /like this" goes to the model as it is.
+  if (input.value.startsWith("/") && submitCommand(text) !== "message") return;
   // nothing to send it with yet: the way to connect comes first, before any question about the folder, and what
   // was written stays where it is
   if (!view.session && view.overview && view.overview.ready === false) {
@@ -5994,10 +6027,16 @@ const COMMANDS = [
 
 // "ran", "unknown" (said so, the text stays in the input), or "message": a command that is a message (the server
 // puts in its text), or a path such as /usr/local/bin, sent as it is.
-function runCommand(text) {
+function submitCommand(text) {
   const name = text.split(/\s/)[0];
   const found = COMMANDS.find((c) => c[0] === name);
-  if (found) { found[2](text.slice(name.length).trim()); return "ran"; }
+  if (found) {
+    // /new saves this composer and restores another draft as soon as it runs.
+    setInput("");
+    grow();
+    found[2](text.slice(name.length).trim());
+    return "ran";
+  }
   if (view.commands.some((c) => `/${c.name}` === name.toLowerCase())) return "message";
   if (name.slice(1).includes("/") || name === "/") return "message";
   const near = [...COMMANDS.map((c) => c[0]), ...view.commands.map((c) => `/${c.name}`)]
@@ -6021,7 +6060,17 @@ function fadeEdges(node) {
   mark();
 }
 
-let fileQuery = 0, fileSuggestPending = false;
+let fileQuery = 0, fileSuggestPending = false, filePrefix = null;
+
+function atFileMention() {
+  return input.selectionStart === filePrefix.length && input.selectionEnd === filePrefix.length
+    && input.value.startsWith(filePrefix);
+}
+
+input.addEventListener("selectionchange", () => {
+  if (filePrefix !== null && !atFileMention()) hidePopup();
+});
+
 function showPopup(items, pick) {
   if (items.length) window.freehandSuggestions?.editing();
   const popup = $("popup");
@@ -6047,6 +6096,7 @@ function showPopup(items, pick) {
 function hidePopup() {
   fileQuery += 1;
   fileSuggestPending = false;
+  filePrefix = null;
   $("popup").hidden = true;
   view.popupItems = [];
   view.popupAt = 0;
@@ -6055,6 +6105,7 @@ function hidePopup() {
 async function suggest() {
   const mine = ++fileQuery, draft = draftKey();
   fileSuggestPending = false;
+  filePrefix = null;
   const before = input.value.slice(0, input.selectionStart);
   if (/^\/[\w-]*$/.test(before)) {
     const word = before.toLowerCase();
@@ -6079,6 +6130,7 @@ async function suggest() {
   const mention = before.match(/(^|\s)@([^\s@]*)$/);
   const workdir = view.state?.cwd || view.cwd;
   if (mention && workdir) {
+    filePrefix = before;
     fileSuggestPending = true;
     const location = view.session ? `session=${encodeURIComponent(view.session)}`
       : `cwd=${encodeURIComponent(workdir)}`;
@@ -6086,8 +6138,10 @@ async function suggest() {
       .catch(() => ({ files: [] }));
     if (mine !== fileQuery) return;
     fileSuggestPending = false;
-    if (draft !== draftKey() || document.activeElement !== input
-        || input.value.slice(0, input.selectionStart) !== before) return;
+    if (draft !== draftKey() || document.activeElement !== input || !atFileMention() || !files.length) {
+      hidePopup();
+      return;
+    }
     const items = files.map((key) => {
       // External files use absolute paths. Keep the filename visible when the folder is truncated.
       if (!/^(?:[a-z]:)?\//i.test(key)) return { key };
@@ -6095,8 +6149,10 @@ async function suggest() {
       return { key, label: key.slice(slash + 1), detail: key.slice(0, slash) || "/" };
     });
     showPopup(items, (item) => {
+      // A key or click can arrive before selectionchange dismisses the popup.
+      if (mine !== fileQuery || !atFileMention()) return hidePopup();
       const start = before.length - mention[2].length - 1;
-      setInput(input.value.slice(0, start) + item.key + " " + input.value.slice(input.selectionStart),
+      setInput(input.value.slice(0, start) + item.key + " " + input.value.slice(before.length),
                start + item.key.length + 1);
       hidePopup();
       grow();
@@ -6698,7 +6754,15 @@ function panelEmpty(glyph, title, detail, ...actions) {
 function closeDrawer() {
   const returnFocus = $("drawer").contains(document.activeElement);
   const reading = readingPosition();
-  if (view.drawer === "files") savePreviewScroll();
+  if (view.drawer === "files") {
+    savePreviewScroll();
+    // Hidden frames still run scripts. Reattach HTML on reopen, but leave the PDF viewer at its current page.
+    for (const tab of fileTabs) {
+      if (!tab.panel?.classList.contains("html-document")) continue;
+      tab.panel.remove();
+      tab.panel = null;
+    }
+  }
   drawerRequest++;
   view.drawer = null;
   view.drawerCommit = null;
@@ -7095,7 +7159,7 @@ function restoreUserMessage(text) {
   const message = splitMessageFiles(text);
   if (message.text) putInInput(message.text);
   for (const file of message.files) {
-    if (!view.files.some((f) => f.path === file.path)) view.files.push(file);
+    if (!view.files.some((f) => f.path === file.path)) addDraftFile(view.files, file);
   }
   drawThumbs();
 }

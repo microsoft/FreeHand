@@ -22,6 +22,20 @@ def start(page, client, sid):
     page.wait_for(f"view.session === {json.dumps(sid)} && Boolean(view.state) && Boolean(window.freehandWorkbench)")
 
 
+def test_settings_keeps_its_column_layout_while_closing(client, chrome_page):
+    page = chrome_page
+    page.set_viewport(420, 480)
+    start(page, client, create(client))
+    page.eval("void openSettings('appearance')")
+    page.wait_for("dialog.open && Boolean(dialog.querySelector('.page-head h2'))")
+    assert page.eval("""(() => {
+      const direction = () => getComputedStyle(dialog).flexDirection;
+      const open = direction();
+      dialog.querySelector('.settings-close').click();
+      return [open, dialog.open, direction()];
+    })()""") == ["column", False, "column"]
+
+
 def test_sidebar_updates_skip_translated_history(client, chrome_page):
     page = chrome_page
     start(page, client, create(client))
@@ -76,6 +90,41 @@ def test_closed_csv_preview_skips_localization_until_reopened(client, chrome_pag
     page.eval("previewFile(view.session, 'data.csv')")
     page.wait_for("$('drawer-title').textContent === '文件预览'")
     assert page.eval("document.querySelector('#drawer .data-table td').textContent") == 'sample'
+
+
+def test_git_filename_prefers_the_worktree_unless_only_the_index_changed(client, chrome_page):
+    page, cwd = chrome_page, client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    for name in ("a.txt", "b.txt", "d.txt"):
+        (cwd / name).write_text("original\n")
+    git(cwd, "add", "a.txt", "b.txt", "d.txt")
+    git(cwd, "commit", "-m", "initial")
+    for name in ("a.txt", "b.txt"):
+        (cwd / name).write_text("staged\n")
+    git(cwd, "add", "a.txt", "b.txt")
+    (cwd / "b.txt").write_text("unstaged\n")
+    (cwd / "c.txt").write_text("created\n")
+    git(cwd, "add", "c.txt")
+    git(cwd, "rm", "d.txt")
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    added = "document.querySelector('.git-patch .d-add .d-text')?.textContent.trim()"
+    page.wait_for("!!document.querySelector('.git-patch')")
+    assert page.eval(added) == "staged"
+
+    def select(name, selector=".file-name"):
+        page.eval(f"document.querySelector('.git-files [data-path=\"{name}\"] {selector}').click()")
+
+    select("b.txt")
+    page.wait_for(f"{added} === 'unstaged'")
+    select("b.txt", "button:last-child")  # The explicit Staged action still wins for a mixed file.
+    page.wait_for(f"{added} === 'staged'")
+    select("c.txt")
+    page.wait_for(f"{added} === 'created'")
+    select("d.txt")
+    page.wait_for("document.querySelector('.git-patch .d-del .d-text')?.textContent.trim() === 'original'")
+    select("a.txt")
+    page.wait_for(f"{added} === 'staged'")
 
 
 def test_workbench_panels_file_csv_git_and_safe_review(client, chrome_page):
@@ -191,6 +240,35 @@ def test_more_terminals_than_fit_keep_the_one_in_use_in_sight_and_show_no_scroll
     assert not chrome_page.exceptions
 
 
+def test_terminal_cursor_follows_focus_without_new_output(client, chrome_page):
+    page = chrome_page
+    start(page, client, create(client))
+    # Use the dock's own input and renderer, without a shell racing the focus changes.
+    colors = page.eval(r"""(() => {
+        const dock = $('termdock'), keys = dock.querySelector('.term-input');
+        dock.hidden = false;
+        const screen = new FreehandTerminal.Screen(2, 20);
+        screen.write('\x1b[38;2;210;180;90;48;2;65;43;21mAB\r');
+        FreehandTerminal.render(screen, dock.querySelector('.terminal-screen'));
+        const cell = dock.querySelector('.cursor');
+        const read = node => {
+            const style = getComputedStyle(node);
+            return [style.color, style.backgroundColor, style.outlineStyle];
+        };
+        keys.focus();
+        const block = read(cell);
+        input.focus();
+        const outline = read(cell), neighbor = read(cell.nextSibling);
+        keys.focus();
+        return [block, outline, neighbor, read(cell)];
+    })()""")
+    fg, bg = "rgb(210, 180, 90)", "rgb(65, 43, 21)"
+    block, outline, neighbor, refocused = colors
+    assert block == refocused == [bg, fg, "none"]
+    assert outline == [fg, "rgba(0, 0, 0, 0)", "solid"]
+    assert neighbor == [fg, bg, "none"]
+
+
 def test_terminal_fits_once_when_scrollbars_take_up_room(client, chrome_page):
     page = chrome_page
     start(page, client, create(client))
@@ -303,6 +381,19 @@ def test_native_and_page_search_use_the_same_switcher():
     assert 'else if (name === "find") commandPalette();' in native
 
 
+def test_closing_settings_cancels_shortcut_recording(client, chrome_page):
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("void openSettings('shortcuts')")
+    page.wait_for("Boolean(dialog.querySelector('.keys-button'))")
+    page.eval("dialog.querySelector('.keys-button').click(); dialog.querySelector('.settings-close').click()")
+    page.wait_for("!dialog.open")
+    assert page.eval("""input.focus(); input.dispatchEvent(new KeyboardEvent('keydown',
+        {key: 'a', code: 'KeyA', bubbles: true, cancelable: true}))""")
+    page.eval("document.dispatchEvent(new KeyboardEvent('keydown', {key:'k', code:'KeyK', ctrlKey:true}))")
+    page.wait_for("Boolean(dialog.querySelector('.palette-search'))")
+
+
 def test_remapped_shortcut_replaces_default_and_handles_document_events(client, chrome_page):
     sid = create(client)
     start(chrome_page, client, sid)
@@ -314,6 +405,36 @@ def test_remapped_shortcut_replaces_default_and_handles_document_events(client, 
                      "{key:'9',code:'Digit9',altKey:true,bubbles:true}))")
     chrome_page.wait_for("dialog.open && Boolean(dialog.querySelector('.palette-search'))")
     assert not chrome_page.exceptions
+
+
+def test_resetting_open_folder_frees_the_restored_defaults(client, chrome_page):
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+        localStorage.setItem('freehand.keybindings', JSON.stringify({
+          settings: 'Mod+K', switcher: 'Mod+N', new: 'Mod+O', sidebar: 'Alt+9'
+        }));
+        window.freehandDesktop = {platform: 'win32', setShortcuts: async keys => { window.menuKeys = keys; }};
+    """})
+    start(page, client, create(client))
+    assert page.eval("recall('freehand.keybindings', {})") == {'sidebar': 'Alt+9'}
+    assert page.eval("[menuKeys.new, menuKeys.switcher, menuKeys.settings]") == ['Mod+N', 'Mod+K', 'Mod+,']
+    assert page.eval("new Set(Object.values(menuKeys)).size === Object.keys(menuKeys).length")
+
+
+def test_open_folder_keeps_its_native_shortcut(client, chrome_page):
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+        window.freehandDesktop = {platform: 'linux', setShortcuts: async keys => { window.menuKeys = keys; }};
+    """})
+    start(page, client, create(client))
+    page.eval("void openSettings('shortcuts')")
+    page.wait_for("Boolean(dialog.querySelector('.keys-button'))")
+    page.eval("""dialog.querySelectorAll('.keys-button')[0].click();
+        document.dispatchEvent(new KeyboardEvent('keydown', {key: 'o', code: 'KeyO', ctrlKey: true}))""")
+    assert page.eval("recall('freehand.keybindings', {})") == {}
+    page.eval("""dialog.querySelector('.keys-button').click();
+        document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Y', ctrlKey: true, shiftKey: true}))""")
+    assert page.eval("[menuKeys.new, menuKeys.switcher]") == ["Mod+Shift+Y", "Mod+K"]
 
 
 def test_sidebar_refresh_keeps_keyboard_focus(client, chrome_page):
@@ -401,6 +522,43 @@ def test_history_opened_during_a_commit_shows_the_new_commit(client, chrome_page
     assert page.eval("document.querySelector('.commit-row').textContent").endswith("second")
     page.eval("document.querySelector('.git-tabs [data-name=Changes]').click()")
     assert page.eval("document.querySelector('.git-files').textContent.includes('Nothing to commit')")
+
+
+def test_sent_message_font_tracks_the_composer_size(client, chrome_page):
+    page = chrome_page
+    sid = create(client)
+    chat = client.hub.controller(sid)
+    chat.agent.journal("user", text="Hello")
+    chat.agent.journal("assistant", text="Hi")
+    chat.mine()
+    start(page, client, sid)
+
+    def sizes():
+        page.wait_for("!!document.querySelector('#log .say')")
+        return page.eval("['#input', '#log .you > .text', '#log .say']"
+                         ".map(s => getComputedStyle(document.querySelector(s)).fontSize)")
+
+    def choose(px):
+        page.eval("void openSettings('appearance')")
+        control = ("[...dialog.querySelectorAll('select')]"
+                   ".find(s => s.ariaLabel === freehandI18n.translate('Font size'))")
+        page.wait_for(f"Boolean({control})")
+        page.eval(f"""(() => {{
+            const size = {control};
+            size.value = '{px}';
+            size.dispatchEvent(new Event('change', {{bubbles: true}}));
+            dialog.close();
+        }})()""")
+
+    assert sizes() == ["14px"] * 3
+    choose(22)
+    assert sizes() == ["22px"] * 3
+    before = page.eval("performance.timeOrigin")
+    page.call("Page.reload")
+    page.wait_for(f"performance.timeOrigin !== {before}")
+    assert sizes() == ["22px"] * 3
+    choose(14)
+    assert sizes() == ["14px"] * 3
 
 
 def test_overview_commits_shows_the_branch_and_settings_is_one_window(client, chrome_page):
@@ -521,6 +679,32 @@ def test_late_git_patches_do_not_replace_the_last_file_or_commit(client, chrome_
     assert page.eval(patch)
     if not history:
         assert page.eval("document.querySelector('.git-files .on').dataset.path") == "b.txt"
+
+
+def test_staged_rename_diff_shows_only_the_edited_line(client, chrome_page):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    original = "first line\nsecond line\npending\nlast line\n"
+    (cwd / "old.txt").write_text(original)
+    git(cwd, "add", "old.txt")
+    git(cwd, "commit", "-m", "initial")
+    git(cwd, "mv", "old.txt", "new.txt")
+    (cwd / "new.txt").write_text(original.replace("pending", "approved"))
+    git(cwd, "add", "new.txt")
+
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+    rename = '.git-files [data-path="new.txt"]'
+    chrome_page.wait_for(f"Boolean(document.querySelector('{rename} .st-R'))")
+    chrome_page.wait_for("Boolean(document.querySelector('.git-patch'))")
+    chrome_page.eval(f"document.querySelector('{rename} .file-name + button').click()")
+    chrome_page.wait_for("Boolean(document.querySelector('.git-patch .d-add'))")
+    assert chrome_page.eval("[...document.querySelectorAll('.git-patch .d-note')].map(e => e.textContent)") == [
+        "rename from old.txt", "rename to new.txt"]
+    changes = chrome_page.eval("""[...document.querySelectorAll('.git-patch .d-add, .git-patch .d-del')]
+        .map(row => [row.className, row.querySelector('.d-text').textContent])""")
+    assert changes == [["d-del", "pending"], ["d-add", "approved"]]
 
 
 def test_unstage_a_rename_restores_both_paths_and_keeps_other_files_staged(client, chrome_page):
@@ -965,3 +1149,47 @@ def test_git_names_an_untracked_file_as_a_person_would_and_offers_the_commit_onc
     chrome_page.wait_for(f"{commit}?.classList.contains('ink')")
     assert chrome_page.eval("document.querySelector('.git-files .git-st').textContent") == "A"
     assert not chrome_page.exceptions
+
+
+def test_resetting_unsupported_key_frees_the_restored_defaults(client, chrome_page):
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+        localStorage.setItem('freehand.keybindings', JSON.stringify({
+          settings: 'Mod+K', switcher: 'Mod+N', new: 'Mod+]', sidebar: 'Alt+9'
+        }));
+        window.freehandDesktop = {platform: 'win32', setShortcuts: async keys => { window.menuKeys = keys; }};
+    """})
+    start(page, client, create(client))
+    assert page.eval("recall('freehand.keybindings', {})") == {'sidebar': 'Alt+9'}
+    assert page.eval("[menuKeys.new, menuKeys.switcher, menuKeys.settings]") == ['Mod+N', 'Mod+K', 'Mod+,']
+    assert page.eval("new Set(Object.values(menuKeys)).size === Object.keys(menuKeys).length")
+
+
+def test_saved_menu_bindings_preserve_swaps_but_not_duplicates_or_reserved_keys(client, chrome_page):
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+        localStorage.setItem('freehand.keybindings', JSON.stringify({
+          new: 'Mod+K', settings: 'Mod+Q', sidebar: 'Alt+9', tasks: 'Alt+9', files: 'Alt+2', git: 'Alt+1'
+        }));
+        window.freehandDesktop = {platform: 'win32', setShortcuts: async keys => { window.menuKeys = keys; }};
+    """})
+    start(page, client, create(client))
+    assert page.eval("recall('freehand.keybindings', {})") == {'sidebar': 'Alt+9', 'files': 'Alt+2', 'git': 'Alt+1'}
+    assert page.eval("[menuKeys.new, menuKeys.settings, menuKeys.tasks]") == ['Mod+N', 'Mod+,', 'Alt+4']
+    assert page.eval("new Set(Object.values(menuKeys)).size === Object.keys(menuKeys).length")
+
+
+def test_unsupported_shortcut_does_not_block_the_next_menu_update(client, chrome_page):
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+        window.freehandDesktop = {platform: 'linux', setShortcuts: async keys => { window.menuKeys = keys; }};
+    """})
+    start(page, client, create(client))
+    page.eval("void openSettings('shortcuts')")
+    page.wait_for("Boolean(dialog.querySelector('.keys-button'))")
+    page.eval("""dialog.querySelectorAll('.keys-button')[1].click();
+        document.dispatchEvent(new KeyboardEvent('keydown', {key: ']', code: 'BracketRight', ctrlKey: true}))""")
+    assert page.eval("recall('freehand.keybindings', {})") == {}
+    page.eval("""dialog.querySelector('.keys-button').click();
+        document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Y', ctrlKey: true, shiftKey: true}))""")
+    assert page.eval("[menuKeys.new, menuKeys.switcher]") == ["Mod+Shift+Y", "Mod+K"]

@@ -80,6 +80,7 @@ IMAGE_MAX = attachments.OUTPUT_MAX       # prepared attachments and local file p
 FILES_MAX = 20000              # files looked through for an @ mention
 # what the page may change in config.json, and the values each takes (None: back to the default)
 MAX_LISTED = 60                                   # projects in the sidebar, and sessions sent for each, at first
+QUEUED_PICTURE = re.compile(r"[0-9a-f]{32}\.(png|jpg|gif|webp)")
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
 # the page's own slash commands: a command file or skill of the same name does not take their place
 PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", "rename", "export", "copy", "mcp",
@@ -370,6 +371,8 @@ class Hub:
         self.token = secrets.token_urlsafe(24)
         self.tickets: dict[str, tuple[str, float]] = {}
         self.controllers: OrderedDict[str, Controller] = OrderedDict()
+        # Put back may still be visible (hover pauses the toast) when its chat leaves the idle cache.
+        self.file_reverts: OrderedDict[str, dict[str, tuple[str, list[str]]]] = OrderedDict()
         self._requests: dict[int, set[Controller]] = {}
         self._seq_floor = 0
         self.sidebar_index = session.SidebarIndex()
@@ -513,8 +516,10 @@ class Hub:
                 if "/" in sid or sid in (".", "..") or not (d / "session.json").is_file():
                     raise ApiError(404, "No such session.")
                 c = Controller(d, Path(session.info(d).get("cwd") or self.cwd), user_input=True)
-                c.seq = self._seq_floor
+                # Returned events keep their original sequence across a service restart.
+                c.seq = max(self._seq_floor, c.seq)
                 self.controllers[sid] = c
+                c.file_reverts = self.file_reverts.pop(sid, {})
             self.controllers.move_to_end(sid)
             c = self.controllers[sid]
             held = self._requests.get(threading.get_ident())
@@ -540,6 +545,10 @@ class Hub:
                     # An EventSource reconnecting with an old Last-Event-ID must get a snapshot, not an empty replay.
                     self._seq_floor = max(self._seq_floor, c.seq + 1)
                     c.closed = True
+                    if c.file_reverts:
+                        self.file_reverts[sid] = c.file_reverts
+                        if len(self.file_reverts) > MAX_IDLE_CONTROLLERS:
+                            self.file_reverts.popitem(last=False)
                     del self.controllers[sid]
             finally:
                 c.lock.release()
@@ -1298,7 +1307,7 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "settings"]:
             self.json(hub.settings(hub.location(query)))
         elif parts == ["api", "search"]:
-            q = str(query.get("q") or "")[:200]
+            q = query.get("q", "")
 
             def disconnected() -> bool:
                 # A superseded fetch may already have gone away while the shared index was warming up.
@@ -1343,7 +1352,8 @@ class Handler(BaseHTTPRequestHandler):
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
         elif len(parts) == 5 and parts[:2] == ["api", "sessions"] and parts[3] in ("images", "queued-images"):
-            if not PICTURE.fullmatch(parts[4]):
+            pattern = QUEUED_PICTURE if parts[3] == "queued-images" else PICTURE
+            if not pattern.fullmatch(parts[4]):
                 raise ApiError(404, "No such image.")
             folder = hub.controller(parts[2]).dir
             if parts[3] == "queued-images":

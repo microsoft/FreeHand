@@ -67,6 +67,44 @@ def test_wechat_drop_is_a_removable_card_and_sends_the_original_reference(attach
     assert page.eval("input.value === '' && view.files.length === 0 && $('thumbs').hidden")
 
 
+def test_text_attachments_keep_selection_order_when_the_second_read_finishes_first(attachments):
+    page, model = attachments
+    page.eval("""{
+      const first = new File(['before'], 'before.txt');
+      first.text = () => new Promise(resolve => window.finishFirst = resolve);
+      attach([first, new File(['after'], 'after.txt')]);
+    }""")
+    page.wait_for("view.files.some(f => f.name === 'after.txt')")
+    names = "[...document.querySelectorAll('#thumbs .file-name')].map(el => el.textContent)"
+    assert page.eval(names) == ["before.txt", "after.txt"]
+    page.eval("finishFirst('before')")
+    page.wait_for("!pendingAttachments().length")
+    assert page.eval(names) == ["before.txt", "after.txt"]
+    assert page.eval("draftFiles[draftKey()].map(f => f.name)") == ["before.txt", "after.txt"]
+    page.eval("send()")
+    page.wait_for("document.body.textContent.includes('Read the file reference.')")
+    sent = model.requests[0]["input"][0]["content"][0]["text"]
+    assert sent.endswith("before.txt:\n```txt\nbefore\n```\n\nafter.txt:\n```txt\nafter\n```")
+
+
+def test_later_drop_and_removal_keep_the_slots_of_pending_and_failed_files(attachments):
+    page, _ = attachments
+    page.eval("""{
+      const slow = new File(['first'], 'slow.txt');
+      slow.text = () => new Promise(resolve => window.finishSlow = resolve);
+      attach([new File(['remove'], 'remove.txt'), slow, new File(['\\0'], 'bad.txt')]);
+    }""")
+    page.wait_for("view.files.length === 1 && Boolean(document.querySelector('#thumbs .bad'))")
+    assert drop(page)
+    click(page, '#thumbs .file button')
+    assert page.eval("Boolean(document.querySelector('#thumbs .reading + .bad + .file-card'))")
+    page.eval("finishSlow('first')")
+    page.wait_for("!pendingAttachments().length")
+    assert page.eval("Boolean(document.querySelector('#thumbs .file:not(.reading) + .bad + .file-card'))")
+    click(page, '#thumbs .bad button')
+    assert page.eval("view.files.map(f => f.name)") == ["slow.txt", NAME]
+
+
 def test_document_only_send_does_not_run_a_slash_command(attachments):
     page, model = attachments
     drop(page, '月度考勤 "final" 1.xlsx')

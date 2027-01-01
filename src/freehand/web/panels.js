@@ -177,7 +177,7 @@
       const message = await commitMessage(); if (!message) return;
       if (!await sure(tr("Commit and push?"), tr("All changes are committed on $1 and pushed to $2.",
         s.branch, to), tr("Commit & push"))) return;
-      result = await post("git", { action: "commit-push", message, confirm: true, expect });
+      result = await post("git", { action: "commit-push", message, confirm: true, expect, branch: s.branch });
       toast(tr("Committed and pushed"));
     } else if (action === "commit-push-pr" || action === "push-pr" || action === "pr") {
       const message = action === "commit-push-pr" ? await commitMessage() : "";
@@ -187,7 +187,7 @@
       if (!await sure(tr("Open a pull request?"),
         tr("$1 is pushed to $2 and a pull request into $3 is opened $4.",
           s.branch, s.remote, s.default, how), tr("Continue"))) return;
-      result = await post("git", { action: "create-pr", message, confirm: true, expect });
+      result = await post("git", { action: "create-pr", message, confirm: true, expect, branch: s.branch });
       if (result.url) openUrl(result.url);
       toast(result.created ? tr("Pull request opened") : tr("Opened the pull request page"));
     } else if (action === "push") {
@@ -443,7 +443,8 @@
   addEventListener("freehand-session-created", (event) => {
     const { id, worktree } = event.detail;
     if (!worktree || !id) return;
-    view.nextWorktree = null;
+    // Another project may have its own choice by the time this session is created.
+    if (view.nextWorktree === worktree) view.nextWorktree = null;
     const setup = scripts.filter((s) => s.setup);
     // The user can switch conversations before setup starts or between scripts.
     setTimeout(guard(async () => {
@@ -734,9 +735,13 @@
   addEventListener("freehand-state", () => {
     const key = placeKey();
     const busy = Boolean(view.state?.busy);
+    // The welcome names the chosen project before its overview replaces the previous folder.
+    branchChip.disabled = Boolean(view.going && view.going.cwd !== view.cwd);
     if (key !== lastKey) {
+      if (view.menuFrom === branchChip) closeMenus();
+      summaryReq += 1;
       lastKey = key; summary = null; scriptsFor = ""; scripts = [];
-      if (!view.session || key.startsWith("s:")) view.nextWorktree = view.session ? null : view.nextWorktree;
+      view.nextWorktree = null;                         // the branch and its base belong to the previous project
       drawAll(); soon(0); terminal.sessionChanged();
     } else if (wasBusy && !busy) soon(400);                 // a turn has ended: what it changed shows
     wasBusy = busy;

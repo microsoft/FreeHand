@@ -13,13 +13,26 @@
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1]); };
   const defaultKeys = { new: "Mod+N", switcher: "Mod+K", settings: "Mod+,", sidebar: "Mod+B",
     files: "Alt+1", git: "Alt+2", terminal: "Mod+J", tasks: "Alt+4", health: "Alt+5", panel: "Mod+Alt+B" };
-  let recordingKey = false;
+  let cancelRecording = null;
+  dialog.addEventListener("close", () => { if (!dialog.open) cancelRecording?.(); });
   const syncKeys = () => {
     const keys = { ...defaultKeys, ...recall("freehand.keybindings", {}) };
     desktop?.setShortcuts?.(keys).catch(() => toast("Native shortcut settings could not be updated."));
     const hint = $("new").querySelector("kbd");
     if (hint) hint.textContent = keys.new.replace("Mod+", MOD);
   };
+  function cleanShortcuts(allowed) {
+    const saved = recall("freehand.keybindings", {});
+    const reset = new Set(Object.keys(saved).filter(id => !Object.hasOwn(defaultKeys, id) || !allowed(saved[id])));
+    // Restoring one default can displace another shortcut, whose own default may also have been reused.
+    for (const id of reset) {
+      delete saved[id];
+      for (const [other, key] of Object.entries(saved)) {
+        if (key === defaultKeys[id]) reset.add(other);
+      }
+    }
+    if (reset.size) keep("freehand.keybindings", saved);
+  }
   let selected = "files";
   // a commit message being written outlives the Git panel being drawn again (a stage, an unstage, a refresh), one per
   // repository; it is let go once committed
@@ -723,9 +736,10 @@
           selection.classList.add("git-selection");
           patch.tabIndex = 0;
           const detail = el("div", "wb-review");
-          const show = async (file, staged) => {
+          const show = async (file, staged = file.worktree === " ") => {
             const id = ++patchRequest;
             const diff = await request("git-diff", { path: file.path, staged: staged ? "1" : "0",
+              from: staged && file.index === "R" ? file.from : "",
               untracked: file.index === "?" ? "1" : "0" }, sid);
             if (id !== patchRequest || !active(list)) return;
             // coloured as the conversation's diffs are, and opened with the file rather than below the fold
@@ -756,7 +770,7 @@
               if (check.checked) chosen.add(f); else chosen.delete(f);
               selection.hidden = !chosen.size;
             });
-            const name = button("", () => show(f, false), "file-name");
+            const name = button("", () => show(f), "file-name");
             const code = `${f.index}${f.worktree}`.trim() || "M";
             const fresh = code[0] === "?";           // git's own "??" says nothing to a person; U as editors have it
             const state = el("span", `git-st st-${fresh ? "U" : code[0]}`, fresh ? "U" : code);
@@ -818,7 +832,7 @@
             || ["AA", "DD"].includes(`${f.index}${f.worktree}`))) {
             content.append(text("Resolve conflicting files in your editor, then stage."));
           }
-          if (data.files.length) show(data.files[0], false).catch(() => {});
+          if (data.files.length) show(data.files[0]).catch(() => {});
         },
         History() {
           content.replaceChildren();
@@ -1242,7 +1256,8 @@
         const d = new Date();
         if (p === "year") d.setFullYear(d.getFullYear() - back, 0, 1);
         else if (p === "month") d.setMonth(d.getMonth() - back, 1);
-        else d.setDate(d.getDate() - 7 * (back + 1));
+        // A week is today and the six days before it, the days the chart has a bar for.
+        else d.setDate(d.getDate() - 6 - 7 * back);
         d.setHours(0, 0, 0, 0);
         return d.getTime() / 1000;
       };
@@ -2782,24 +2797,31 @@
           terminal: tr("Terminal"), panel: tr("Side panel"), files: tr("Files"),
           git: "Git", tasks: tr("Activity"), health: tr("About") }[id] || label(id);
         const bind = button(pretty(bindings[id] || fallback), () => {
+          cancelRecording?.();
           bind.textContent = tr("Press keys…");
           bind.classList.add("recording");
-          recordingKey = true;
+          cancelRecording = () => {
+            document.removeEventListener("keydown", capture, true);
+            cancelRecording = null;
+            bind.classList.remove("recording");
+            bind.textContent = pretty(bindings[id] || fallback);
+          };
           const capture = (e) => {
+            // A tab switch can detach the pane before the dialog's close event runs.
+            if (!active(body)) { cancelRecording(); return; }
             e.preventDefault(); e.stopImmediatePropagation();
             if (["Meta", "Control", "Alt", "Shift"].includes(e.key)) return;
-            document.removeEventListener("keydown", capture, true);
-            recordingKey = false;
-            bind.classList.remove("recording");
-            if (!active(body)) return;
-            if (e.key === "Escape") { bind.textContent = pretty(bindings[id] || fallback); return; }
+            cancelRecording();
+            if (e.key === "Escape") return;
             const combo = chord(e);
             if (!(e.altKey || e.ctrlKey || e.metaKey) || e.key.length !== 1
+              || (desktop?.setShortcuts && !supportedKey(combo))
               || ["Mod+Q", "Mod+W", "Mod+R", "Mod+L", "Mod+T", "Mod+C", "Mod+V", "Mod+X", "Mod+Z", "Mod+A"]
                 .includes(combo)
+              || (desktop && combo === "Mod+O")  // Open Folder is a fixed File menu item.
               || Object.entries({ ...defaultKeys, ...bindings }).some(([k, v]) => k !== id && v === combo)) {
               toast("Choose a unique modified shortcut. Editing and system shortcuts are reserved.");
-              bind.textContent = pretty(bindings[id] || fallback); return;
+              return;
             }
             bindings[id] = combo; keep("freehand.keybindings", bindings); bind.textContent = pretty(combo); syncKeys();
           };
@@ -2887,6 +2909,9 @@
     },
   };
 
+  // Match the accelerator syntax accepted by the desktop set-shortcuts handler.
+  const supportedKey = (key) => typeof key === "string" && key.includes("+")
+    && /^(?:Mod\+)?(?:Alt\+)?(?:Shift\+)?[A-Z0-9,./;`=-]$/.test(key);
   function chord(e) {
     const key = /^Key[A-Z]$/.test(e.code || "") ? e.code.slice(3)
       : /^Digit[0-9]$/.test(e.code || "") ? e.code.slice(5) : e.key.toUpperCase();
@@ -2894,7 +2919,7 @@
       .filter(Boolean).join("+");
   }
   document.addEventListener("keydown", (event) => {
-    if (recordingKey || event.isComposing || dialog.open) return;
+    if (event.isComposing || dialog.open) return;
     const bindings = { ...defaultKeys, ...recall("freehand.keybindings", {}) };
     const combo = chord(event), found = Object.entries(bindings).find(([, key]) => key === combo);
     // in the terminal every key is the shell's, but the ones that hide it or the panel
@@ -3084,6 +3109,8 @@
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings") : tr("Side panel"),
       run: () => open(s[0]),
     })) };
+  // Older versions allowed a second binding for Open Folder. Don't send it back to the menu on startup.
+  if (desktop) cleanShortcuts(key => key !== "Mod+O");
   const ready = applyAppearance();
   ready.then(refreshUpdate);
   addEventListener("freehand-language", () => {
@@ -3096,5 +3123,17 @@
     updateConnectionChecks();
     if (view.drawer === "workbench" && selected === "tasks") void open(selected);
   });
+  if (desktop?.setShortcuts) {
+    // One unsupported binding saved by an older version would still block every subsequent menu update.
+    const saved = recall("freehand.keybindings", {});
+    const reserved = ["Mod+Q", "Mod+W", "Mod+R", "Mod+L", "Mod+T", "Mod+C", "Mod+V", "Mod+X", "Mod+Z", "Mod+A"];
+    // Unchanged defaults take priority. Preserve valid swaps and let cleanShortcuts cascade any resets.
+    const used = new Set(Object.entries(defaultKeys).filter(([id]) => !Object.hasOwn(saved, id)).map(([, key]) => key));
+    cleanShortcuts(key => {
+      if (!supportedKey(key) || reserved.includes(key) || used.has(key)) return false;
+      used.add(key);
+      return true;
+    });
+  }
   syncKeys();
 })();

@@ -80,7 +80,9 @@
   min-width: 100%; }
 .data-table td, .data-table th { padding: 6px 10px; border: 1px solid var(--hair); text-align: left; max-width: 360px;
   overflow-wrap: anywhere; }
-.data-table th { position: sticky; top: 0; background: var(--side); font-weight: 600; }
+.data-table th { background: var(--side); font-weight: 600; }
+/* Every row is positioned, so later rows would paint over the pinned header without a z-index. */
+.data-table tr:first-child { position: sticky; top: 0; z-index: 1; }
 .wb-card { border: 1px solid var(--hair); border-radius: var(--radius-m); padding: 12px; display: flex;
   flex-direction: column; gap: 8px; }
 .workbench progress { width: 100%; accent-color: var(--ink); }
@@ -100,7 +102,7 @@
   padding: 8px 12px; border-radius: var(--radius-m); font-size: var(--text-s); margin-bottom: 8px; text-align: left; }
 .draft-storage-status[hidden] { display: none; }
 :root { --user-font-size: var(--text-l); }
-#input, #log .say, #log .user { font-size: var(--user-font-size); }
+#input, #log .say, #log .you { font-size: var(--user-font-size); }
 :root[data-font="mono"] #input, :root[data-font="mono"] #log .say { font-family: ui-monospace, monospace; }
 :root[data-font="serif"] #input, :root[data-font="serif"] #log .say { font-family: Georgia, "Songti SC", serif; }
 :root[data-density="compact"] #sessions .row { padding-top: 3px; padding-bottom: 3px; }
