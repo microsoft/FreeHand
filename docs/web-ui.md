@@ -7,6 +7,8 @@ add model tools, change messages, or introduce automatic agent workflows.
 
 - New installations open in **Dark**. **Settings → Appearance → Theme** still offers Light and System;
   an explicit choice is preserved, including on the first frame of the opening animation.
+- On Linux, **View → Auto-hide Menu Bar** hides the application menu without hiding the title bar. Press **Alt**
+  to show the menu temporarily or turn auto-hide off. The choice is remembered across restarts.
 - **Enter** sends a message; while working it steers the current task (live where the service supports it,
   otherwise at the next model step). **Cmd-Enter** on macOS, **Ctrl-Enter** elsewhere queues a separate follow-up
   until the current turn finishes. When idle, either sends immediately. **Shift-Enter** inserts a new line.

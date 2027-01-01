@@ -194,6 +194,7 @@ function titleBarColors(dark) {
 }
 function windowChrome(platform, dark) {
   if (platform === "darwin") return { titleBarStyle: "hiddenInset" };
+  if (platform === "linux") return { autoHideMenuBar: readState().autoHideMenuBar === true };
   if (platform !== "win32") return {};
   return { titleBarStyle: "hidden", titleBarOverlay: { ...titleBarColors(dark), height: TITLE_BAR_HEIGHT } };
 }
@@ -206,7 +207,8 @@ function buildMenu() {
   // did not. Ctrl+= zooms in as it does in a browser, and so do the number pad's keys.
   const zoomKeys = mac ? [] : [["zoomIn", "CmdOrCtrl+="], ["zoomIn", "CmdOrCtrl+numadd"],
     ["zoomOut", "CmdOrCtrl+numsub"]].map(([role, accelerator]) => ({ role, accelerator, visible: false }));
-  const shortcuts = readState().shortcuts || {};
+  const state = readState();
+  const shortcuts = state.shortcuts || {};
   const accelerator = (name, fallback) => (shortcuts[name] || fallback).replace("Mod", "CmdOrCtrl");
   const settings = { label: "Settings…", accelerator: accelerator("settings", "Mod+,"), click: () => tell("settings") };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
@@ -238,7 +240,15 @@ function buildMenu() {
                                { type: "separator" }, { role: "reload" }, { role: "toggleDevTools" },
                                { type: "separator" },
                                { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, ...zoomKeys,
-                               { type: "separator" }, { role: "togglefullscreen" }] },
+                               { type: "separator" }, { role: "togglefullscreen" },
+      ...(process.platform === "linux" ? [{ label: "Auto-hide Menu Bar", type: "checkbox",
+        checked: state.autoHideMenuBar === true, click: (item, window) => {
+          if (!window) return;
+          remember({ autoHideMenuBar: item.checked });
+          window.setAutoHideMenuBar(item.checked);
+          window.setMenuBarVisibility(!item.checked);
+        } }] : []),
+    ] },
     { role: "windowMenu" },
     { label: "Help", submenu: [
       { label: "Service Health & Recovery", click: () => tell("workbench", "health") },

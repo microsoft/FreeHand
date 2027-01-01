@@ -1,4 +1,4 @@
-// The Windows window's top edge and the zoom shortcuts, from the real main.js, without launching Electron.
+// Window chrome, menus and zoom shortcuts from the real main.js, without launching Electron.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -6,12 +6,13 @@ const vm = require("node:vm");
 const main = fs.readFileSync(path.join(__dirname, "..", "desktop", "main.js"), "utf8");
 const slice = (from, to) => main.slice(main.indexOf(from), main.indexOf(to));
 
-function load(platform) {
+function load(platform, state = {}) {
   const listeners = {}, overlays = [];
   let template;
   const context = vm.createContext({
     quitLabel: () => "Quit Freehand completely", quitFreehand() {},
-    process: { platform }, readState: () => ({}), tell() {}, pickFolder() {}, checkUpdates() {}, dialog: {},
+    process: { platform }, readState: () => state, remember: (changes) => Object.assign(state, changes),
+    tell() {}, pickFolder() {}, checkUpdates() {}, dialog: {},
     Menu: { setApplicationMenu() {}, buildFromTemplate: (items) => { template = items; } },
     ipcMain: { on: (name, fn) => { listeners[name] = fn; } },
     trusted: (event) => Boolean(event && event.trusted),
@@ -20,11 +21,12 @@ function load(platform) {
   vm.runInContext(slice("const TITLE_BAR_HEIGHT", "// A hidden Electron window may have"), context);
   vm.runInContext(slice('ipcMain.on("title-bar"', 'ipcMain.handle("set-shortcuts"'), context);
   vm.runInContext("buildMenu()", context);
-  const items = template.flatMap((menu) => menu.submenu || []);
+  const menuItems = () => template.flatMap((menu) => menu.submenu || []);
+  const items = menuItems();
   // copied out of the other realm, whose arrays are not this one's
   const keys = (role) => JSON.parse(JSON.stringify(items.filter((item) => item.role === role && item.accelerator)
     .map((item) => [item.accelerator, item.visible])));
-  return { context, listeners, overlays, items, keys };
+  return { context, listeners, overlays, items, keys, menuItems };
 }
 
 const windows = load("win32");
@@ -44,8 +46,31 @@ assert.deepEqual(chrome("win32", true), { titleBarStyle: "hidden",
 // no background of their own: a dialog's dimming of the page reaches the corner the buttons are in
 assert.deepEqual(chrome("win32", false).titleBarOverlay, { color: "#00000000", symbolColor: "#18181b", height: 32 });
 assert.deepEqual(chrome("darwin", true), { titleBarStyle: "hiddenInset" });
-assert.deepEqual(chrome("linux", true), {}, "Linux keeps the title bar its desktop draws");
+assert.deepEqual(chrome("linux", true), { autoHideMenuBar: false });
 assert.ok(main.includes("...windowChrome(process.platform, nativeTheme?.shouldUseDarkColors)"));
+
+const state = {};
+const linux = load("linux", state);
+const autoHide = (target) => target.menuItems().find((item) => item.label === "Auto-hide Menu Bar");
+assert.equal(autoHide(windows), undefined);
+assert.equal(autoHide(load("darwin")), undefined);
+assert.equal(autoHide(linux).type, "checkbox");
+assert.equal(autoHide(linux).checked, false);
+const menuCalls = [];
+const window = {
+  setAutoHideMenuBar: (value) => menuCalls.push(["autoHide", value]),
+  setMenuBarVisibility: (value) => menuCalls.push(["visible", value]),
+};
+autoHide(linux).click({ checked: true }, window);
+assert.deepEqual(menuCalls, [["autoHide", true], ["visible", false]]);
+assert.equal(state.autoHideMenuBar, true);
+vm.runInContext("buildMenu()", linux.context);
+assert.equal(autoHide(linux).checked, true);
+const reopened = load("linux", { ...state });
+assert.equal(vm.runInContext('windowChrome("linux", true).autoHideMenuBar', reopened.context), true);
+autoHide(reopened).click({ checked: false }, window);
+assert.deepEqual(menuCalls.slice(2), [["autoHide", false], ["visible", true]]);
+assert.equal(vm.runInContext('windowChrome("linux", true).autoHideMenuBar', reopened.context), false);
 
 // The page's theme recolours the window's buttons; nothing else may reach the native call.
 const send = (target, event, symbolColor) => target.listeners["title-bar"](event, symbolColor);
