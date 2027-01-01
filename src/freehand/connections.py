@@ -248,8 +248,6 @@ def mutate(request: dict) -> dict:
         require(isinstance(name, str) and 0 < len(name.strip()) <= 80, "Name the connection (1–80 characters).")
         key = request.get("key")
         require(key is None or isinstance(key, str) and 0 < len(key.strip()) <= 20000, "Invalid API key.")
-        require(not (key or request.get("remove_key")) or config["provider"] != providers.COPILOT,
-                "Use GitHub Copilot sign-in instead of saving an API key.")
         require(not (key and request.get("remove_key")), "Choose either replacing or removing the key.")
     models = clean_models(request.get("models")) if operation == "models" else None
     if operation in ("models", "icon"):
@@ -264,6 +262,18 @@ def mutate(request: dict) -> dict:
         if cid:
             require(cid in profiles, "Connection not found.", 404)
         if operation == "save":
+            if "preset" in request:
+                # Add connection can finish an existing profile long after the form opened. Apply the preset
+                # to the current profile, keeping edits made in the meantime, before writing any key.
+                preset = request["preset"]
+                require(cid and isinstance(preset, dict), "Choose an existing connection and a service preset.")
+                current = profiles[cid]["config"]
+                require(identity(current) == identity(config), "Connection changed. Reopen Models and try again.", 409)
+                name = profiles[cid]["name"]
+                changes = {k: v for k, v in preset.items() if current.get(k) == config.get(k)}
+                config = validate({**current, **changes})
+            require(not (key or request.get("remove_key")) or config["provider"] != providers.COPILOT,
+                    "Use GitHub Copilot sign-in instead of saving an API key.")
             if cid == data["active_connection"] or request.get("default") is True:
                 require(config.get("model") or session.DEFAULT_MODELS.get(config["provider"]),
                         "Choose a default model before using this connection for new conversations.")

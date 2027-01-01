@@ -35,11 +35,15 @@ if (process.platform === "win32") {
 
 contextBridge.exposeInMainWorld("freehandDesktop", {
   platform: process.platform,
+  ...(process.platform === "win32" ? { quitFreehand: () => ipcRenderer.invoke("quit-freehand") } : {}),
   pickFolder: () => ipcRenderer.invoke("pick-folder"),
   setShortcuts: (keys) => ipcRenderer.invoke("set-shortcuts", keys),
   saveAs: (name) => ipcRenderer.invoke("save-as", String(name)),
   restartService: () => ipcRenderer.invoke("restart-service"),
   automaticUpdates: (value) => ipcRenderer.invoke("automatic-updates", value),
+  updateSettings: (mode) => ipcRenderer.invoke("update-settings", mode),
+  workFinished: () => ipcRenderer.send("work-finished"),
+  installUpdate: () => ipcRenderer.invoke("install-update"),
   checkUpdates: () => ipcRenderer.invoke("check-updates"),
   saveUIState: (changes) => ipcRenderer.invoke("save-ui-state", changes),
   ackUIState: (changes) => ipcRenderer.invoke("ack-ui-state", changes),

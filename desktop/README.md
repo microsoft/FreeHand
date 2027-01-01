@@ -6,8 +6,10 @@ development checkout prefers its own `.venv` CLI, then an installed `freehand`. 
 is none) and shows its page. Sessions, settings and credentials are the ones the terminal uses (`~/.freehand`), so
 a session started in one can be continued in the other.
 
-The server outlives the app: quitting the app, or closing its window, leaves running turns running, and opening it
-again shows them where they are. It is found through `~/.freehand/web.json` (address and token, readable by your
+On Windows, closing the window hides it in the system tray and keeps the service running. **Quit Freehand completely**
+from the tray or Settings → About (also Ctrl+Q) saves drafts and stops the service and app when no tasks or integrated
+terminals are running. On other platforms, quitting the app leaves running turns running, and opening it again shows
+them where they are. The server is found through `~/.freehand/web.json` (address and token, readable by your
 account only), ends by itself after ten minutes with nothing running and no window open, and is replaced by the
 next start when Freehand was updated, unless something is running in it.
 
@@ -165,8 +167,7 @@ code signing and notarization before accepting signed artifacts. `allow_unsigned
 - **stable**: uses GitHub's latest stable release and excludes both GitHub prereleases and prerelease version strings.
 
 Neither channel installs an older or equal version. A channel is selected at build time, not inferred from the version
-suffix. There is no periodic background polling or download without confirmation. Downloading alone does not
-opt into installation on ordinary app quit.
+suffix. The selected channel applies to both background and manual checks.
 
 Publishing is an explicit workflow input and creates **one draft** after the shared CI checks and all native
 builds succeed. The publishing job checks file hashes/sizes, combines both macOS architectures into `latest-mac.yml`,
@@ -178,24 +179,44 @@ The official repository is fixed in `updates.js` and `scripts/release-updates.js
 
 ### Checking and installing updates
 
-Installed builds check shortly after startup. **Settings → About → Automatic updates** is on by default.
-Turn it off to keep notifications without background downloads or automatic installation. **Check for updates**
-also works on demand.
-Development and smoke builds do not check at startup.
+Installed builds check about 15 seconds after startup and every six hours while running, including in the Windows
+tray. After sleep, the next service heartbeat checks once if overdue. **Check for updates** works on demand and
+resets the six-hour interval. Development and smoke builds do not check automatically.
+
+New Windows and AppImage profiles start on **Automatic**. The first window explains that Freehand can restart
+in the background and links to **Settings → About → Automatic updates**. Upgrading or reinstalling with an
+existing profile keeps its policy, including **Install on quit**. An unreadable profile never enables restarts.
+
+When an update is available, hover over **Updates** at the top right or focus it with the keyboard to see the
+version and action. Click once to perform that action, even after choosing **Later**. On Windows and AppImage,
+clicking with a verified download requests **Install and restart** immediately, subject to the work and save checks.
+
+- **Automatic** downloads in the background. Windows and AppImage try to restart when the download is verified.
+  In the foreground, a 30-second warning lets you **Install and restart** or choose **Later** (six hours for
+  this version in the current run). In the background the app can restart immediately, including in the Windows
+  tray. You can still install a pending update by quitting completely. Hiding to the tray is not a quit.
+- **Notify only** shows an in-app notice without automatically downloading anything.
+- **Off** skips scheduled checks. You can always use **Check for updates** yourself.
+
+A running turn, a queued message, sign-in, an integrated terminal or an unsafe edit can defer a restart. About
+shows what is waiting. Freehand checks again when it sees work finish and on the next service heartbeat (about
+one minute). Reading settings, an open browser tab or an independent CLI process does not by itself prevent a
+restart. Freehand saves chat and Git drafts, checks for new work again before stopping the service, and restores
+the conversation and window state. An app hidden in the tray stays hidden. A failed save cancels the restart.
+
 Background downloads require the matching asset from the official release and verify its byte count and SHA-256
 against the GitHub release API before use. This detects damaged downloads, not a compromised publisher; it is not
 code signing. Windows security policy and Linux authorization can still block installation.
 
-- Windows x64 runs the per-user NSIS preview installer on idle quit. Linux x64 keeps the installed format:
+- Windows x64 runs the per-user NSIS preview installer. Linux x64 keeps the installed format:
   AppImage is replaced at its current path, deb uses apt-get and Fedora RPM uses dnf. The latter two require
   pkexec and administrator approval. Other Linux builds use manual downloads.
 - Ad-hoc signed Mac previews download the matching DMG. Choose **Show in Finder**, quit Freehand and install
-  manually. After **Later**, **Check for updates** can reveal the verified disk image again.
+  manually. macOS is not restarted automatically.
 - Signed Mac applications keep the separate, confirmed ZIP update path. Both releases must be marked signed.
   Native signature validation completes before the local service is stopped. Do not change signing identity.
-- Background installation never initiates a quit. A running task or integrated terminal, an incomplete download,
-  failed draft save or refused shutdown defers installation. Closing the window still quits normally. The next
-  startup checks for a current release before reusing any verified cached file.
+- A running task or integrated terminal, an incomplete download, a failed draft save or a refused shutdown
+  defers installation. The next startup checks for a current release before reusing any verified cached file.
 - Manual checks retain the existing confirmation dialogs and official download links. Unsupported packages
   never select another architecture. For a failed installation, use the matching official installer.
 

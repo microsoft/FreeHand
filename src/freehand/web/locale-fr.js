@@ -1,4 +1,15 @@
 export default {
+  "This connection does not support side questions.": "Cette connexion ne prend pas en charge les questions annexes.",
+  "Stopped after 2 minutes. The answer may be incomplete.":
+    "Arrêt après 2 minutes. La réponse est peut-être incomplète.",
+  "The answer was cut off before it finished.": "La réponse a été coupée avant la fin.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "Le modèle a essayé d’utiliser un outil au lieu de répondre. Essayez de reformuler la question.",
+  "No answer was returned.": "Aucune réponse n’a été renvoyée.",
+  "Side question": "Question en aparté",
+  "Side questions take text only.": "Les questions en aparté acceptent uniquement du texte.",
+  "ask about the current context (separate request, tools disabled)":
+    "poser une question sur le contexte actuel (requête distincte, outils désactivés)",
   "$1 d": "$1 j",
   "$1 turns · $2–$3 of $4": "$1 tours · $2–$3 sur $4",
   "Turn $1: $2": "Tour $1 : $2",
@@ -65,6 +76,7 @@ export default {
   "$1 must be a JSON object.": "$1 doit être un objet JSON.",
   "$1 of $2": "$1 sur $2",
   "$1 of interface data · $2 terminals": "$1 de données d’interface · Terminaux : $2",
+  "$1 questions": "$1 questions",
   "$1 questions for you": "Questions à votre attention : $1",
   "$1 removed": "$1 retiré",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -88,6 +100,7 @@ export default {
   "(next turn)": "(prochain tour)",
   "(no title)": "(sans titre)",
   "/ commands · @ files · ! your own shell": "/ commandes · @ fichiers · ! votre propre shell",
+  "1 question": "1 question",
   "1 question for you": "1 question pour vous",
   "7 days": "7 jours",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -162,7 +175,9 @@ export default {
   "Add “$1”": "Ajouter « $1 »",
   "Added": "Ajout effectué",
   "Additional folder added": "Dossier supplémentaire ajouté",
+  "Additional folder added; file access is off": "Dossier supplémentaire ajouté sans accès aux fichiers",
   "Additional folder removed": "Dossier supplémentaire retiré",
+  "Additional folder removed and file access revoked": "Dossier supplémentaire retiré et accès aux fichiers révoqué",
   "Additional folders": "Dossiers supplémentaires",
   "Additional folders…": "Dossiers supplémentaires…",
   "Address": "Adresse",
@@ -240,6 +255,27 @@ export default {
     "Le mode automatique privilégie ChatGPT pour le point de terminaison officiel d’OpenAI. "
       + "Utilisez une clé API pour les services compatibles ou désactivez l’authentification pour un "
       + "serveur local.",
+  "Notify only": "Notifier uniquement",
+  "Install on quit": "Installer à la fermeture",
+  "Check for updates without downloading them.": "Rechercher les mises à jour sans les télécharger.",
+  "Freehand $1 downloaded": "Freehand $1 téléchargé",
+  "Freehand $1 is available": "Freehand $1 est disponible",
+  "Install and restart": "Installer et redémarrer",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "Mises à jour automatiques activées. Freehand peut enregistrer votre travail et redémarrer, même en arrière-plan.",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "Redémarre après avoir enregistré votre travail. Au premier plan, vous avez 30 secondes pour reporter.",
+  "Only check when I ask.": "Vérifier uniquement à ma demande.",
+  "Freehand $1 will restart in $2 s": "Redémarrage pour installer Freehand $1 dans $2 s",
+  "Later": "Plus tard",
+  "Waiting for work to finish. Freehand will retry automatically.":
+    "Freehand réessaiera dès que le travail sera terminé.",
+  "Close integrated terminals to update without interrupting them.":
+    "Fermez les terminaux intégrés avant la mise à jour pour ne pas les interrompre.",
+  "Finish editing or save your drafts before restarting.":
+    "Terminez la modification ou enregistrez vos brouillons avant de redémarrer.",
+  "Postponed for 6 hours. You can update now.": "Reporté de 6 heures. Vous pouvez mettre à jour maintenant.",
+  "Could not install the update. Try again later.": "Échec de l’installation. Réessayez plus tard.",
   "Automatic updates": "Mises à jour automatiques",
   "Available": "Disponible",
   "Available models": "Modèles disponibles",
@@ -315,6 +351,8 @@ export default {
   "Close terminal…": "Fermer le terminal…",
   "Close the sidebar": "Fermer la barre latérale",
   "Close this terminal": "Fermer ce terminal",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Fermer la fenêtre réduit Freehand dans la zone de notification. Quitter arrête aussi le service local.",
   "Codex CLI was not installed.": "Codex CLI n’a pas été installé.",
   "Collapse queued message": "Réduire le message en attente",
   "Comfortable": "Confortable",
@@ -390,6 +428,8 @@ export default {
   "Copy diagnostics": "Copier les informations de diagnostic",
   "Copy image": "Copier l’image",
   "Copy its path": "Copier son chemin",
+  "Link copied": "Lien copié",
+  "Copy link address": "Copier l’adresse du lien",
   "Copy path": "Copier le chemin",
   "Copy reply": "Copier la réponse",
   "Copy saved": "Copie enregistrée",
@@ -574,6 +614,9 @@ export default {
   "Feedback added to draft": "Commentaires ajoutés au brouillon",
   "Fetch": "Récupérer",
   "Fewer providers": "Moins de fournisseurs",
+  "File access allowed across this project": "Accès aux fichiers autorisé pour tout le projet",
+  "File access allowed for this conversation": "Accès aux fichiers autorisé pour cette conversation",
+  "File access revoked": "Accès aux fichiers révoqué",
   "File path copied": "Chemin du fichier copié",
   "File preview": "Aperçu du fichier",
   "File preview unavailable. Your selection has not changed.":
@@ -914,6 +957,10 @@ export default {
   "Nothing to go back to yet": "Aucun état antérieur pour le moment",
   "Nothing to revert": "Aucune modification à annuler",
   "Nothing used on this plan in this period.": "Aucune utilisation de ce forfait sur cette période.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]:
+    "Aucun commit n’a été créé : il reste des conflits non résolus dans $1. Résolvez-les, indexez les "
+      + "fichiers dans le panneau Git, puis recommencez le commit.",
   "Notifications": "Notifications",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
@@ -936,8 +983,6 @@ export default {
   "Ollama (local)": "Ollama (local)",
   "On": "Activé",
   "On $1": "Sur $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Une seule boucle, un seul outil bash et une transcription que le modèle modifie lui-même.",
   "Only archived sessions": "Sessions archivées uniquement",
   "Only chosen": "Sélection uniquement",
   "Only the $1 turned on below. The service is not asked.":
@@ -1010,6 +1055,8 @@ export default {
   "Pinned": "Épinglées",
   "Pinned to the top": "Épinglé en haut",
   "Pinned to the top of the list": "Épinglé en haut de la liste",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP n’est pas chiffré : d’autres personnes sur le réseau pourraient lire votre clé API et vos messages.",
   "Plan limits": "Limites du forfait",
   "Pop stash": "Appliquer et retirer le stash",
   "Press keys…": "Appuyez sur les touches…",
@@ -1058,6 +1105,7 @@ export default {
   "Quick switcher": "Accès rapide",
   "Quick switcher results": "Résultats du sélecteur rapide",
   "Quiet": "Discret",
+  "Quit Freehand completely": "Quitter complètement Freehand",
   "Ran $1 command": "$1 commande exécutée",
   "Ran $1 commands": "Commandes exécutées : $1",
   "Read only · $1": "Lecture seule · $1",
@@ -1155,6 +1203,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "Les éléments examinés disparaissent de cette liste, mais restent visibles dans « Tout ».",
   "Rewind": "Revenir en arrière",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Retour effectué, mais aucun contexte enregistré n’a été trouvé : le modèle peut encore se "
+      + "souvenir d’une partie de ce qui a suivi ce message.",
   "Rewound": "Retour en arrière effectué",
   "Room between lines of lists and messages": "Interligne des listes et des messages",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1364,6 +1415,8 @@ export default {
   "The conversation starts in a new folder on branch $1, from $2":
     "La conversation démarre dans un nouveau dossier sur la branche $1, à partir de $2",
   "The conversation will go back to before this message.": "La conversation reviendra à son état d’avant ce message.",
+  "The current branch changed. Review the branch and try again.":
+    "La branche actuelle a changé. Vérifiez la branche, puis réessayez.",
   "The diff is long; only its beginning is shown.": "Le diff est long ; seul le début est affiché.",
   "The editor that Open in editor uses": "Éditeur utilisé par la commande « Ouvrir dans l’éditeur »",
   "The file checkpoint is still being saved. Only the conversation will be undone.":
@@ -1416,6 +1469,7 @@ export default {
     "Thème, police et espacement. Le thème s’applique à toutes les fenêtres.",
   "There is no session yet": "Aucune session pour le moment",
   "Thinking": "Réflexion",
+  "Thinking (status)": "Réflexion en cours",
   "This browser cannot show notifications.": "Ce navigateur ne peut pas afficher de notifications.",
   "This connection lists no models.": "Cette connexion ne répertorie aucun modèle.",
   "This conversation and new ones": "Cette conversation et les nouvelles",
@@ -1487,6 +1541,8 @@ export default {
     "Outils fournis par les serveurs MCP. Le modèle y accède depuis bash avec freehand mcp.",
   "Trash": "Corbeille",
   "Trash is empty.": "La corbeille est vide.",
+  "Retry compaction and continue": "Réessayer de résumer et continuer",
+  "Your messages are saved. Retrying may incur charges.": "Messages enregistrés. Un nouvel essai peut être facturé.",
   "Try again": "Réessayer",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Activez les modèles à afficher. D’ici là, le sélecteur affiche tous les modèles proposés par le service.",
@@ -1527,6 +1583,9 @@ export default {
     "Utilisez un nom de variable en majuscules pour la clé, par exemple CUSTOM_API_KEY.",
   "Use folder name": "Utiliser le nom du dossier",
   "Use for new conversations": "Utiliser pour les nouvelles conversations",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "Utilisez HTTPS pour un hôte situé hors de votre propre réseau : HTTP enverrait la clé API sans "
+      + "chiffrement.",
   "Use worktree": "Utiliser un worktree",
   "Use your ChatGPT plan": "Utiliser votre forfait ChatGPT",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
@@ -1598,6 +1657,7 @@ export default {
   "Wrap diff lines": "Retour à la ligne dans les diffs",
   "Wrap long lines": "Retour automatique à la ligne",
   "Write a skill": "Rédiger une compétence",
+  "Writing": "Rédaction en cours",
   "Writing a reply": "Rédaction d’une réponse",
   "Yes, I trust this folder": "Oui, je fais confiance à ce dossier",
   "Yesterday": "Hier",
@@ -1615,6 +1675,11 @@ export default {
   "Your model. Your files. Room to get things done.": "Votre modèle. Vos fichiers. De l’espace pour avancer.",
   "Your resource's name, as it appears in its endpoint address.":
     "Le nom de votre ressource, tel qu’il apparaît dans l’adresse de son point de terminaison.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "Votre shell a mis trop de temps à démarrer ; Freehand n’a donc pas pu lire les clés API qui y sont "
+      + "définies. Enregistrez la clé dans les réglages ou retirez les commandes lentes des fichiers de "
+      + "démarrage de votre shell.",
   "Your skills": "Vos compétences",
   "Zoom in": "Zoom avant",
   "Zoom level": "Niveau de zoom",
@@ -1740,7 +1805,11 @@ export default {
   "Not a text file": "Ce n’est pas un fichier texte",
   "Could not read this file": "Impossible de lire ce fichier",
   "This image could not be read back": "Impossible de relire cette image",
-  "take back": "reprendre",
+  "Up next": "À suivre",
+  "Show less": "Voir moins",
+  "Collapse": "Réduire",
+  "Take back": "Reprendre",
+  "$1 more": "$1 de plus",
   "Back to the question, before the model reads it": "Revenir à la question avant que le modèle ne la lise",
   "Back into the input, before the model reads it":
     "Remettre dans le champ de saisie avant que le modèle ne lise le message",
@@ -1909,6 +1978,18 @@ export default {
   "Remove worktree?": "Supprimer l’arbre de travail ?",
   "Remove skill?": "Supprimer la compétence ?",
   "restored": "Restauration effectuée",
+  "Ask a side question": "Poser une question annexe",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Posez une question sur cette conversation sans l’interrompre. Le modèle répond à partir de ce qu’il "
+      + "a déjà vu.",
+  "Temporary: not saved, and cleared when the page reloads":
+    "Temporaire : non enregistré, et effacé au rechargement de la page",
+  "ask a side question without interrupting the model": "poser une question annexe sans interrompre le modèle",
+  "Add files and more": "Ajouter des fichiers et plus",
+  "Send now": "Envoyer maintenant",
+  "Stop the current step and send the waiting messages now":
+    "Arrêter l’étape en cours et envoyer maintenant les messages en attente",
+  "The model has read it already.": "Le modèle l’a déjà lu.",
   "Linked": "Liée",
   "A linked skill is read-only here. Edit it where it lives.":
     "Une compétence liée est en lecture seule ici. Modifiez-la à son emplacement d’origine.",

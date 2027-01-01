@@ -1,4 +1,14 @@
 export default {
+  "This connection does not support side questions.": "Это подключение не поддерживает побочные вопросы.",
+  "Stopped after 2 minutes. The answer may be incomplete.": "Остановлено через 2 минуты. Ответ может быть неполным.",
+  "The answer was cut off before it finished.": "Ответ оборвался, не закончившись.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "Вместо ответа модель попыталась использовать инструмент. Попробуйте переформулировать вопрос.",
+  "No answer was returned.": "Ответ не получен.",
+  "Side question": "Попутный вопрос",
+  "Side questions take text only.": "Попутный вопрос может содержать только текст.",
+  "ask about the current context (separate request, tools disabled)":
+    "спросить о текущем контексте (отдельный запрос, инструменты отключены)",
   "$1 d": "$1 дн.",
   "$1 turns · $2–$3 of $4": "Ходов: $1 · $2–$3 из $4",
   "Turn $1: $2": "Ход $1: $2",
@@ -63,6 +73,7 @@ export default {
   "$1 must be a JSON object.": "$1 должен быть объектом JSON.",
   "$1 of $2": "$1 из $2",
   "$1 of interface data · $2 terminals": "Данные интерфейса: $1 · Терминалов: $2",
+  "$1 questions": "Вопросов: $1",
   "$1 questions for you": "Вопросов к вам: $1",
   "$1 removed": "Убрано: $1",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -86,6 +97,7 @@ export default {
   "(next turn)": "(следующий ход)",
   "(no title)": "(без названия)",
   "/ commands · @ files · ! your own shell": "/ команды · @ файлы · ! ваша командная оболочка",
+  "1 question": "1 вопрос",
   "1 question for you": "К вам 1 вопрос",
   "7 days": "7 дней",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -157,7 +169,9 @@ export default {
   "Add “$1”": "Добавить «$1»",
   "Added": "Добавлено",
   "Additional folder added": "Дополнительная папка добавлена",
+  "Additional folder added; file access is off": "Добавлена дополнительная папка без доступа к файлам",
   "Additional folder removed": "Дополнительная папка убрана",
+  "Additional folder removed and file access revoked": "Дополнительная папка удалена, доступ к файлам отозван",
   "Additional folders": "Дополнительные папки",
   "Additional folders…": "Дополнительные папки…",
   "Address": "Адрес",
@@ -232,6 +246,27 @@ export default {
       + "authentication for a local server."]:
     "В автоматическом режиме для официального эндпоинта OpenAI предпочтителен вход через ChatGPT. "
       + "Для совместимых сервисов используйте ключ API, а для локального сервера отключите аутентификацию.",
+  "Notify only": "Только уведомлять",
+  "Install on quit": "Установить при выходе",
+  "Check for updates without downloading them.": "Проверять обновления, не загружая их.",
+  "Freehand $1 downloaded": "Freehand $1 загружен",
+  "Freehand $1 is available": "Доступен Freehand $1",
+  "Install and restart": "Установить и перезапустить",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "Автообновление включено. Freehand может сохранить вашу работу и перезапуститься даже в фоновом режиме.",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "Перезапуск после сохранения работы. В активном окне есть 30 секунд, чтобы отложить его.",
+  "Only check when I ask.": "Проверять только по запросу.",
+  "Freehand $1 will restart in $2 s": "Перезапуск для установки Freehand $1 через $2 с",
+  "Later": "Позже",
+  "Waiting for work to finish. Freehand will retry automatically.":
+    "Freehand повторит попытку после завершения работы.",
+  "Close integrated terminals to update without interrupting them.":
+    "Закройте встроенные терминалы, чтобы обновление не прервало их работу.",
+  "Finish editing or save your drafts before restarting.":
+    "Завершите правки или сохраните черновики перед перезапуском.",
+  "Postponed for 6 hours. You can update now.": "Отложено на 6 часов. Обновить можно и сейчас.",
+  "Could not install the update. Try again later.": "Не удалось установить обновление. Повторите попытку позже.",
   "Automatic updates": "Автоматические обновления",
   "Available": "Доступно",
   "Available models": "Доступные модели",
@@ -303,6 +338,8 @@ export default {
   "Close terminal…": "Закрыть терминал…",
   "Close the sidebar": "Закрыть боковую панель",
   "Close this terminal": "Закрыть этот терминал",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "При закрытии окна Freehand сворачивается в трей. При выходе также останавливается локальная служба.",
   "Codex CLI was not installed.": "Codex CLI не установлен.",
   "Collapse queued message": "Свернуть сообщение в очереди",
   "Comfortable": "Свободно",
@@ -377,6 +414,8 @@ export default {
   "Copy diagnostics": "Копировать диагностические данные",
   "Copy image": "Копировать изображение",
   "Copy its path": "Копировать путь",
+  "Link copied": "Ссылка скопирована",
+  "Copy link address": "Копировать адрес ссылки",
   "Copy path": "Копировать путь",
   "Copy reply": "Копировать ответ",
   "Copy saved": "Копия сохранена",
@@ -558,6 +597,9 @@ export default {
   "Feedback added to draft": "Отзыв добавлен в черновик",
   "Fetch": "Получить изменения (fetch)",
   "Fewer providers": "Меньше провайдеров",
+  "File access allowed across this project": "Доступ к файлам разрешён для всего проекта",
+  "File access allowed for this conversation": "Доступ к файлам разрешён для этого разговора",
+  "File access revoked": "Доступ к файлам отозван",
   "File path copied": "Путь к файлу скопирован",
   "File preview": "Просмотр файла",
   "File preview unavailable. Your selection has not changed.": "Предпросмотр файла недоступен. Ваш выбор не изменился.",
@@ -888,6 +930,10 @@ export default {
   "Nothing to go back to yet": "Пока не к чему вернуться",
   "Nothing to revert": "Нет изменений для отмены",
   "Nothing used on this plan in this period.": "За этот период на этом тарифе ничего не использовано.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]:
+    "Коммит не создан: есть неразрешённые конфликты в $1. Разрешите их, добавьте файлы в индекс на "
+      + "панели Git и создайте коммит снова.",
   "Notifications": "Уведомления",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
@@ -910,8 +956,6 @@ export default {
   "Ollama (local)": "Ollama (локально)",
   "On": "Вкл.",
   "On $1": "В ветке $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Один цикл, один инструмент bash и журнал беседы, который модель редактирует сама.",
   "Only archived sessions": "Только архивные сессии",
   "Only chosen": "Только выбранные",
   "Only the $1 turned on below. The service is not asked.":
@@ -981,6 +1025,8 @@ export default {
   "Pinned": "Закреплённые",
   "Pinned to the top": "Закреплено вверху",
   "Pinned to the top of the list": "Закреплено вверху списка",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP не шифруется: другие люди в сети могут прочитать ваш ключ API и сообщения.",
   "Plan limits": "Лимиты тарифа",
   "Pop stash": "Применить изменения и удалить запись из stash",
   "Press keys…": "Нажмите клавиши…",
@@ -1029,6 +1075,7 @@ export default {
   "Quick switcher": "Быстрый переход",
   "Quick switcher results": "Результаты поиска для быстрого переключения",
   "Quiet": "Тихий режим",
+  "Quit Freehand completely": "Полностью выйти из Freehand",
   "Ran $1 command": "Выполнено команд: $1",
   "Ran $1 commands": "Выполнено команд: $1",
   "Read only · $1": "Только чтение · $1",
@@ -1127,6 +1174,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "Просмотренные элементы исчезают из этого списка, но остаются в разделе «Все».",
   "Rewind": "Откатить",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Откат выполнен, но сохранённый контекст не найден, поэтому модель может помнить часть "
+      + "того, что было после этого сообщения.",
   "Rewound": "Откат выполнен",
   "Room between lines of lists and messages": "Межстрочный интервал в списках и сообщениях",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1328,6 +1378,8 @@ export default {
   "The conversation starts in a new folder on branch $1, from $2":
     "Беседа начнётся в новой папке в ветке $1 на основе $2",
   "The conversation will go back to before this message.": "Беседа вернётся к состоянию до этого сообщения.",
+  "The current branch changed. Review the branch and try again.":
+    "Текущая ветка изменилась. Проверьте ветку и повторите попытку.",
   "The diff is long; only its beginning is shown.": "Результат сравнения слишком длинный. Показано только его начало.",
   "The editor that Open in editor uses": "Редактор для команды «Открыть в редакторе»",
   "The file checkpoint is still being saved. Only the conversation will be undone.":
@@ -1377,6 +1429,7 @@ export default {
     "Тема, шрифт и интервалы. Тема применяется ко всем окнам.",
   "There is no session yet": "Сессии пока нет",
   "Thinking": "Размышление",
+  "Thinking (status)": "Думает",
   "This browser cannot show notifications.": "Этот браузер не поддерживает уведомления.",
   "This connection lists no models.": "Список моделей для этого подключения пуст.",
   "This conversation and new ones": "Эта беседа и новые беседы",
@@ -1442,6 +1495,8 @@ export default {
     "Инструменты MCP-серверов. Модель обращается к ним из bash с помощью команды freehand mcp.",
   "Trash": "Корзина",
   "Trash is empty.": "Корзина пуста.",
+  "Retry compaction and continue": "Повторить сжатие и продолжить",
+  "Your messages are saved. Retrying may incur charges.": "Сообщения сохранены. Повторная попытка может быть платной.",
   "Try again": "Повторить",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Включите модели, которые нужно показывать в списке. До этого в меню выбора будут видны все "
@@ -1455,7 +1510,7 @@ export default {
   "Unarchived": "Извлечено из архива",
   "Undo": "Отменить",
   "Undo restore": "Отменить восстановление",
-  "Undo these": "Отменить выбранное",
+  "Undo these": "Отменить все изменения",
   "Undo those changes": "Отменить эти изменения",
   "Unknown model": "Неизвестная модель",
   "Unpin": "Открепить",
@@ -1481,6 +1536,8 @@ export default {
     "Имя переменной с ключом должно быть в верхнем регистре, например CUSTOM_API_KEY.",
   "Use folder name": "Использовать имя папки",
   "Use for new conversations": "Использовать для новых бесед",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "Используйте HTTPS для узла за пределами вашей сети: по HTTP ключ API был бы отправлен без шифрования.",
   "Use worktree": "Использовать рабочее дерево",
   "Use your ChatGPT plan": "Использовать подписку ChatGPT",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
@@ -1552,6 +1609,7 @@ export default {
   "Wrap diff lines": "Переносить строки в представлении различий",
   "Wrap long lines": "Переносить длинные строки",
   "Write a skill": "Написать навык",
+  "Writing": "Пишет",
   "Writing a reply": "Подготовка ответа",
   "Yes, I trust this folder": "Да, я доверяю этой папке",
   "Yesterday": "Вчера",
@@ -1569,6 +1627,10 @@ export default {
   "Your model. Your files. Room to get things done.": "Ваша модель. Ваши файлы. Простор для работы.",
   "Your resource's name, as it appears in its endpoint address.":
     "Имя вашего ресурса в том виде, в котором оно указано в адресе конечной точки.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "Ваша оболочка запускалась слишком долго, поэтому Freehand не смог прочитать заданные в ней ключи "
+      + "API. Сохраните ключ в настройках или уберите медленные команды из файлов запуска оболочки.",
   "Your skills": "Ваши навыки",
   "Zoom in": "Увеличить масштаб",
   "Zoom level": "Масштаб",
@@ -1687,7 +1749,11 @@ export default {
   "Not a text file": "Не текстовый файл",
   "Could not read this file": "Не удалось прочитать файл",
   "This image could not be read back": "Не удалось повторно прочитать изображение",
-  "take back": "отозвать",
+  "Up next": "Далее",
+  "Show less": "Свернуть",
+  "Collapse": "Свернуть",
+  "Take back": "Отозвать",
+  "$1 more": "Ещё $1",
   "Back to the question, before the model reads it": "Вернуться к вопросу, пока модель его не прочитала",
   "Back into the input, before the model reads it": "Вернуть в поле ввода, пока модель не прочитала сообщение",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -1852,6 +1918,17 @@ export default {
   "Remove worktree?": "Удалить рабочее дерево?",
   "Remove skill?": "Удалить навык?",
   "restored": "Восстановлено",
+  "Ask a side question": "Задать побочный вопрос",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Спросите об этом разговоре, не прерывая его. Модель отвечает на основе того, что уже видела.",
+  "Temporary: not saved, and cleared when the page reloads":
+    "Временно: не сохраняется и исчезает при перезагрузке страницы",
+  "ask a side question without interrupting the model": "задать побочный вопрос, не прерывая модель",
+  "Add files and more": "Добавить файлы и другое",
+  "Send now": "Отправить сейчас",
+  "Stop the current step and send the waiting messages now":
+    "Остановить текущий шаг и сразу отправить ожидающие сообщения",
+  "The model has read it already.": "Модель уже прочитала это сообщение.",
   "Linked": "Связанный",
   "A linked skill is read-only here. Edit it where it lives.":
     "Связанный навык здесь доступен только для чтения. Измените его в исходном месте.",

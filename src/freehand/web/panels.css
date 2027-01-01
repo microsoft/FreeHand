@@ -23,6 +23,13 @@
   #composer .bar #model { flex: 0 0 auto; max-width: 66%; }
 }
 
+/* Keep the branch picker reachable even when the composer is narrower than a phone. */
+@container (max-width: 328px) {
+  #composer .bar .chip.branch { flex: none; min-width: 30px; height: 30px; padding: 0; justify-content: center; }
+  #composer .bar .chip.branch span { display: none; }
+  #composer .bar #model { flex-shrink: 1; }
+}
+
 /* The side panel's tabs, in its header where a title would be: one segmented control, as the window's own */
 .drawer-tabs { display: inline-flex; gap: 0; padding: 2px; border-radius: var(--radius-m); background: var(--fill);
                flex: none; overflow-x: auto; scrollbar-width: none; }
@@ -60,12 +67,17 @@
 .term-tab .icon .i { width: 12px; height: 12px; }
 .term-tab.on { background: rgba(255, 255, 255, .09); }
 .term-tab.on > button:first-child { color: #fff; }
-.termdock .terminal-screen { flex: 1; min-height: 0; height: auto; max-height: none; resize: none; overflow: auto;
+/* Rows and columns are fitted to this box, so a scrollbar must not change its size: the vertical one has its room from
+   the start, and a row left too wide by a resize is cut until it is drawn again, never given a horizontal one. */
+.termdock .terminal-screen { flex: 1; min-height: 0; height: auto; max-height: none; resize: none;
+            overflow: hidden auto; scrollbar-gutter: stable;
             margin: 0; padding: 6px 10px; font: var(--text-m)/1.35 var(--mono); white-space: pre;
             background: var(--term-bg); color: var(--term-fg); border: 0; border-radius: 0; cursor: text; }
 .termdock .terminal-screen > div { min-height: 1.35em; }
-.termdock .terminal-screen .cursor { background: var(--term-fg); color: var(--term-bg); }
-.termdock:not(:focus-within) .terminal-screen .cursor { background: none; color: inherit;
+.termdock:focus-within .terminal-screen .cursor { background: var(--cursor-bg, var(--term-fg));
+            color: var(--cursor-fg, var(--term-bg)); }
+/* The block's background is the character's foreground when the cursor is hollow. */
+.termdock:not(:focus-within) .terminal-screen .cursor { color: var(--cursor-bg, var(--term-fg));
             outline: 1px solid rgba(228, 228, 231, .6); outline-offset: -1px; }
 .term-input { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 .term-status { font-size: var(--text-xs); color: #71717a; padding: 2px 10px 4px; flex: none; white-space: nowrap;

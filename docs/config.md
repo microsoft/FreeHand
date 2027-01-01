@@ -57,7 +57,7 @@ own `config.json`.
 | `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
 | `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max`, `persistent` | `high` | `/effort`, `--effort` |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
-| `api_base` | a URL | the provider's own | final API URL (no redirects); OpenAI URLs include `/v1` |
+| `api_base` | a URL | the provider's own | final API URL (no redirects); OpenAI URLs include `/v1`; Settings accepts `http://` only for this computer and your local network |
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
 | `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
@@ -445,6 +445,7 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `theme` | `dark`, `light`, `auto` | asked of the terminal | written by `/theme`; `auto` asks the terminal at every start |
 | `editor_mode` | `emacs`, `vim` | `emacs` | the input's keys; written by `/vim` |
 | `mouse` | `true`, `false` | `true` | `false` leaves selection and scrolling to the terminal; written by `/mouse` |
+| `keys` | `{"answer": "f4"}` | `{"answer": "f2"}` | terminal only: the key that leaves a pending question for your draft and returns to it, a function key (not F3) or Ctrl with a letter such as `ctrl-y` |
 | `show_thinking` | `titles`, `full`, `off` | `titles` | terminal only (`/thinking`); ignored by web/desktop |
 | `web_theme` | `dark`, `light`, `system` | `dark` | the colours of `freehand web` and the desktop app |
 | `web_projects` | object | none | added and hidden folders and custom [project names](#sidebar-lists) |

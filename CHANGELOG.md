@@ -6,6 +6,79 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-30
+
+### Added
+- Choose from 16 languages in **Settings → Appearance** in the browser or desktop app. On first use, Freehand
+  follows your browser's language preferences. Switching languages leaves conversations and code alone.
+  **Settings → About** shows the same tagline as the home screen (#1215, #1225).
+- On Windows, closing the desktop window hides it in the system tray. Use the tray icon to reopen it or choose
+  **Quit Freehand completely** (Ctrl+Q) to stop the app and its local service (#1224).
+- Click a web link in a full-screen terminal reply to open it. Over SSH or without a desktop, Freehand copies the
+  address instead. Pasting without text can attach a clipboard image in terminals such as VS Code's (#1288, #1290).
+- See connection names and customize connection badges in the browser and desktop app. Once loaded, local images
+  in replies stay with the conversation even if the original files disappear (#1183, #1217).
+
+### Changed
+- **File undo has storage limits.** Freehand skips common partial downloads and files over 10 MiB. If a turn
+  exceeds the 100 MiB budget or disk space runs low, Freehand skips the file checkpoint. Each session keeps up to
+  100 checkpoints. File history expires after 30 days without a new checkpoint or recorded turn end. Conversations
+  and working files are not deleted. See [Undo](docs/usage.md#undo) for exclusions and cleanup (#1200).
+- The rewind dialog defaults to the conversation alone, without waiting for a file scan. Choose **Revert file changes**
+  to preview affected files. After a forced rewind, **Put them back** restores whole saved files and can overwrite
+  later edits (#1211, #1282).
+- **Progress updates**, **Proactive questions** and **Next question** in **Settings → General** apply to new,
+  open and resumed conversations. A running turn keeps its settings. The first two also apply in the interactive
+  terminal. The model gets clearer guidance on when to ask a question (#1218, #1220).
+- In the terminal, questions open as cards without losing your draft. Click a choice or press its number to answer.
+  F2 switches between the question and your draft. Terminals that support true colour use it by default (#1289, #1291).
+- In the browser and desktop app, Activity marks questions awaiting an answer. Each question shows task status and
+  lists choices in one column. After **Try again**, live progress shows whether Freehand is retrying, thinking,
+  writing or running a tool (#1222, #1283, #1285).
+- Copy web links from replies and Markdown previews. Formatted link labels and linked images are clickable.
+  Image thumbnails keep their proportions and wrapped checklist items stay aligned (#1206, #1212, #1223, #1286).
+- Persistent MCP servers now run per repository or, outside a repository, per folder. An explicit server `cwd`
+  still takes precedence. Native Windows still starts a server for each call (#1188).
+- Direct OpenAI Responses requests with `gpt-6.3-astra` automatically put fixed instructions first for cache reuse.
+  Gateways, Persistent mode and compaction requests keep the original order (#1184, #1203).
+
+### Fixed
+- Freehand saves tool calls before running them and records each result as it finishes. After an interruption,
+  a resumed session can see completed results. Check any command without a saved result before repeating it (#685).
+- When the context window fills up, Freehand no longer runs or replays incomplete output. It stops retrying
+  context errors even when a server sends `Retry-After`, and distinguishes oversized HTTP requests from a full
+  context window (#1210, #1259, #1281).
+- Headless runs record the task and keep a file checkpoint for rewind. If a provider rejects a transcript edited
+  while Freehand was closed, Freehand can restore the last accepted version (#299, #623).
+- **Stop** returns queued messages even if the reply just ended and keeps them until saved. Starting a chat with
+  a shell command preserves newly typed text. A failed command returns to its original conversation
+  (#1112, #1113, #1178, #1231).
+- Attachments stay with the first message until sending is confirmed. Recently edited drafts survive the 40-draft
+  limit. Conversations stay in last-message order when their status changes (#1111, #1121, #1216).
+- The first message uses the connection shown in the picker. Adding a connection preserves other saved edits and
+  matches unfinished connections by service, not by name (#1238, #1239, #1246).
+- ChatGPT sign-in reuses a pending request and waits for the login to be saved before reporting success. Copilot
+  sign-in no longer creates duplicate connections. Cancelled or unrelated sign-ins cannot replace the active one.
+  Settings scrolls to sign-in links and errors, and the composer refreshes after sign-in
+  (#1236, #1237, #1271, #1272, #1273, #1274, #1275).
+- The Git panel pushes a new feature branch based on `origin/main` to its own name rather than `main`.
+  Unstaging a rename now unstages both paths (#1190, #1243).
+- Markdown tables keep rows without outer pipes. Text selection stays on the intended row, and long matches remain
+  highlighted in **Go anywhere** and sidebar search (#1186, #1214, #1245).
+- Chat Completions can tell streamed tool calls apart when their indexes are missing or repeated. OpenRouter cost
+  tracking counts upstream charges when you bring your own key. Freehand stops retrying stream errors that report
+  exhausted credit (#562, #566, #781).
+- `/undo` reports a failed snapshot check instead of crashing. A terminal opened during shutdown keeps the local
+  service running. Windows cleans up temporary command files when startup fails (#1196, #1199, #1257).
+- Concurrent sign-ins no longer share a temporary credentials file. The configuration schema now reflects the
+  allowed Bash timeout range (#1202, #1253).
+
+### Security
+- Secure WebSocket and HTTPS proxy connections require TLS 1.2 or newer. Freehand checks provider hostnames more
+  strictly and limits editor commands and HTML preview addresses (#1255).
+- The desktop build now uses `tar` 8.2.3 and `minimatch` 11.0.31 to address security advisories in the packaging
+  tools (#1296, #1325).
+
 ## [0.2.1] - 2026-12-28
 
 ### Added

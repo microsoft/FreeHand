@@ -14,6 +14,13 @@ const ICONS = {
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
   stop: "M8.5 8.5h7v7h-7z", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",
+  clip: "M19.5 11.5l-7.8 7.8a4.6 4.6 0 0 1-6.5-6.5l8.2-8.2a3.1 3.1 0 0 1 4.4 4.4l-8.2 8.2"
+    + "a1.6 1.6 0 0 1-2.2-2.2l7.4-7.4",
+  bubble: "M5.5 5h13A1.5 1.5 0 0 1 20 6.5v9a1.5 1.5 0 0 1-1.5 1.5H12l-4 3.5V17H5.5"
+    + "A1.5 1.5 0 0 1 4 15.5v-9A1.5 1.5 0 0 1 5.5 5z",
+  book: "M6.5 4H19v16H6.5A1.5 1.5 0 0 1 5 18.5v-13A1.5 1.5 0 0 1 6.5 4z"
+    + "M5 18.5A1.5 1.5 0 0 1 6.5 17H19M9 8h6",
+  plug: "M9 3.5V8M15 3.5V8M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v3.5",
   plus: "M12 5v14M5 12h14", search: "M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM20 20l-4.4-4.4",
   chev: "M9 6l6 6-6 6", down: "M7 10l5 5 5-5", up: "M7 14l5-5 5 5", back: "M15 6l-6 6 6 6",
   external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
@@ -28,7 +35,10 @@ const ICONS = {
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
   pencil: "M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20zM14 7l3 3",
   copy: "M9 9h10v10H9zM5 15V5h10",
+  upgrade: "M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18M12 16V8m-4 4 4-4 4 4",
   download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
+  takeBack: "M9 5l-6 6 6 6M4 11h10a7 7 0 0 1 7 7v1",
+  clock: "M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0zM12 6.5V12l3.75 2.25",
   rewind: "M4.5 9.5A8 8 0 1 1 6 16.5M4 4.5v5h5",
   branch: "M6 4v10M6 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9.5c0 5-6 4-11 7",
   pin: "M9 4h6M10 4v5.5L7 13h10l-3-3.5V4M12 13v7",
@@ -48,6 +58,7 @@ const ICONS = {
   activity: "M3 12h4l3-7 4 14 3-7h4",
   prompt: "M5 7.5l4.5 4.5L5 16.5M12 17h7", columns: "M4 5h16v14H4zM12 5v14",
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
+  questionCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.4 9.4a2.7 2.5 0 1 1 4 2.2Q12 12.4 12 13.7M12 17h.01",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
   alert: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5v5.5M12 16.5h.01",
 };
@@ -89,7 +100,7 @@ const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const view = {
   cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, tool: null,
   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
-  label: "", workDescription: "", filter: "",
+  phase: "Thinking", filter: "",
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], sidebar: null,
   asks: new Map(),                 // what each request that did not wait asked, by its id: see lateReply
@@ -117,7 +128,7 @@ const readResponse = async (response) => {
   return data;
 };
 
-async function api(path, body, signal) {
+async function api(path, body, signal, onDelta) {
   const headers = { ...window.freehandAuthHeaders() };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const options = body === undefined ? { headers, signal } : { method: "POST", headers, body: JSON.stringify(body) };
@@ -126,6 +137,21 @@ async function api(path, body, signal) {
     response = await fetch(path, { ...options, signal });
   } catch {                                           // the browser's "Failed to fetch" says nothing to act on
     throw Object.assign(new Error(GONE), { code: "gone" });
+  }
+  if (onDelta && response.ok && response.headers.get("Content-Type")?.startsWith("application/x-ndjson")) {
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("The side question stream ended early.");
+      const records = (pending + value).split("\n");
+      pending = records.pop();
+      for (const line of records) {
+        const record = JSON.parse(line);
+        if (typeof record.text === "string") return record;
+        onDelta(record.delta);
+      }
+    }
   }
   return readResponse(response);
 }
@@ -244,7 +270,12 @@ function placeToasts() {
   }
   // Keeping the host inside the active dialog also keeps Undo buttons out of the modal's inert subtree.
   if (popover && host.childElementCount && !host.matches(":popover-open")) host.showPopover();
+  // Show the newest three notices together. Measure layout, not the entrance animation's translated bounds.
+  const last = host.lastElementChild, start = host.children[host.childElementCount - 3];
+  const height = last ? last.offsetTop + last.offsetHeight : 0;
+  host.style.height = start ? `${height - start.offsetTop}px` : "";
   clearOfComposer(parent === document.body);
+  host.classList.toggle("scrolling", height > host.clientHeight);
 }
 
 // Over the page itself a notice is centred on the conversation, not the window, and stands above the composer when
@@ -262,7 +293,7 @@ function clearOfComposer(page) {
 }
 
 // *mark* "done": a finished session's notice, led by the same check as its notification
-function toast(text, action = null, mark = null) {
+function toast(text, action = null, mark = null, persistent = false) {
   const host = toastHost, node = el("div", "toast");
   if (mark === "done") {
     const badge = el("span", "toast-mark");
@@ -275,10 +306,11 @@ function toast(text, action = null, mark = null) {
   const pause = () => clearTimeout(timer);
   const leave = () => {
     if (!node.isConnected) return;
+    if (host.matches(".scrolling:is(:hover, :focus-within)")) { arm(); return; }
     node.classList.add("out");
     setTimeout(() => node.remove(), 200);
   };
-  const arm = () => { pause(); timer = setTimeout(leave, action ? 6000 : 3000); };
+  const arm = () => { if (persistent) return; pause(); timer = setTimeout(leave, action ? 6000 : 3000); };
   node.addEventListener("pointerenter", pause);
   node.addEventListener("pointerleave", arm);
   node.addEventListener("focusin", pause);
@@ -301,8 +333,10 @@ function toast(text, action = null, mark = null) {
     new MutationObserver(() => placeToasts()).observe($("latest"), { attributes: true, attributeFilter: ["hidden"] });
     addEventListener("resize", () => placeToasts());
   }
+  const follow = !host.classList.contains("scrolling") || host.scrollHeight - host.scrollTop <= host.clientHeight + 1;
   host.append(node);
   placeToasts();
+  if (follow && host.classList.contains("scrolling")) host.scrollTop = host.scrollHeight;
   arm();
   return node;
 }
@@ -345,6 +379,8 @@ function notice(text, { copyDiag = false } = {}) {
   }
   box.append(close);
   box.hidden = false;
+  // An open dialog covers the page and this box with it: say it above the dialog too.
+  if (document.querySelector("dialog[open]")) toast(text, ["Dismiss", () => notice("")]);
 }
 
 const guard = (fn, scoped = false) => async (...args) => {
@@ -386,8 +422,14 @@ async function copy(text, said = "copied", button = null) {
       clearTimeout(button._copyTimer);
       button.replaceChildren(icon("check"));
       button.classList.add("copied");
-      button.title = "Copied";
-      button.setAttribute("aria-label", "Copied");
+      if (button.matches(".web-copy")) {
+        button.removeAttribute("title");
+        button.setAttribute("aria-label", said);
+        showLinkConfirmation(button, said);
+      } else {
+        button.title = "Copied";
+        button.setAttribute("aria-label", "Copied");
+      }
       button._copyTimer = setTimeout(() => {
         const [html, title, label] = button._copyOriginal;
         button.innerHTML = html;
@@ -594,6 +636,13 @@ function popMenu(anchor, rows, cls = "", point = null) {
 // ---- dialogs ------------------------------------------------------------------------------------------------------
 const dialog = $("dialog");
 let dialogResolve = null;
+// Reading settings is safe. A transient editor or an unfinished attachment is not.
+dialog.addEventListener("input", event => {
+  if (!dialog.classList.contains("settings")) return;
+  if (event.target.matches?.("textarea, input:is(:not([type]),[type=text],[type=url],[type=password],[type=number])")) {
+    event.target.dataset.pendingEdit = "true";
+  }
+});
 // A dismissal is a click on the backdrop, not a drag that happens to end there.
 function dismissOnOutside(box, done) {
   let down = null;
@@ -762,10 +811,11 @@ const log = $("log");
 // Following the newest lines until the person scrolls up, by any amount; back at the bottom, following again.
 const fromBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight;
 const nearBottom = () => view.stuck !== false;
+const showingWelcome = () => log.firstElementChild?.matches(".welcome:only-child");
 const syncLatest = () => {
   const b = $("latest");
   if (b) {
-    b.hidden = (nearBottom() && fromBottom() < 140) || !view.session;
+    b.hidden = !view.session || showingWelcome() || (nearBottom() && fromBottom() < 140);
     b.textContent = view.unseenContent ? "New content · Back to latest ↓" : "Back to latest ↓";
   }
 };
@@ -774,7 +824,8 @@ const toBottom = () => {
   if (view.replaying) return;                       // measuring every appended step forces layout of the growing log
   view.stuck = true;
   view.unseenContent = false;
-  log.scrollTop = log.scrollHeight;
+  // An empty conversation starts with setup instructions, not a latest message.
+  log.scrollTop = showingWelcome() ? 0 : log.scrollHeight;
   lastScrollTop = log.scrollTop;
   syncLatest();
 };
@@ -961,18 +1012,16 @@ function waitingForAnswer() {
   return Boolean(view.state?.questions?.some((q) => q.wait));
 }
 
-function liveDescription() {
-  if (waitingForAnswer()) return "Waiting for your answer";
-  return toolDescription(view.tool?.args) || view.workDescription;
-}
-
-// What the model says it is doing is shown as written; the app's own words follow the interface language.
+// Tool descriptions are the model's words, not interface labels. Only a running step owns the line.
 function liveIsModelText() {
-  return Boolean(liveDescription() && !view.state?.stopping && !waitingForAnswer());
+  return Boolean(!view.state?.stopping && !waitingForAnswer() && toolDescription(view.tool?.args));
 }
 
 function liveLabel() {
-  return view.state?.stopping ? "Stopping…" : liveDescription() || "Working";
+  if (view.state?.stopping) return "Stopping…";
+  if (waitingForAnswer()) return "Waiting for your answer";
+  if (view.tool) return toolDescription(view.tool.args) || "Working";
+  return view.phase;
 }
 
 function addTool(name, args) {
@@ -1159,7 +1208,7 @@ function foldRun(nodes, took, live = false) {
   const lastOf = (selector) => all.reduce((at, node, i) => (node.matches(selector) ? i : at), -1);
   const work = lastOf(WORK);
   const answer = lastOf(".say:not(.think)");
-  const inside = live ? all.filter((n) => n.matches(WORK))
+  const inside = live ? all.filter((n) => n.matches(WORK) || n.parentNode === box?.lastChild)
     : work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
       .filter((n) => !n.matches(".note:not(.viewed):not(.logline)"));
   if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
@@ -1169,7 +1218,7 @@ function foldRun(nodes, took, live = false) {
   }
   // While the model works, its line stays at the foot of the turn, and what the model says goes in above it as it
   // comes (add). The line used to move below each thing said once a command followed it: a sentence came in under
-  // "Working" and a moment later jumped above it. Once the turn is over the line heads it, over its answer.
+  // the live status and a moment later jumped above it. Once the turn is over the line heads it, over its answer.
   const first = nodes.find((n) => n !== box);
   if (live) { if (!box.isConnected || box.nextElementSibling) log.append(box); }
   else if (first && first !== box) first.before(box);
@@ -1208,6 +1257,25 @@ function foldLive() {
   const stick = nearBottom();
   foldRun(nodes, 0, true);
   if (stick) toBottom();
+}
+
+// A manual retry continues the same turn without another user message. Restore the folds that turn_end
+// closed, keeping the stretches before a follow-up or an answer to a question in the past.
+function resumeTurn() {
+  const root = view.replayRoot || log;
+  root.querySelector(".receipt .again")?.closest(".receipt").remove();
+  let latest = true;
+  for (let n = root.lastElementChild; n; n = n.previousElementSibling) {
+    if (n.matches(".turn")) n.classList.add(latest ? "live" : "part");
+    if (!n.matches(".you")) continue;
+    if (!n.matches(".queued") && !n.dataset.asked) break;
+    latest = false;
+  }
+  view.phase = "Retrying…";
+  if (view.replaying) return;
+  if (view.state && !view.state.busy) setState({ ...view.state, busy: true, stopping: false });
+  foldLive();
+  announce(freehandI18n.translate("Retrying…"));
 }
 
 // A message sent while the model worked comes in: the stretch before it is over, though the turn is not (part). It
@@ -1393,7 +1461,8 @@ function setWorking(on) {
 function tick() {
   const titles = log.querySelectorAll(".turn.live > summary > .shimmer");
   const title = titles[titles.length - 1];
-  if (title && title.dataset.label !== liveLabel()) {
+  if (title && (title.dataset.label !== liveLabel() ||
+      title.classList.contains("model-status") !== liveIsModelText())) {
     title.dataset.label = liveLabel();
     title.classList.toggle("model-status", liveIsModelText());
     title.textContent = liveLabel();
@@ -1408,7 +1477,7 @@ function tick() {
   }
 }
 setInterval(tick, 1000);
-const working = (label) => { view.label = label; tick(); };
+const working = (phase) => { view.phase = phase; tick(); };
 
 const ENDINGS = {
   interrupted: "Stopped",
@@ -1496,7 +1565,7 @@ function sentFileList(files, remove) {
 }
 // The server supplies this text for the model when only images were sent.
 const IMAGE_ONLY_TEXT = "(see the image)";
-function userNode(ev) {
+function userNode(ev, sent) {
   const node = el("div", "you" + (ev.queued ? " queued" : ""));
   if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
   const message = splitMessageFiles(ev.text);
@@ -1527,8 +1596,14 @@ function userNode(ev) {
     if (late) node.classList.add("reply");
     node.append(late ? replyBubble(late.pairs, late.skipped) : el("span", "text", message.text));
   }
-  // under the message, when the pointer is over it: copy it, or rewind to before it
   const actions = el("div", "acts");
+  if (sent > 0) {
+    const date = new Date(sent);
+    const time = el("time", "", clockTime(sent));
+    time.dateTime = date.toISOString();
+    time.title = date.toLocaleString(freehandI18n.dateLocale());
+    actions.append(time);
+  }
   const action = (name, title, act, cls = "") => {
     const b = el("button", "act " + cls);
     b.type = "button";
@@ -1868,6 +1943,37 @@ function showPictures(pictures, at) {
   }, "picture").finally(() => cleanup());
 }
 
+function showLinkConfirmation(button, text) {
+  const badge = el("span", "link-confirmation");
+  badge.dataset.label = text;
+  badge.setAttribute("aria-hidden", "true");
+  badge.append(icon("check"));
+  button.append(badge);
+  // Short links at the start of a line may not have enough room to expand to the left.
+  const viewport = button.closest(".table, #log, #drawer-body");
+  if (!viewport) return;
+  const bounds = viewport.getBoundingClientRect();
+  const left = badge.getBoundingClientRect().left;
+  if (left < bounds.left) badge.style.right = `${left - bounds.left}px`;
+}
+
+function bindMarkdown(node) {
+  // Keep the button outside the anchor so copying never follows the link, even for a linked image.
+  for (const link of node.querySelectorAll("a.web-link")) {
+    const wrap = el("span", "web-ref"), button = el("button", "web-copy");
+    button.type = "button";
+    button.title = "Copy link address";
+    button.setAttribute("aria-label", button.title);
+    button.append(icon("copy"));
+    button.addEventListener("click", () => {
+      copy(link.getAttribute("href"), freehandI18n.translate("Link copied"), button);
+    });
+    link.replaceWith(wrap);
+    wrap.append(link, button);
+  }
+  bindReplyImages(node);
+}
+
 function bindReplyImages(node) {
   for (const img of node.querySelectorAll("img.md-img")) {
     if (!view.session) { img.replaceWith(img.alt || img.dataset.path); continue; }
@@ -2015,12 +2121,16 @@ function showEvent(ev) {
     case "idle":
       setState(ev.state);
       if (!ev.state?.retry) clearRetry();
-      if (ev.state?.retry && atWork(ev.state)) retryState(ev.state.retry);
+      if (ev.state?.retry && atWork(ev.state)) {
+        retryState(ev.state.retry);
+        working("Retrying…");
+      }
       if (ev.state?.transport_notice && atWork(ev.state)) transportNotice(ev.state.transport_notice);
       if (ev.type === "idle") { pollOverview(true); refreshChanged(); }
       if (ev.problem) notice(ev.problem);           // a model chosen mid-turn that could not be set
       break;
     case "user":
+      noticeArrival(ev);
       if (!view.replaying) log.querySelector(".welcome")?.remove();
       const preview = !view.replaying && !ev.queued && log.querySelector(".you.pending-first");
       if (preview) preview.remove();
@@ -2029,7 +2139,7 @@ function showEvent(ev) {
       if (!view.replaying) removeWaiting(ev);
       if (view.sentPics && !ev.queued && !ev.pics) { ev = { ...ev, pics: view.sentPics }; view.sentPics = null; }
       if (ev.queued) foldPart(); else foldTurn(before);
-      view.workDescription = "";
+      view.phase = "Thinking";
       if (!ev.queued && !view.replaying && view.state && !view.state.busy) {   // sent from another tab
         view.turnStart = Date.now();
         setState({ ...view.state, busy: true, stopping: false });
@@ -2039,7 +2149,8 @@ function showEvent(ev) {
         if (!view.replaying) setChanges(null);        // a new message: nothing has changed since it yet
       }
       view.sent.push(ev.text);
-      const mine = add(userNode(ev));
+      // During replay a missing timestamp leaves the clock on the preceding event.
+      const mine = add(userNode(ev, view.replaying && !ev.at ? null : view.clock));
       mine.dataset.at = view.clock;
       if (!view.replaying && !preview) {              // the first message is already in place
         mine.classList.add("fresh");
@@ -2062,6 +2173,7 @@ function showEvent(ev) {
     }
     case "questions_changed":
     case "queue_changed":
+      noticeArrival(ev);
       if (!view.replaying) setState(ev.state);
       break;
     case "unqueued":
@@ -2097,10 +2209,7 @@ function showEvent(ev) {
       break;
     }
     case "turn_resume":
-      (view.replayRoot || log).querySelector(".receipt .again")?.closest(".receipt").remove();
-      if (!view.replaying && view.state && !view.state.busy) {
-        setState({ ...view.state, busy: true, stopping: false });
-      }
+      resumeTurn();
       break;
     case "model_call":
       view.replyTurn = ev.turn;
@@ -2109,7 +2218,8 @@ function showEvent(ev) {
       // the message is on disk by now (the request is being made), so the sidebar can list and order it
       if (view.relist) { view.relist = false; pollOverview(true); }
       closeBlocks();
-      working("thinking");
+      // Starting the request is not the same as hearing back from the model.
+      if (view.phase !== "Retrying…") working("Thinking");
       break;
     case "text":
       if (!view.text) {
@@ -2121,14 +2231,17 @@ function showEvent(ev) {
         if (!view.replaying && !ev.buffered) freshly(node);
       }
       feed(view.text, ev.delta, ev.buffered);
-      working("writing");
+      working("Writing");
       break;
     case "assistant":
+      view.phase = "Thinking";
       closeBlocks();
       endGroup();
       add(sayNode(ev.text, ev.cut ? "say cut" : "say", ev.turn));
       break;
     case "reasoning":
+      if (view.phase !== "Thinking") working("Thinking");
+      break;
     case "thought":
       // Work is described by tool titles; keep reasoning in session data, not in the conversation UI.
       break;
@@ -2144,9 +2257,7 @@ function showEvent(ev) {
       view.callNodes = new Set();
       closeBlocks();
       view.tool = addTool(ev.name, ev.args);
-      // Fast commands finish before the next status tick; keep their purpose through the following model call.
-      view.workDescription = toolDescription(ev.args) || view.workDescription;
-      working(toolDescription(ev.args) || "working");
+      working("Thinking");
       // The model edits its context with a command like any other, and the edit is only known once the command
       // has ended. A command that names the transcript is the best sign of one under way; if it was only a look,
       // the line goes away again.
@@ -2171,13 +2282,13 @@ function showEvent(ev) {
       else if (view.tool) endTool(view.tool, ev);
       view.tool = null;
       if (reply && atWork(view.state)) ensureLive();   // the turn goes on under the answer
-      working("thinking");
+      working("Thinking");
       if (!view.replaying) refreshChangedSoon();      // workspace overview follows files changed by commands
       break;
     }
     case "tool":
       closeBlocks();
-      view.workDescription = toolDescription(ev.args) || view.workDescription;
+      view.phase = "Thinking";
       {
         const tool = addTool(ev.name, ev.args);
         noteAsked(tool, ev);
@@ -2248,19 +2359,20 @@ function showEvent(ev) {
       add(el("div", "receipt", "Stopped"));
       break;
     case "stopping":
-      setStopping(true);
+      setStopping(true, ev.sending_now);
       break;
     case "retry":
       rollbackCall();
       retryState(ev);
-      working("thinking");
+      working("Retrying…");
       break;
     case "retry_end":
+      working("Thinking");
       break;
     case "transport_fallback":
       rollbackCall();
       transportNotice(ev);
-      working("thinking");
+      working("Thinking");
       break;
     case "turn_end": {
       if (ev.state && !view.replaying) setState(ev.state);
@@ -2287,7 +2399,7 @@ function showEvent(ev) {
       if (!view.replaying) syncOutbox();
       settle(foldTurn);
       if (ev.snapshot_warning) add(el("div", "note", ev.snapshot_warning));
-      view.workDescription = "";
+      view.phase = "Thinking";
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
       if (text) {
         const failed = ev.status !== "interrupted";
@@ -2297,11 +2409,16 @@ function showEvent(ev) {
           mark.append(icon("alert"));
           receipt.append(mark, withLinks(el("span", ev.summary ? "said" : "said builtin"), text));
         } else withLinks(receipt, text);
-        if (ev.status === "error" && Number.isSafeInteger(ev.turn)) {
-          const again = el("button", "again", "Try again");
+        const compact = ev.status === "context_full" && ev.retry_compaction === true;
+        if ((ev.status === "error" || compact) && Number.isSafeInteger(ev.turn)) {
+          const again = el("button", "again", compact ? "Retry compaction and continue" : "Try again");
           again.type = "button";
           again.title = "Continue from the last saved step";
           again.addEventListener("click", () => tryAgain(ev.turn, again));
+          if (compact) {
+            receipt.classList.add("compact-retry");
+            receipt.append(el("span", "hint", "Your messages are saved. Retrying may incur charges."));
+          }
           receipt.append(again);
         }
       }
@@ -2309,9 +2426,17 @@ function showEvent(ev) {
         const back = !view.replaying && ev.give_back && ev.give_back.length;
         add(el("div", "note", "Not sent: " + ev.not_sent.join(" / ") + (back ? " · back in the input" : "")));
         if (back) {
-          restoreUserMessage(ev.give_back.join("\n\n"));
-          view.images.push(...(ev.returned_images || []));
-          drawThumbs();
+          if (ev.return_id) {
+            restoreFollowups([{
+              return_id: ev.return_id,
+              texts: ev.give_back,
+              images: ev.returned_images || [],
+            }]);
+          } else {
+            restoreUserMessage(ev.give_back.join("\n\n"));
+            view.images.push(...(ev.returned_images || []));
+            drawThumbs();
+          }
         }
       }
       if (!view.replaying) {
@@ -2375,7 +2500,8 @@ function withLinks(node, text) {
 function replay(history, busy, root) {
   if (root !== log) {
     Object.assign(view, { retry: null, callNodes: new Set(), text: null, tool: null, group: null, editing: null,
-      workDescription: "", paced: new Set(), userMessages: new Set(), sent: [], clock: 0, asks: new Map() });
+      phase: "Thinking", paced: new Set(), userMessages: new Set(), sent: [], clock: 0,
+      asks: new Map() });
   }
   view.replayRoot = root;
   view.replaying = true;
@@ -2399,35 +2525,53 @@ function earlierButton(cursor, previews) {
   button.cursor = cursor;
   button.addEventListener("click", () => button.loadPage());
   let pending;
-  const load = sessionLoad;
+  const load = sessionLoad, goals = [];
   const current = () => load === sessionLoad && button.isConnected;
-  button.loadPage = () => current() && (pending ||= fetchPage());
-  async function fetchPage() {
+  const target = () => Math.min(...goals.filter((goal) => goal.wanted()).map((goal) => goal.through));
+  // Everyone who asks while a load is under way shares it, and it goes back as far as any of them still wants.
+  button.loadPage = (through = Infinity, wanted = () => true) => {
+    if (!current()) return false;
+    goals.push({ through, wanted });
+    return pending ||= fetchPages();
+  };
+  async function fetchPages() {
     button.disabled = true;
     button.textContent = "Loading…";
+    let history = [], older = cursor, failed = null;
     try {
-      const page = await api(`/api/sessions/${view.session}?history=recent&before=${encodeURIComponent(cursor)}`);
-      if (!current()) return false;
-      const fragment = olderFragment(page.history);
-      if (view.replayed) view.replayed = page.history.concat(view.replayed);
-      if (page.older) fragment.prepend(earlierButton(page.older, previews.slice(0, page.history[0].n)));
-      const anchor = button.nextElementSibling, top = anchor.getBoundingClientRect().top;
-      button.replaceWith(fragment);
-      const shift = anchor.getBoundingClientRect().top - top;
-      log.scrollTop += shift;
-      lastScrollTop = log.scrollTop;
-      view.stuck = fromBottom() < 8;
-      syncLatest();
-      return true;
-    } catch (err) {
-      if (current()) {
-        pending = null;
-        button.disabled = false;
-        button.textContent = "Load earlier messages";
-        toast(err.message);
+      for (let through = target(); older && (!history.length || through < history[0].n); through = target()) {
+        const page = await api(`/api/sessions/${view.session}?history=recent&before=${encodeURIComponent(older)}`);
+        if (!current()) return false;
+        history = page.history.concat(history);
+        older = page.older;
       }
-      return false;
+    } catch (err) {
+      if (!current()) return false;
+      failed = err;
+      toast(err.message);
     }
+    if (history.length || !failed) insert(history, older);   // what arrived before a failure is still worth showing
+    else {
+      pending = null;
+      goals.length = 0;
+      button.disabled = false;
+      button.textContent = "Load earlier messages";
+    }
+    return !failed;
+  }
+  // Every insertion restyles and lays out the whole conversation, so many pages go in as one: page by page, a search
+  // of a long conversation took longer with each page it loaded.
+  function insert(history, older) {
+    const fragment = olderFragment(history);
+    if (view.replayed) view.replayed = history.concat(view.replayed);
+    if (older) fragment.prepend(earlierButton(older, previews.slice(0, history[0].n)));
+    const anchor = button.nextElementSibling, top = anchor.getBoundingClientRect().top;
+    button.replaceWith(fragment);
+    const shift = anchor.getBoundingClientRect().top - top;
+    log.scrollTop += shift;
+    lastScrollTop = log.scrollTop;
+    view.stuck = fromBottom() < 8;
+    syncLatest();
   }
   return button;
 }
@@ -2454,7 +2598,7 @@ async function loadThrough(n, wanted = () => true) {
   while (load === sessionLoad && wanted()) {
     const earlier = log.querySelector(".earlier");
     if (!earlier || earlier.previews.length <= n) return true;
-    if (!await earlier.loadPage()) break;
+    if (!await earlier.loadPage(n, wanted)) break;
   }
   return false;
 }
@@ -2483,7 +2627,7 @@ function appendHistory(history, busy) {
     endTool(view.tool, result);
     view.tool.box.open ||= open;
     view.tool = null;
-    view.workDescription = toolDescription(result.args) || view.workDescription;
+    view.phase = "Thinking";
     if (result.at) view.clock = result.at * 1000;
   }
   replay(history.slice(previous.length), busy, log);
@@ -2582,7 +2726,7 @@ function renderMarkdown(node, text) {
   if (changed) node.append(changed);
   if (foot) node.append(foot);
   if (focus?.isConnected) focus.focus({ preventScroll: true });
-  bindReplyImages(node);
+  bindMarkdown(node);
 }
 
 // Keep a character at the same screen height when wrapping changes, not merely the old scrollTop in pixels.
@@ -2627,13 +2771,17 @@ const savePreviewScroll = () => {
 function refreshFile(tab) {
   if (tab.sid !== view.session) return;
   if (activeFile === tab) savePreviewScroll();
+  resetPreview(tab);
+  previewFile(tab.sid, tab.path);
+}
+function resetPreview(tab) {
   tab.panel?.remove();
   tab.panel = null;
   delete tab.data;
   delete tab.error;
+  delete tab.searchFolder;
   tab.requested = false;
   tab.loading = true;
-  previewFile(tab.sid, tab.path);
 }
 function previewIcon(name, label, action) {
   const button = el("button", "icon");
@@ -2665,11 +2813,35 @@ function previewFile(sid, path) {
   tab.requested = true;
   api(`/api/sessions/${sid}/file-preview?path=${encodeURIComponent(path)}`).then((data) => {
     tab.data = tab.info = data;
-  }).catch((err) => { tab.error = err.message; tab.info = err.file; }).finally(() => {
+  }).catch((err) => {
+    tab.error = err.message;
+    tab.info = err.file;
+    tab.searchFolder = err.search_folder;
+  }).finally(() => {
     tab.loading = false;
     if (view.session === sid && view.drawer === "files" && activeFile === tab) drawFilePreview();
   });
 }
+
+function resolveMarkdownLinks(body, path) {
+  // The server URL-decodes the link, but the document's folder is already a filesystem path.
+  const folder = path.slice(0, pathKey(path).lastIndexOf("/") + 1);
+  const relative = (href) => !/^(?:[a-z][a-z0-9+.-]*:|[/\\~])/i.test(href);
+  for (const button of body.querySelectorAll(".file-link [data-file]")) {
+    const href = button.dataset.file;
+    if (relative(href)) button.dataset.file = joinPath(folder.replaceAll("%", "%25"), href);
+  }
+  // The image endpoint takes a filesystem path directly, including any literal % in the folder name.
+  for (const img of body.querySelectorAll("img.md-img[data-path]")) {
+    const src = img.dataset.path;
+    if (!relative(src)) continue;
+    // Only the link is URL-encoded. Split first so an escaped # or ? stays part of the filename.
+    let name = src.split(/[?#]/, 1)[0];
+    try { name = decodeURIComponent(name); } catch { /* A literal percent is valid in a filename. */ }
+    if (name && relative(name)) img.dataset.path = joinPath(folder, name);
+  }
+}
+
 function drawFilePreview() {
   const tab = activeFile;
   if (!tab || tab.sid !== view.session) return;
@@ -2780,6 +2952,30 @@ function drawFilePreview() {
       type.innerHTML = fileIcon(tab.path);
       empty.append(type, el("h3", "", "Preview unavailable"), el("p", "preview-error", tab.error));
       const actions = el("div", "preview-fallback-actions");
+      if (tab.searchFolder) {
+        const folder = tab.searchFolder;
+        empty.append(el("p", "preview-error raw", folder), el("p", "preview-error",
+          "Allow previews, downloads, images and file actions in this folder for all chats in this project. "
+          + "You can revoke access under File access."));
+        const allow = el("button", "btn allow-preview-folder", "Allow this folder for this project");
+        allow.type = "button";
+        allow.addEventListener("click", guard(async () => {
+          const current = () => activeFile === tab && tab.sid === view.session && view.drawer === "files"
+            && tab.searchFolder === folder && allow.isConnected;
+          if (!current() || allow.disabled) return;
+          allow.disabled = true;
+          try {
+            await api("/api/additional-directories", { session: tab.sid, path: folder, access: true });
+            // Retry the visible file without bringing a background tab to the front.
+            for (const other of fileTabs) {
+              if (other.sid !== tab.sid || other.searchFolder !== folder) continue;
+              if (other === activeFile && view.drawer === "files" && view.session === tab.sid) refreshFile(other);
+              else resetPreview(other);
+            }
+          } finally { allow.disabled = false; }
+        }));
+        actions.append(allow);
+      }
       if (tab.info?.can_open || tab.info?.can_browse) {
         const open = el("button", "btn", tab.info.can_browse ? "Open in browser" : "Open with default app");
         open.type = "button";
@@ -2824,7 +3020,8 @@ function drawFilePreview() {
       const body = el("div", md && !tab.source ? "say preview-markdown" : "preview-source");
       if (md && !tab.source) {
         body.innerHTML = markdown(tab.data.text);
-        bindReplyImages(body);
+        resolveMarkdownLinks(body, fullPath);
+        bindMarkdown(body);
       } else body.innerHTML = codeBlock(tab.data.text, tab.data.name.split(".").pop());
       panel.append(el("p", "lede", `Read only · ${fileSize(tab.data.size)}`), body);
     }
@@ -2871,6 +3068,7 @@ function hitLine(line, q, before = 24) {
 
 function commandPalette() {
   closeMenus();
+  const listeners = new AbortController();
   let timer, request;
   const cancel = () => { clearTimeout(timer); request?.abort(); };
   openDialog((box, done) => {
@@ -2902,8 +3100,8 @@ function commandPalette() {
         redraw = false; pendingFound = null;
       });
     };
-    box.addEventListener("pointerup", release);
-    box.addEventListener("pointercancel", release);
+    box.addEventListener("pointerup", release, { signal: listeners.signal });
+    box.addEventListener("pointercancel", release, { signal: listeners.signal });
     const run = (item) => { done(null); item.run(); };
     const mark = () => {
       results.querySelectorAll('[role="option"]').forEach((row, i) => {
@@ -2939,8 +3137,8 @@ function commandPalette() {
           ...(matches("New conversation Start without a project") ? [{ label: "New conversation",
             detail: "Start without a project", run: () => newConversation() }] : []),
           ...(window.freehandWorkbench?.actions() || []).filter((a) => matches(a.label + " " + a.detail)),
-          ...COMMANDS.filter(([name, desc]) => matches(name + " " + desc)).map(([name, detail]) => ({
-            label: name, detail, hint: name === "/new" ? `${MOD}N` : "", run: () => runCommand(name),
+          ...COMMANDS.filter(([name, desc]) => matches(name + " " + desc)).map(([name, detail, run]) => ({
+            label: name, detail, hint: name === "/new" ? `${MOD}N` : "", run,
           })),
         ]],
       ];
@@ -2998,7 +3196,10 @@ function commandPalette() {
     box.append(search, results, status);
     draw();
     setTimeout(() => search.focus());
-  }, "palette").finally(cancel);
+  }, "palette").finally(() => {
+    listeners.abort();
+    cancel();
+  });
 }
 
 function initPanelResize() {
@@ -3106,17 +3307,18 @@ function drawStopping() {
   tick();
   drawSendButton();
   hint();
+  for (const now of document.querySelectorAll("#outbox .send-now")) now.disabled = Boolean(view.state?.stopping);
 }
-function setStopping(on) {
+function setStopping(on, sendingNow = false) {
   if (!view.state) return;
-  view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
+  const stopping = Boolean(on && view.state.busy);
+  view.state = { ...view.state, stopping, sending_now: Boolean(stopping && sendingNow) };
   drawStopping();
 }
 function questionPage(q, index, draft) {
   const body = el("fieldset", "question-body"), options = q.options || [];
   const custom = el("input", "custom-answer");
   body.append(el("legend", "sr raw", q.title));
-  if (options.length >= 4) body.classList.add(options.length === 4 ? "four" : "many");
   const radios = options.map((text, i) => {
     const label = el("label", "answer-choice raw"), radio = el("input", "sr");
     radio.type = "radio";
@@ -3170,22 +3372,26 @@ function questionForm() {
     button.onclick = () => move(step);
   }
   pager.append(position, prev, next);
-  header.append(kicker, pager, toggle);
   const note = el("span", "question-label"), skip = el("button", "quiet");
   const submit = el("button", "btn ink"), advance = el("span", "", "Next"), sendLabel = el("span");
   advance.append(icon("chev"));
   submit.append(advance, sendLabel);
   skip.type = "button";
   submit.type = "submit";
-  bar.append(note, skip, submit);
+  header.append(kicker, pager, note, toggle);
+  bar.append(skip, submit);
   form.append(header, title, bar);
   let pages, current, open = !matchMedia("(max-width: 600px)").matches;
+  function range(group) {
+    const start = pages.indexOf(group.pages[0]) + 1;
+    return `${start}–${start + group.pages.length - 1}`;
+  }
   function update() {
     const group = current.group, index = pages.indexOf(current), last = current === group.pages.at(-1);
     const many = group.pages.length > 1, separate = groups.size > 1;
     form.dataset.id = group.id;
     form.classList.toggle("collapsed", !open);
-    bar.hidden = pager.hidden = kicker.hidden = title.hidden = !open;
+    bar.hidden = note.hidden = kicker.hidden = title.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
     toggle.title = open ? "Hide question" : current.title;
     toggle.setAttribute("aria-label", open ? "Hide question" : "Show question");
@@ -3203,13 +3409,22 @@ function questionForm() {
     advance.hidden = last;
     sendLabel.hidden = !last;
     submit.disabled = group.sending || !(last ? group.pages.every((p) => p.read()) : current.read());
-    if (separate && many) {
-      const start = pages.indexOf(group.pages[0]) + 1;
-      const range = `${start}–${start + group.pages.length - 1}`;
-      note.textContent = group.wait ? `Waiting for answers ${range}` : `Questions ${range}`;
-    } else if (group.wait) note.textContent = "Waiting for your answer.";
-    else if (many || separate) note.textContent = "";
-    else note.textContent = view.state?.busy ? "Still working. Answer when you can." : "Answer to continue from here.";
+    // The person can be editing a different group from the one holding up the turn.
+    const waiting = pages.find((p) => p.group.wait)?.group;
+    if (group.wait) {
+      note.textContent = separate && many ? `Waiting for answers ${range(group)}` : "Waiting for your answer.";
+    } else {
+      const prefix = separate && many ? [`Questions ${range(group)}`, " · "] : [];
+      if (!waiting) {
+        const status = view.state?.busy ? "Still working. Answer when you can." : "Answer to continue from here.";
+        note.replaceChildren(...prefix, status);
+      } else if (waiting.pages.length > 1) {
+        note.replaceChildren(...prefix, `Waiting for answers ${range(waiting)}`);
+      } else {
+        const number = pages.indexOf(waiting.pages[0]) + 1;
+        note.replaceChildren(...prefix, "Waiting for your answer", ` (${number} / ${pages.length})`);
+      }
+    }
   }
   function move(step) {
     const target = pages[pages.indexOf(current) + step];
@@ -3299,6 +3514,8 @@ function syncQuestions(state) {
 }
 
 function setState(state) {
+  // A settings or title response can arrive after the user has opened another conversation.
+  if (state?.id && state.id !== view.session) return;
   const previous = view.state;
   view.state = state;
   if (syncModels() && state) prefetchModels();
@@ -3308,6 +3525,7 @@ function setState(state) {
   const busy = atWork(state);
   // Opening a different conversation already redraws the list with its selection.
   if (previous && state && state.id === view.session && busy !== atWork(previous) && view.overview) drawSessions();
+  else if (view.overview && Boolean(state?.questions?.length) !== Boolean(previous?.questions?.length)) drawActivity();
   if (!$("title").isContentEditable) {                // being renamed: what the person types stays
     $("title").textContent = state?.title || window.freehandI18n.translate("New conversation");
   }
@@ -3648,6 +3866,7 @@ function noticeFinished(data) {
   const before = view.busyIds;
   view.busyIds = busy;
   if (!before) return;
+  if ([...before].some(id => !busy.has(id))) window.freehandDesktop?.workFinished?.();
   for (const id of before) {
     const row = rows.find((r) => r.id === id);
     if (!busy.has(id) && row && id !== view.session) ended(id, row.title, "The model is done.");
@@ -4149,11 +4368,10 @@ function setupSection(id) {
   const box = $(id), head = box.querySelector(".side-head"), root = $("sessions");
   head.before(el("div", "side-mark"));
   head.querySelector("h2").after(icon("chev"));    // after the name, as a hint: the name keeps its place
-  head.setAttribute("role", "button");
-  head.tabIndex = 0;
+  const toggle = head.querySelector("h2 button");
   const fold = (on) => {
     box.classList.toggle("folded", on);
-    head.setAttribute("aria-expanded", String(!on));
+    toggle.setAttribute("aria-expanded", String(!on));
     if (on) view.sectionsFolded.add(id); else view.sectionsFolded.delete(id);
     keep("sectionsFolded", [...view.sectionsFolded]);
     if (id === "conversations") drawConversationDot();
@@ -4169,33 +4387,34 @@ function setupSection(id) {
     markStuck();
   };
   head.addEventListener("click", (event) => { if (!event.target.closest(".side-tools")) act(); });
-  head.addEventListener("keydown", (event) => {
-    if ((event.key === "Enter" || event.key === " ") && event.target === head) { event.preventDefault(); act(); }
-  });
   box.classList.toggle("folded", view.sectionsFolded.has(id));
-  head.setAttribute("aria-expanded", String(!view.sectionsFolded.has(id)));
+  toggle.setAttribute("aria-expanded", String(!view.sectionsFolded.has(id)));
 }
 
 // Pinned sessions can appear both in their group and at the top of the sidebar.
 function drawActivity() {
   const counted = new Set();
-  let running = 0, unread = 0;
+  let answers = 0, running = 0, unread = 0;
   for (const s of activityRows(view.overview)) {
     if (counted.has(s.id)) continue;
     counted.add(s.id);
+    // A conversation can still be working, or have finished with a question draft open.
+    if (liveRow(s) ? view.state.questions?.length : s.question_count) answers++;
     if (rowBusy(s)) running++;
     else if (unreadRow(s)) unread++;
   }
   const link = $("inbox");
-  link.classList.toggle("quiet-nav", !running && !unread);
+  link.classList.toggle("quiet-nav", !answers && !running && !unread);
   link.classList.toggle("live", running > 0);
   const badge = (kind, label, count) => {
     const node = link.querySelector(`.badge.${kind}`);
     node.hidden = !count;
     node.textContent = count > 99 ? "99+" : String(count || "");
+    if (kind === "asks" && count) node.prepend(icon("questionCircle"));
     node.title = `${label}: ${count}`;
     node.setAttribute("aria-label", node.title);
   };
+  badge("asks", freehandI18n.tr("To answer"), answers);
   badge("running", "Running", running);
   badge("unread", "Needs review", unread);
 }
@@ -4419,7 +4638,7 @@ function pickProject(anchor) {
   const searchable = projects.length > 6;             // a handful is read at a glance; a search would only crowd it
   if (searchable) pop.append(search);
   pop.append(list, add);
-  if (view.cwd) pop.append(folders);
+  if (view.cwd || view.session) pop.append(folders);
   draw();
   document.body.append(pop);
   const box = anchor.getBoundingClientRect();
@@ -4461,7 +4680,11 @@ function beginNavigation(reading = null) {
   return sessionLoad;
 }
 
+// Sent previews still open in the picture viewer until we leave the conversation. Drafts own their URLs separately.
+let sentImageURLs = new Set();
 function stopListening() {
+  for (const url of sentImageURLs) URL.revokeObjectURL(url);
+  sentImageURLs = new Set();
   clearTimeout(view.assetTimer);
   clearTimeout(changedTimer);
   view.assetTimer = null;
@@ -4488,55 +4711,145 @@ function restoreImageURLs(images) {
 for (const images of Object.values(draftImages)) restoreImageURLs(images);
 const draftKey = () => view.session || `new:${place() || ""}`;
 let draftTimer = 0;
+let pendingSendDraft = null;
 let draftReady = false;
+const draftsToRefresh = new Set();
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
-// The same for attachments. Their lists change in place, and a file's preview is added to it later, so what tells is a
-// copy of them as this tab last loaded or saved them.
+// Preview URLs are local to the page. After a reload a data URL would store the entire image twice.
+const storedAttachment = ({ url, ...item }) => item;
 const copyAttachments = (all) => Object.fromEntries(
-  Object.entries(all).map(([key, list]) => [key, list.map((item) => ({ ...item }))]));
+  Object.entries(all).map(([key, list]) => [key, list.map(storedAttachment)]));
 const attachmentsSaved = { "freehand.draftImages": copyAttachments(draftImages),
                            "freehand.draftFiles": copyAttachments(draftFiles) };
 const sameAttachments = (a = [], b = []) => a.length === b.length
-  && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => item[k] === b[i][k]));
-function saveAttachments(name, all) {
+  && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => k === "url" || item[k] === b[i][k]));
+function saveAttachments(name, all, accepted) {
   const before = attachmentsSaved[name], now = copyAttachments(all);
   const changed = Object.keys({ ...before, ...now }).filter((key) => !sameAttachments(before[key], now[key]));
   attachmentsSaved[name] = now;
   if (!changed.length) return;
   const stored = recall(name, {});
-  for (const key of changed) { if (now[key]?.length) stored[key] = now[key]; else delete stored[key]; }
+  for (const key of changed) {
+    // Do not remove attachments another tab replaced while the send was pending.
+    if (key === accepted?.key && !sameAttachments(stored[key], before[key])) continue;
+    if (now[key]?.length) stored[key] = now[key]; else delete stored[key];
+  }
   keep(name, stored);
 }
-function saveDrafts() {
+function saveDrafts({ accepted } = {}) {
   clearTimeout(draftTimer);
   try {
+    const pending = pendingSendDraft;
+    const edited = pending && draftsTouched.has(pending.key);
     const stored = JSON.parse(localStorage.getItem("freehand.drafts") || "{}");
-    for (const key of draftsTouched) { if (key in drafts) stored[key] = drafts[key]; else delete stored[key]; }
+    for (const key of draftsTouched) {
+      delete stored[key];  // Reinsert edits at the end: the cap below evicts in key order.
+      if (key in drafts) stored[key] = drafts[key];
+    }
     draftsTouched.clear();
+    // Keep an unacknowledged message in the recovery copy, not in the live composer.
+    if (pending?.text && (edited || (pending.savedKey !== pending.key && !(pending.key in stored)))) {
+      pending.savedKey = pending.key;
+      pending.savedText = [pending.text, drafts[pending.key]].filter(Boolean).join("\n\n");
+      stored[pending.key] = pending.savedText;
+    }
     const keys = Object.keys(stored);
     for (const key of keys.slice(0, Math.max(0, keys.length - 40))) delete stored[key];   // bounded
     localStorage.setItem("freehand.drafts", JSON.stringify(stored));
-    saveAttachments("freehand.draftImages", draftImages);
-    saveAttachments("freehand.draftFiles", draftFiles);
-  } catch { /* full or private */ }
+    const withPending = (all, items) => items?.length
+      ? { ...all, [pending.key]: [...items, ...(all[pending.key] || [])] } : all;
+    saveAttachments("freehand.draftImages", withPending(draftImages, pending?.images), accepted);
+    saveAttachments("freehand.draftFiles", withPending(draftFiles, pending?.files), accepted);
+    return true;
+  } catch { return false; }
 }
-function syncAttachments(name, before, stored) {
+// The message has arrived: its recovery copy goes, or a reload would offer it to be sent again.
+function settleSend() {
+  const accepted = pendingSendDraft;
+  if (!accepted) return;
+  pendingSendDraft = null;
+  // Only clear our own recovery text, not a newer draft from another tab.
+  if (accepted.savedKey === accepted.key && recall("freehand.drafts", {})[accepted.key] === accepted.savedText) {
+    draftsTouched.add(accepted.key);
+  }
+  saveDrafts({ accepted });
+}
+// The event stream can show the message before the request that sent it is answered.
+function noticeArrival(ev) {
+  const pending = pendingSendDraft;
+  if (!pending || pending.key !== view.session) return;
+  const waiting = (ev.state?.queued_messages || []).filter((entry) => entry.text === pending.echo).length;
+  if (ev.type === "user" ? !ev.queued && !ev.queue_id && ev.text === pending.echo : waiting > pending.waiting) {
+    settleSend();
+  }
+}
+function canSaveForUpdate() {
+  return !!view.overview && !view.state?.busy && !view.sending && !view.waiting.length &&
+    !attachmentReads.length && !pendingSendDraft &&
+    !view.editing && !$("title").isContentEditable && !document.querySelector(
+      'dialog[open]:not(.settings), dialog[open].stacked, dialog[open] [data-pending-edit]');
+}
+async function prepareDesktopUpdate() {
+  if (!canSaveForUpdate()) return false;
+  keepDraft();
+  return window.freehandWorkbench.saveCommitDrafts() && saveDrafts() && await window.freehandStorage.flush()
+    && canSaveForUpdate();
+}
+
+// Count only time in a responsive page. Missing a warning (sleep, navigation, a stopped renderer) is not consent.
+let cancelUpdateNotice;
+function confirmDesktopUpdate(version) {
+  cancelUpdateNotice?.();
+  const { tr } = freehandI18n;
+  return new Promise(resolve => {
+    const end = Date.now() + 30000;
+    const label = n => tr("Freehand $1 will restart in $2 s", version, String(n));
+    const node = toast(label(30), [tr("Later"), () => finish("later")], null, true);
+    node.classList.add("update-countdown");
+    const message = node.querySelector(".toast-message");
+    const install = el("button", "", tr("Install and restart"));
+    install.type = "button";
+    install.onclick = () => finish("now");
+    node.append(install);
+    placeToasts();
+    let last = Date.now();
+    const timer = setInterval(() => {
+      const now = Date.now();
+      if (!node.isConnected || now - last > 3000 || now < last || !canSaveForUpdate()) return finish("cancel");
+      last = now;
+      if (now >= end) return finish("timeout");
+      message.textContent = label(Math.ceil((end - now) / 1000));
+    }, 500);
+    function finish(answer) {
+      clearInterval(timer);
+      node.remove();
+      cancelUpdateNotice = null;
+      resolve(answer);
+    }
+    cancelUpdateNotice = () => finish("cancel");
+  });
+}
+const attachmentsToRefresh = { "freehand.draftImages": new Set(), "freehand.draftFiles": new Set() };
+function applyAttachments(name, key, list) {
   const all = name === "freehand.draftImages" ? draftImages : draftFiles;
   const saved = attachmentsSaved[name];
+  // A slow read still owns its arrays, and a local edit may be waiting for the save timer.
+  if (attachmentReads.some((r) => r.key === key && !r.error) || !sameAttachments(all[key], saved[key])) return;
+  if (list?.length) {
+    if (all === draftImages) restoreImageURLs(list);
+    all[key] = list;
+    saved[key] = list.map(storedAttachment);  // a later save here must not write it back
+  } else {
+    delete all[key];
+    delete saved[key];
+  }
+}
+function syncAttachments(name, before, stored) {
   // Only apply changes from this event. Large images can be saved on the server but absent from localStorage.
   for (const key of Object.keys({ ...before, ...stored })) {
-    if (key === draftKey() || sameAttachments(before[key], stored[key])) continue;
-    // A slow read still owns its arrays, and a local edit may be waiting for the save timer.
-    if (attachmentReads.some((r) => r.key === key && !r.error) || !sameAttachments(all[key], saved[key])) continue;
-    const list = stored[key];
-    if (list?.length) {
-      if (all === draftImages) restoreImageURLs(list);
-      all[key] = list;
-      saved[key] = list.map((item) => ({ ...item }));  // a later save here must not write it back
-    } else {
-      delete all[key];
-      delete saved[key];
-    }
+    if (sameAttachments(before[key], stored[key])) continue;
+    if (key === draftKey()) attachmentsToRefresh[name].add(key);
+    else applyAttachments(name, key, stored[key]);
   }
 }
 addEventListener("storage", (event) => {               // edits in another tab: known here, for a switch to it
@@ -4546,11 +4859,13 @@ addEventListener("storage", (event) => {               // edits in another tab: 
     if (event.key !== "freehand.drafts") {
       syncAttachments(event.key, JSON.parse(event.oldValue || "{}"), stored);
     } else {
+      const active = draftKey();
+      if (stored[active] !== JSON.parse(event.oldValue || "{}")[active]) draftsToRefresh.add(active);
       for (const key of Object.keys(drafts)) {
-        if (!(key in stored) && !draftsTouched.has(key)) delete drafts[key];
+        if (!(key in stored) && !draftsTouched.has(key) && key !== active) delete drafts[key];
       }
       for (const [key, text] of Object.entries(stored)) {
-        if (!draftsTouched.has(key) && key !== draftKey()) drafts[key] = text;
+        if (!draftsTouched.has(key) && key !== active) drafts[key] = text;
       }
     }
     if (view.overview) drawSessions();               // a pen may have come or gone
@@ -4565,8 +4880,13 @@ function keepDraft() {
   draftReady = true;
   window.freehandSuggestions?.draftChanged();
   const key = draftKey(), had = hasDraft(key);
-  if ((drafts[key] || "") !== input.value) draftsTouched.add(key);
-  if (input.value) drafts[key] = input.value; else delete drafts[key];
+  // A recalled message is only a preview until edited, including by commands that insert paths.
+  const text = backlog.at >= 0 && input.value === backlog.preview ? backlog.draft : input.value;
+  if ((drafts[key] || "") !== text) {
+    draftsTouched.delete(key);  // Several edits can share a save timer.
+    draftsTouched.add(key);
+  }
+  if (text) drafts[key] = text; else delete drafts[key];
   if (view.images.length || pendingAttachments().some((r) => r.image)) draftImages[key] = view.images;
   else delete draftImages[key];
   if (view.files.length || pendingAttachments().some((r) => !r.image)) draftFiles[key] = view.files;
@@ -4580,6 +4900,16 @@ function bringDraft() {
   draftReady = true;
   hidePopup();
   const key = draftKey();
+  // Storage events leave the active composer alone. Pick up its saved text on the next visit,
+  // unless this tab has an edit still waiting for the save timer.
+  if (draftsToRefresh.delete(key) && !draftsTouched.has(key)) {
+    const stored = recall("freehand.drafts", drafts);
+    if (stored[key]) drafts[key] = stored[key]; else delete drafts[key];
+  }
+  // Attachments can change without a text edit. Read only the changed lists, not a stale event snapshot.
+  for (const [name, keys] of Object.entries(attachmentsToRefresh)) {
+    if (keys.delete(key)) applyAttachments(name, key, recall(name, {})[key]);
+  }
   backlog.at = -1;
   input.value = drafts[key] || "";
   view.images = draftImages[key] || [];
@@ -4614,8 +4944,8 @@ function clearSession(loading = false, going = null) {
   clearTimeout(view.retryTimer);
   clearTimeout(view.retrySettle);
   Object.assign(view, { retry: null, callNodes: new Set(), session: null, stream: null, replayed: null,
-    text: null, tool: null, group: null, waiting: [],
-                       userMessages: new Set(), sent: [], workDescription: "", asks: new Map() });
+    text: null, tool: null, group: null, waiting: [], userMessages: new Set(), sent: [], phase: "Thinking",
+    asks: new Map() });
   bringDraft();
   setWorking(false);
   closeDrawer();
@@ -4645,7 +4975,7 @@ function restoreFollowups(events, opened = false) {
   const texts = unseen.filter((ev) => !imported(ev, "freehand.drafts", input.value)).flatMap((ev) => ev.texts);
   if (texts.length) restoreUserMessage(texts.join("\n\n"));
   for (const ev of unseen) {
-    if (!ev.images?.length || imported(ev, "freehand.draftImages", view.images)) continue;
+    if (!ev.images?.length || imported(ev, "freehand.draftImages", view.images.map(storedAttachment))) continue;
     for (const image of ev.images) {
       view.images.push({ ...image, url: image.url || `data:image/png;base64,${image.data}` });
     }
@@ -4656,7 +4986,7 @@ function restoreFollowups(events, opened = false) {
     for (const id of ids) restoredReturns.add(id);
     saveDrafts();
     window.freehandStorage.ackReturns(view.session, ids, {
-      "freehand.drafts": input.value, "freehand.draftImages": view.images,
+      "freehand.drafts": input.value, "freehand.draftImages": view.images.map(storedAttachment),
     });
   }
   notice("Queued messages were not sent; they are back in the input.");
@@ -4665,6 +4995,10 @@ function restoreFollowups(events, opened = false) {
 function drawOpening(data, opened = false) {
   setState(null);
   drawHistory(data.history, atWork(data.state), data.older, data.previews);
+  // The journal records a manual retry but not its first response event.
+  if (data.state?.busy && data.state.resuming != null) {
+    view.phase = data.state.resuming ? "Retrying…" : "Thinking";
+  }
   setState(data.state);
   if (data.returned?.length) restoreFollowups(data.returned, opened);
   view.replyTurn = data.said_turn;
@@ -4673,7 +5007,8 @@ function drawOpening(data, opened = false) {
 
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
-async function openSession(id, carry = false, onOpen) {
+// activityPanel: the Activity queue whose card asked for this; it stays open while it is beside the conversation
+async function openSession(id, { carry = false, onOpen, activityPanel } = {}) {
   window.freehandSuggestions?.leave();
   const focusStart = typeof document === "undefined" ? null : document.activeElement;
   const controller = new AbortController();
@@ -4705,8 +5040,12 @@ async function openSession(id, carry = false, onOpen) {
   view.assetTicket = String(data.asset_ticket);
   scheduleAssetTicket(id, data.asset_ticket_expires_in);
   const switching = view.session !== id;
+  // The drawer may have changed while loading: another panel replaces the queue's own node, closing hides it.
+  // Element.checkVisibility would say the same, but WebKit before Safari 17.4 does not have it.
+  const reviewing = view.drawer === "workbench" && activityPanel?.getClientRects().length;
+  const keepActivity = reviewing && getComputedStyle($("drawer")).position !== "fixed";
+  if ((switching || reviewing) && !keepActivity) closeDrawer();
   if (switching) {
-    closeDrawer();
     if (carry) {
       const from = draftKey();
       delete drafts[from];
@@ -4736,6 +5075,7 @@ async function openSession(id, carry = false, onOpen) {
   const project = data.state.project === undefined ? data.state.cwd : data.state.project;
   loadCommands(project);
   drawSessions();  // A slow or missing folder must not delay the selection.
+  if (keepActivity) dispatchEvent(new Event("freehand-read-change"));
   // A slow project list must not delay the first live reply. Refreshes meanwhile need the new folder too.
   if (project !== view.cwd) {
     const target = view.sessionProject = { path: project };
@@ -4816,14 +5156,15 @@ function watchServer(id, stream) {
   setTimeout(check, 1000);
 }
 
-async function createSession() {
+async function createSession(picker) {
   const extra = window.freehandNewSession?.() || {};      // a worktree of its own, chosen under the message
+  const create = () => api("/api/sessions", { ...locationBody(), ...extra, picker });
   const made = (id) => {
     dispatchEvent(new CustomEvent("freehand-session-created", { detail: { id, ...extra } }));
     return id;
   };
   try {
-    return made((await api("/api/sessions", { ...locationBody(), ...extra })).id);
+    return made((await create()).id);
   } catch (err) {
     if (err.code !== "needs_trust") throw err;
     // the folder on a line of its own, where it can be read, and what trusting it does and does not mean
@@ -4838,20 +5179,20 @@ async function createSession() {
       { value: false, label: "No", detail: "Its AGENTS.md and project skills are left out" }]);
     if (trusted === null) return null;
     await api("/api/trust", { cwd: view.cwd, trusted });
-    return made((await api("/api/sessions", { ...locationBody(), ...extra })).id);
+    return made((await create()).id);
   }
 }
 
-async function ensureSession(onOpen) {
+async function ensureSession(onOpen, selection) {
   if (view.session) return true;
   const load = sessionLoad;
   // the project just chosen, not the one before it; if it does not open the message is given back, not sent there
   if (view.opening && !(await view.opening.then(() => true, () => false))) return false;
   if (load !== sessionLoad) return false;                 // navigation while waiting must not redirect this send
-  const id = await createSession();
+  const id = await createSession(selection?.picker);
   if (!id || load !== sessionLoad) return false;   // Navigation must not carry a different conversation's draft.
-  if (!(await openSession(id, true, onOpen))) return false;
-  const chosen = view.next || {};                     // picked on the new-session page: now the session's
+  if (!(await openSession(id, { carry: true, onOpen }))) return false;
+  const chosen = selection?.next || view.next || {};
   view.next = null;
   keep("next", null);
   for (const key of ["model", "reasoning_effort"]) {
@@ -4910,6 +5251,7 @@ function appendSent(browse, sent) {
 }
 function showBacklog() {
   setInput(backlog.at < 0 ? backlog.draft : backlog.list[backlog.at]);
+  backlog.preview = input.value;
   grow();
 }
 async function olderInputs(browse) {
@@ -4997,6 +5339,8 @@ function drawThumbs() {
     chip.append(remove);
     box.append(chip);
   });
+  // Anchor unfinished reads to the next completed file, even when several reads share that slot.
+  const fileCards = [...box.children];
   view.images.forEach((image, i) => {
     const figure = el("figure", "image-thumb");
     const preview = el("button", "image-preview");
@@ -5046,7 +5390,8 @@ function drawThumbs() {
       drawThumbs();
     });
     chip.append(remove);
-    box.append(chip);
+    if (read.image) box.append(chip);
+    else box.insertBefore(chip, fileCards[fileSlot(view.files, read.order)] || null);
   }
 }
 
@@ -5057,7 +5402,8 @@ function fileTip(name, count) {
 
 addEventListener("freehand-language", () => {
   if (view.overview) drawSessions();
-  for (const time of log.querySelectorAll(".foot time[datetime]")) {
+  updateQueueCount();
+  for (const time of log.querySelectorAll(".foot time[datetime], .you .acts time[datetime]")) {
     const date = new Date(time.dateTime);
     time.textContent = clockTime(date.getTime());
     time.title = date.toLocaleString(freehandI18n.dateLocale());
@@ -5130,6 +5476,20 @@ function insertPaths(paths) {
 
 const attachmentReads = [];
 const pendingAttachments = () => attachmentReads.filter((r) => r.key === draftKey() && !r.error);
+
+// Reads can finish out of order across picker selections. Keep the order local to this page, out of saved drafts.
+const fileOrder = new WeakMap();
+let nextFileOrder = 0;
+function fileSlot(files, order) {
+  let index = files.length;
+  while (index && fileOrder.get(files[index - 1]) > order) index--;
+  return index;
+}
+function addDraftFile(files, file, order = ++nextFileOrder) {
+  fileOrder.set(file, order);
+  files.splice(fileSlot(files, order), 0, file);
+}
+
 const fileSize = (n) => n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1000).toFixed(1)} KB` : `${(n / 1e6).toFixed(1)} MB`;
 // Keep the wire payload small even when several Retina screenshots are dropped together. Decode
 // large originals one at a time; the preview, draft and message all use the same prepared bytes.
@@ -5195,11 +5555,12 @@ function attach(files, asPaths = false) {
     if (path && asPaths) { paths.push(path); continue; }
     const image = /^image\/(png|jpeg|gif|webp)$/.test(file.type);
     const text = !/^image\//.test(file.type) && isText(file);
+    const order = image ? undefined : ++nextFileOrder;
     if (!text && !image) {
       if (path) {
         if (texts.some((f) => f.path === path)) continue;
         const attached = { name: file.name, size: file.size, path };
-        texts.push(attached);
+        addDraftFile(texts, attached, order);
         if (desktop?.thumbnailFor) {
           // A slow/unavailable system preview must not block sending, move drafts, or resurrect a removed file.
           const preview = Promise.resolve().then(() => desktop.thumbnailFor(file)).catch(() => "").then((url) => {
@@ -5213,12 +5574,12 @@ function attach(files, asPaths = false) {
         }
         continue;
       }
-      attachmentReads.push({ key, name: file.name, error: "Requires a local file path" });
+      attachmentReads.push({ key, name: file.name, order, error: "Requires a local file path" });
       toast(`${file.name}: only images and text files go with a message here. Put it in the project and mention `
         + "it with @, or attach it as a local file in the desktop app");
       continue;
     }
-    const read = { key, name: file.name || "image", image };
+    const read = { key, name: file.name || "image", image, order };
     attachmentReads.push(read);
     const limit = image ? (view.overview?.image_input_max || 20e6) : TEXT_MAX;
     if (file.size > limit) { read.limit = limit; read.error = "Too large · limit $1"; continue; }
@@ -5230,7 +5591,7 @@ function attach(files, asPaths = false) {
     promise.then((data) => {
       if (read.cancelled) return;
       if (text && data.includes("\u0000")) throw new Error("Not a text file");
-      if (text) texts.push({ name: file.name, size: file.size, text: data });
+      if (text) addDraftFile(texts, { name: file.name, size: file.size, text: data }, order);
       else images.push(data);
       draftFiles[key] = texts;
       draftImages[key] = images;
@@ -5283,12 +5644,47 @@ async function attachStored(names) {
   }
 }
 
-function syncOutbox() {
+$("outbox").addEventListener("scroll", () => {
+  if ($("outbox").contains(view.menuFrom)) closeMenus();
+});
+
+const queueMore = el("button", "queue-more"), queueCount = el("span");
+queueMore.type = "button";
+queueMore.append(queueCount, icon("down"));
+queueMore.addEventListener("click", () => {
+  syncOutbox(queueMore.getAttribute("aria-expanded") !== "true");
+  $("outbox").scrollTop = 0;
+});
+
+function syncOutbox(expanded = queueMore.getAttribute("aria-expanded") === "true") {
   const box = $("outbox");
+  // Steers are read before deferred turns. Keep view.waiting in server order for matching receipts.
+  const priority = node => node.dataset.mode === "queue" ? 1 : 0;
+  const rows = [...view.waiting].sort((a, b) => priority(a) - priority(b));
   // Keep focused controls and expanded details attached across routine state refreshes.
-  for (const node of [...box.children]) if (!view.waiting.includes(node)) node.remove();
-  view.waiting.forEach((node, i) => { if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null); });
-  box.hidden = !view.waiting.length;
+  for (const node of [...box.children]) if (!rows.includes(node)) node.remove();
+  rows.forEach((node, i) => {
+    if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null);
+    node.hidden = i > 0 && !expanded;
+    // It sends every steer, so the first row has the one button.
+    const now = node.querySelector(".send-now");
+    if (now) now.hidden = i > 0;
+  });
+  if (view.menuFrom?.matches(".queue-effort") && !view.menuFrom.isConnected) leaveMenu();
+  box.hidden = !rows.length;
+  queueMore.setAttribute("aria-expanded", String(expanded && rows.length > 1));
+  if (rows.length < 2) { queueMore.remove(); return; }
+  if (queueMore.parentNode !== rows[0]) rows[0].append(queueMore);
+  updateQueueCount();
+}
+
+function updateQueueCount() {
+  if (!queueMore.isConnected) return;
+  const open = queueMore.getAttribute("aria-expanded") === "true";
+  const label = open ? freehandI18n.tr("Show less") : freehandI18n.tr("$1 more", view.waiting.length - 1);
+  if (queueCount.textContent !== label) queueCount.textContent = label;
+  queueCount.classList.toggle("sr", open);            // open, the arrow alone says it
+  queueMore.title = open ? label : "";
 }
 
 function removeWaiting(ev) {
@@ -5317,13 +5713,17 @@ function waitingNode(entry) {
   if (entry.id) node.dataset.id = entry.id;
   const details = el("details"), summary = el("summary");
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
+  const lead = el("span", "queue-lead");
+  lead.append(el("span", "", "Up next"));
+  lead.prepend(icon("clock"));
+  lead.title = how;
   const message = splitMessageFiles(entry.text);
   // An answer to a question of the model's reads as the answer, here as in the conversation.
   const late = lateReply(message.text);
   const said = late && (late.skipped ? "Skipped" : late.pairs.map((pair) => pair.answer.split("\n")[0]).join(" · "));
   const preview = said || message.text.split("\n")[0]
     || [...message.files, ...(entry.images || [])].map((file) => file.name).join(", ") || "Attached files";
-  summary.append(el("span", "queue-preview", preview));
+  summary.append(el("span", "queue-preview", preview), el("span", "queue-collapse", "Collapse"));
   summary.setAttribute("aria-label", how + ": " + preview);
   details.addEventListener("toggle", () => {
     summary.setAttribute("aria-label", details.open ? "Collapse queued message" : how + ": " + preview);
@@ -5346,7 +5746,9 @@ function waitingNode(entry) {
   details.append(body);
   // An answer to a question the model left open is not a message to edit: taken back, its question opens again.
   const answered = /^Reply to ([0-9a-f]{12}):\n/.exec(entry.text)?.[1];
-  const back = el("button", "link", "take back");
+  const back = el("button", "icon link");
+  back.append(icon("takeBack"));
+  back.setAttribute("aria-label", "Take back");
   back.type = "button";
   back.title = answered ? "Back to the question, before the model reads it"
     : "Back into the input, before the model reads it";
@@ -5355,7 +5757,12 @@ function waitingNode(entry) {
     try {
       // Read attachments before withdrawing: a failed read must leave the message safely in the queue.
       const images = await Promise.all((entry.images || []).map(async (image) => {
-        if (image.data) return image;
+        if (image.data) {
+          // A legacy queue uses the sent preview. A withdrawn draft must survive leaving this conversation.
+          const copy = { ...image };
+          restoreImageURLs([copy]);
+          return copy;
+        }
         const response = await fetch(`/api/sessions/${sid}/queued-images/${image.picture}`,
                                      { headers: window.freehandAuthHeaders() });
         if (!response.ok) throw new Error("This image could not be read back");
@@ -5391,17 +5798,75 @@ function waitingNode(entry) {
       }
     } finally { back.disabled = false; }
   }));
-  node.append(details, back);
+  node.append(lead, details, el("span", "queue-settings"), back);
+  if (entry.mode === "steer") {
+    const now = el("button", "send-now", "Send now");
+    now.type = "button";
+    now.title = "Stop the current step and send the waiting messages now";
+    now.addEventListener("click", () => stop(true));
+    back.before(now);
+  }
   return node;
+}
+
+// A row names its model and level only where they change from the message before it; the others show them on hover.
+function syncQueueEffort(node, entry, offered, before) {
+  let button = node.querySelector(".queue-effort");
+  if (!entry.id || entry.mode !== "queue" || !entry.reasoning_effort || !offered?.length) {
+    button?.remove();
+    return;
+  }
+  if (!button) {
+    button = el("button", "queue-effort");
+    button.type = "button";
+    button.setAttribute("aria-haspopup", "menu");
+    button.setAttribute("aria-expanded", "false");
+    button.addEventListener("click", () => pickEffort(button, button.dataset.effort, (effort) => {
+      // Only queue events update the row. A late HTTP reply must not restore a delivered message.
+      button.focus();
+      return api(at("queue-effort"), { queue_id: node.dataset.id, reasoning_effort: effort });
+    }));
+    node.querySelector(".queue-settings").append(button);
+  }
+  const level = fitEffort(entry.reasoning_effort, offered);
+  // A new model is named with its level, even when the level stays.
+  button.classList.toggle("same", level === before && !node.querySelector(".queue-model:not(.same)"));
+  if (level === button.dataset.effort && offered.join() === button.dataset.offered) return;
+  if (button === view.menuFrom) leaveMenu();
+  const label = effortName(level, offered);
+  button.dataset.effort = level;
+  button.dataset.offered = offered.join();
+  button.setAttribute("aria-label", `Reasoning effort: ${label}`);
+  button.replaceChildren(label, icon("down"));
+}
+
+function syncQueueModel(node, entry, before) {
+  let label = node.querySelector(".queue-model");
+  if (!entry.model) { label?.remove(); return; }
+  if (label?.title !== entry.model) {
+    label?.remove();
+    label = el("span", "queue-model");
+    label.append(modelName(entry.model, modelLabel(entry.model)));
+    label.title = entry.model;
+    node.querySelector(".queue-settings").prepend(label);
+  }
+  label.classList.toggle("same", entry.model === before);
 }
 
 function syncWaiting(state) {
   if (state && !Array.isArray(state.queued_messages) && !Array.isArray(state.queued)) return;
   const entries = state?.queued_messages || (state?.queued || []).map((text) => ({ text }));
   const previous = [...view.waiting];
+  let model = state?.model;
+  let before = state?.turn_effort || state?.reasoning_effort;
   view.waiting = entries.map((entry) => {
     const i = previous.findIndex((n) => entry.id ? n.dataset.id === entry.id : n.dataset.text === entry.text);
-    return i < 0 ? waitingNode(entry) : previous.splice(i, 1)[0];
+    const node = i < 0 ? waitingNode(entry) : previous.splice(i, 1)[0];
+    syncQueueModel(node, entry, model);
+    if (entry.model) model = entry.model;
+    syncQueueEffort(node, entry, entry.efforts || state?.efforts, before);
+    if (entry.mode === "queue" && entry.reasoning_effort) before = entry.reasoning_effort;
+    return node;
   });
   syncOutbox();
 }
@@ -5413,18 +5878,28 @@ async function send(mode = "steer") {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
     return;
   }
-  const text = input.value.trim();
+  // A leading space can make a slash command literal. Keep the original input for retries.
+  const submitted = input.value, text = submitted.trim();
   if (!text && !view.images.length && !view.files.length) return;
-  if (text) rememberSent(text);
+  if (/^\/btw(?:\s|$)/.test(submitted)) {
+    if (!view.session) { notice("No conversation yet"); return; }
+    if (view.images.length || view.files.length) { notice("Side questions take text only."); return; }
+    const question = text.slice(4).trim();
+    hidePopup();
+    backlog.at = -1;
+    notice("");
+    setInput("");
+    grow();
+    return openSide(question);
+  }
+  // Other surrounding space would list the message twice: the session keeps it trimmed.
+  if (text) rememberSent(/^\s+\//.test(submitted) ? submitted.trimEnd() : text);
   backlog.at = -1;
   notice("");
   hidePopup();
   if (text.startsWith("!")) return runShell(text);
-  if (input.value.startsWith("/")) {                 // " /like this" goes to the model as it is
-    const ran = runCommand(text);
-    if (ran === "ran") { setInput(""); grow(); return; }
-    if (ran === "unknown") return;
-  }
+  // " /like this" goes to the model as it is.
+  if (input.value.startsWith("/") && submitCommand(text) !== "message") return;
   // nothing to send it with yet: the way to connect comes first, before any question about the folder, and what
   // was written stays where it is
   if (!view.session && view.overview && view.overview.ready === false) {
@@ -5439,6 +5914,11 @@ async function send(mode = "steer") {
       + "Wait for running tasks to finish, then restart the local service; reloading the window is not enough.");
     return;
   }
+  // Keep the displayed default and any explicit pick across image resizing, trust prompts and overview refreshes.
+  const selection = !view.session && view.overview?.connection ? {
+    picker: { connection: pickerConnection(), models_scope: modelsScope(), model: view.overview.model },
+    next: { ...view.next }
+  } : null;
   // A model switch or restored draft may have a tighter budget than the initial attachment.
   const budget = imageBudget(), draft = view.images;
   if (draft.some(image => image.size > budget)) {
@@ -5454,7 +5934,7 @@ async function send(mode = "steer") {
       }
     } catch (error) { notice(error.message); return; }
     finally { view.sending = false; }
-    if (input.value.trim() !== text || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
+    if (input.value !== submitted || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
       return;
     }
   }
@@ -5480,6 +5960,7 @@ async function send(mode = "steer") {
     }, 800);
   }
   const giveBack = () => {
+    pendingSendDraft = null;                         // the regular draft will own the attachments again
     if (first?.isConnected) {
       first.remove();
       if (!log.childElementCount) log.append(welcome(true));
@@ -5487,7 +5968,7 @@ async function send(mode = "steer") {
     if (draftKey() === key) {
       view.images.unshift(...images);
       view.files.unshift(...files);
-      if (text) putInInput(text);
+      if (text) putInInput(submitted);
       drawThumbs();
       return;
     }
@@ -5495,7 +5976,7 @@ async function send(mode = "steer") {
     // where it was written, and the page says so: a new conversation's draft shows nowhere else, and the message
     // looked lost.
     if (text) {
-      drafts[key] = text + (drafts[key] ? "\n\n" + drafts[key] : "");
+      drafts[key] = submitted + (drafts[key] ? "\n\n" + drafts[key] : "");
       draftsTouched.add(key);
     }
     if (images.length) (draftImages[key] ||= []).unshift(...images);
@@ -5505,19 +5986,30 @@ async function send(mode = "steer") {
     const back = key.startsWith("new:") ? () => openFolder(key.slice(4) || null) : () => guard(openSession)(key);
     toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
+  // The draft key moves from the welcome page to the new session as soon as it opens.
+  const echo = message.trim() || IMAGE_ONLY_TEXT;
+  pendingSendDraft = { get key() { return key; }, text: input.value, images, files, echo,
+    waiting: view.waiting.filter((node) => node.dataset.text === echo).length };
   input.value = "";
   view.images = [];
   view.files = [];
   drawThumbs();
   grow();
   try {
-    const made = await ensureSession((id) => { key = id; first.dataset.session = id; });
+    const made = await ensureSession((id) => { key = id; first.dataset.session = id; }, selection);
     if (!made) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = pics;
     const body = { mode, text: message, images: images.map(({ name, data }) => ({ name, data })) };
     const sentSession = view.session, sentState = view.state;
+    const previews = sentImageURLs;
     const { result } = await api(at("message"), body);
+    // Wait for acceptance: giveBack() needs the original URLs on failure. Navigation can beat the reply.
+    for (const url of pics || []) {
+      if (!url.startsWith("blob:")) continue;
+      if (previews === sentImageURLs) previews.add(url);
+      else URL.revokeObjectURL(url);
+    }
     if (view.session !== sentSession) return;
     if (result === "queued") {
       first?.remove();
@@ -5544,13 +6036,16 @@ async function send(mode = "steer") {
   } finally {
     clearTimeout(delay);
     first?.querySelector(".starting")?.remove();
+    settleSend();
     view.sending = false;
   }
 }
 
 const runShell = async (text) => {
+  const submitted = input.value;
   const share = !text.startsWith("!!");
   const command = text.slice(share ? 1 : 2).trim();
+  let sentSession;
   if (!command) {
     notice("Write a command after ! to run it in your shell (!! keeps its output from the model).");
     return;
@@ -5559,7 +6054,8 @@ const runShell = async (text) => {
   view.sending = true;
   try {
     if (!(await ensureSession())) return;
-    input.value = "";
+    // The new session carries the composer, including edits made while it was opening.
+    if (input.value === submitted) input.value = "";
     grow();
   } catch (err) {
     notice(err.message);
@@ -5567,16 +6063,143 @@ const runShell = async (text) => {
   } finally { view.sending = false; }
   try {
     log.querySelector(".welcome")?.remove();
+    sentSession = view.session;
     await api(at("shell"), { command, share });
   } catch (err) {
-    if (!input.value.trim()) putInInput(text);       // not run: the command back, to try again
+    // Before dispatch the command is still in the composer. Never mix a shell command with a newer draft.
+    // A file can still be reading and not yet appear in the draft's attachments.
+    const canRestore = sentSession && !hasDraft(sentSession) && !attachmentReads.some((r) => r.key === sentSession);
+    if (sentSession && sentSession !== view.session) {
+      if (canRestore && !drafts[sentSession]) {
+        drafts[sentSession] = text;
+        draftsTouched.add(sentSession);
+        saveDrafts();
+        if (view.overview) drawSessions();
+      }
+      toast(err.message, ["Go back", () => guard(openSession)(sentSession)]);
+      return;
+    }
+    if (canRestore && !input.value.trim()) putInInput(text);
     notice(err.message);
   }
 };
 
-// What typing "/" offers. Each does its thing here, in the page; nothing of it goes to the model.
+// ---- side questions: a panel beside the conversation, which goes on meanwhile ------------------------------------
+// One thread per conversation, in this page only: nothing of it is saved or reaches the main transcript.
+const sideThreads = new Map();
+function sideThread() {
+  const sid = view.session;
+  if (sideThreads.has(sid)) return sideThreads.get(sid);
+  const list = el("div", "side-thread"), form = el("form", "side-ask"), field = el("textarea");
+  const send = el("button", "round");
+  const empty = el("p", "side-empty", "Ask about this conversation without interrupting it. The model answers "
+    + "from what it has already seen.");
+  const kept = el("p", "side-kept", "Temporary: not saved, and cleared when the page reloads");
+  field.rows = 1;
+  field.placeholder = "Ask a side question";
+  field.setAttribute("aria-label", "Ask a side question");
+  send.type = "submit";
+  list.append(empty);
+  form.append(field, send);
+  const thread = { path: `/api/sessions/${sid}/btw`, asked: [], list, form, field, kept, pending: null };
+  const draw = () => {
+    const label = thread.pending ? "Stop" : "Send";
+    send.title = label;
+    send.setAttribute("aria-label", label);
+    send.replaceChildren(icon(thread.pending ? "stop" : "send"));
+    send.disabled = !thread.pending && !field.value.trim();
+  };
+  const fit = () => {
+    field.style.height = "auto";
+    field.style.height = `${Math.min(field.scrollHeight, 160)}px`;
+    draw();
+  };
+  field.addEventListener("input", fit);
+  field.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || composing(event)) return;
+    event.preventDefault();
+    if (!thread.pending) form.requestSubmit();
+  });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (thread.pending) { thread.pending(); return; }
+    const text = field.value.trim();
+    if (!text) return;
+    field.value = "";
+    fit();
+    askSide(thread, text);
+  });
+  thread.draw = draw;
+  draw();
+  sideThreads.set(sid, thread);
+  return thread;
+}
+
+function openSide(text = "") {
+  if (!view.session) { notice("No conversation yet"); return; }
+  const thread = sideThread();
+  if (view.drawer !== "side" || !thread.list.isConnected) {
+    openDrawer("side", "Side question", [], [thread.list, thread.form, thread.kept]);
+  }
+  if (text && thread.pending) { thread.field.value = text; thread.draw(); } else if (text) askSide(thread, text);
+  thread.field.placeholder = freehandI18n.tr("Ask a side question");
+  thread.field.focus({ preventScroll: true });
+}
+
+async function askSide(thread, text) {
+  const id = crypto.randomUUID(), controller = new AbortController();
+  const earlier = thread.asked.filter((e) => e.answer).slice(-20);
+  const box = el("div", "side-exchange"), answer = el("div", "side-answer", "Asking…"), note = el("p", "side-note");
+  const tools = el("div", "side-answer-tools"), copyButton = el("button", "icon");
+  answer.setAttribute("role", "status");
+  copyButton.type = "button";
+  copyButton.title = "Copy";
+  copyButton.setAttribute("aria-label", "Copy");
+  copyButton.append(icon("copy"));
+  tools.append(copyButton);
+  tools.hidden = true;
+  thread.list.querySelector(".side-empty")?.remove();
+  box.append(el("p", "side-asked raw", text), answer, note, tools);
+  thread.list.append(box);
+  box.scrollIntoView({ block: "start" });
+  let partial = "", frame = 0;
+  const paint = () => {
+    frame = 0;
+    answer.classList.add("raw", "say");
+    renderMarkdown(answer, partial);
+  };
+  thread.pending = () => {
+    controller.abort();
+    api(thread.path, { id, cancel: true }).catch(() => {});
+  };
+  thread.draw();
+  let said = "";
+  try {
+    const result = await api(thread.path, { id, text, stream: true, earlier }, controller.signal, (delta) => {
+      partial += delta;
+      if (!frame) frame = requestAnimationFrame(paint);
+    });
+    partial = result.text;
+    said = result.note || "";
+  } catch (error) {
+    said = !controller.signal.aborted ? error.message
+      : partial ? "The answer was cut off before it finished." : "Stopped";
+  }
+  cancelAnimationFrame(frame);
+  if (partial) paint(); else answer.replaceChildren();
+  note.textContent = said;
+  tools.hidden = !partial;
+  copyButton.onclick = () => copy(partial, "answer copied", copyButton);
+  thread.asked.push({ question: text, answer: partial });
+  thread.pending = null;
+  thread.draw();
+}
+
+// Commands handled in the page, not sent as messages in the conversation.
 const COMMANDS = [
   ["/new", "start a new session in this folder", () => clearSession()],
+  ["/btw", "ask a side question without interrupting the model",
+    () => { setInput("/btw " + input.value); grow(); input.focus(); }],
   ["/model", "switch the model", () => pickModelAndEffort()],
   ["/effort", "reasoning effort", () => pickEffort($("model"))],
   ["/diff", "what the files changed since your last message", () => showChanges()],
@@ -5597,6 +6220,8 @@ const COMMANDS = [
   ["/skills", "the skills a session here is told about", () => openSettings("skills")],
   ["/add-dir", "add a folder to @ file completion", (arg) => additionalDirectories("add", arg)],
   ["/remove-dir", "remove an additional folder from @ file completion", (arg) => additionalDirectories("remove", arg)],
+  ["/allow-dir", "allow file access for a folder", (arg) => additionalDirectories("allow", arg)],
+  ["/revoke-dir", "revoke file access for a folder", (arg) => additionalDirectories("revoke", arg)],
   ["/login", "sign in, or add an API key", () => openSettings("account")],
   ["/settings", "theme, notifications and the rest", () => openSettings("defaults")],
   ["/help", "keys and commands", () => help()],
@@ -5604,10 +6229,16 @@ const COMMANDS = [
 
 // "ran", "unknown" (said so, the text stays in the input), or "message": a command that is a message (the server
 // puts in its text), or a path such as /usr/local/bin, sent as it is.
-function runCommand(text) {
+function submitCommand(text) {
   const name = text.split(/\s/)[0];
   const found = COMMANDS.find((c) => c[0] === name);
-  if (found) { found[2](text.slice(name.length).trim()); return "ran"; }
+  if (found) {
+    // /new saves this composer and restores another draft as soon as it runs.
+    setInput("");
+    grow();
+    found[2](text.slice(name.length).trim());
+    return "ran";
+  }
   if (view.commands.some((c) => `/${c.name}` === name.toLowerCase())) return "message";
   if (name.slice(1).includes("/") || name === "/") return "message";
   const near = [...COMMANDS.map((c) => c[0]), ...view.commands.map((c) => `/${c.name}`)]
@@ -5631,7 +6262,17 @@ function fadeEdges(node) {
   mark();
 }
 
-let fileQuery = 0, fileSuggestPending = false;
+let fileQuery = 0, fileSuggestPending = false, filePrefix = null;
+
+function atFileMention() {
+  return input.selectionStart === filePrefix.length && input.selectionEnd === filePrefix.length
+    && input.value.startsWith(filePrefix);
+}
+
+input.addEventListener("selectionchange", () => {
+  if (filePrefix !== null && !atFileMention()) hidePopup();
+});
+
 function showPopup(items, pick) {
   if (items.length) window.freehandSuggestions?.editing();
   const popup = $("popup");
@@ -5657,6 +6298,7 @@ function showPopup(items, pick) {
 function hidePopup() {
   fileQuery += 1;
   fileSuggestPending = false;
+  filePrefix = null;
   $("popup").hidden = true;
   view.popupItems = [];
   view.popupAt = 0;
@@ -5665,6 +6307,7 @@ function hidePopup() {
 async function suggest() {
   const mine = ++fileQuery, draft = draftKey();
   fileSuggestPending = false;
+  filePrefix = null;
   const before = input.value.slice(0, input.selectionStart);
   if (/^\/[\w-]*$/.test(before)) {
     const word = before.toLowerCase();
@@ -5673,7 +6316,7 @@ async function suggest() {
                      .map((c) => ({ key: `/${c.name}`, detail: c.description, message: true }))];
     showPopup(items, (item) => {
       hidePopup();
-      if (item.message) {                             // a command that is a message: written out, for its words
+      if (item.message || item.key === "/btw") {      // leave room for the message or side question
         const rest = input.value.slice(input.selectionStart).replace(/^\s+/, "");
         setInput(`${item.key} ${rest}`, item.key.length + 1);
         grow();
@@ -5689,6 +6332,7 @@ async function suggest() {
   const mention = before.match(/(^|\s)@([^\s@]*)$/);
   const workdir = view.state?.cwd || view.cwd;
   if (mention && workdir) {
+    filePrefix = before;
     fileSuggestPending = true;
     const location = view.session ? `session=${encodeURIComponent(view.session)}`
       : `cwd=${encodeURIComponent(workdir)}`;
@@ -5696,8 +6340,10 @@ async function suggest() {
       .catch(() => ({ files: [] }));
     if (mine !== fileQuery) return;
     fileSuggestPending = false;
-    if (draft !== draftKey() || document.activeElement !== input
-        || input.value.slice(0, input.selectionStart) !== before) return;
+    if (draft !== draftKey() || document.activeElement !== input || !atFileMention() || !files.length) {
+      hidePopup();
+      return;
+    }
     const items = files.map((key) => {
       // External files use absolute paths. Keep the filename visible when the folder is truncated.
       if (!/^(?:[a-z]:)?\//i.test(key)) return { key };
@@ -5705,8 +6351,10 @@ async function suggest() {
       return { key, label: key.slice(slash + 1), detail: key.slice(0, slash) || "/" };
     });
     showPopup(items, (item) => {
+      // A key or click can arrive before selectionchange dismisses the popup.
+      if (mine !== fileQuery || !atFileMention()) return hidePopup();
       const start = before.length - mention[2].length - 1;
-      setInput(input.value.slice(0, start) + item.key + " " + input.value.slice(input.selectionStart),
+      setInput(input.value.slice(0, start) + item.key + " " + input.value.slice(before.length),
                start + item.key.length + 1);
       hidePopup();
       grow();
@@ -6251,12 +6899,16 @@ function pickModelAndEffort() {
   });
 }
 
-function pickEffort(anchor) {
+function pickEffort(anchor, current = effortNow(), choose = null) {
   const offered = effortsFor(modelNow());
   if (!offered.length) { toast(`The reasoning effort of ${modelNow()} is set by the model`); return; }
   popMenu(anchor, ["reasoning effort", ...offered.map((effort) => [
     effortName(effort, offered).toLowerCase(),
-    guard(async () => { await setEffort(effort); input.focus(); }), "", "", effort === effortNow()])]);
+    guard(async () => {
+      if (choose) return choose(effort);
+      await setEffort(effort);
+      input.focus();
+    }, true), "", "", effort === current])]);
 }
 
 // ---- the drawer: changes, context ---------------------------------------------------------------------------------
@@ -6304,7 +6956,15 @@ function panelEmpty(glyph, title, detail, ...actions) {
 function closeDrawer() {
   const returnFocus = $("drawer").contains(document.activeElement);
   const reading = readingPosition();
-  if (view.drawer === "files") savePreviewScroll();
+  if (view.drawer === "files") {
+    savePreviewScroll();
+    // Hidden frames still run scripts. Reattach HTML on reopen, but leave the PDF viewer at its current page.
+    for (const tab of fileTabs) {
+      if (!tab.panel?.classList.contains("html-document")) continue;
+      tab.panel.remove();
+      tab.panel = null;
+    }
+  }
   drawerRequest++;
   view.drawer = null;
   view.drawerCommit = null;
@@ -6314,8 +6974,9 @@ function closeDrawer() {
   restoreReading(reading);
   drawSideButtons();
   if (returnFocus) {
-    const target = drawerFocusFrom?.isConnected && drawerFocusFrom.checkVisibility()
-      && drawerFocusFrom !== document.body ? drawerFocusFrom : document.querySelector(".panel-toggle");
+    // Not checkVisibility, which older WebKit lacks: a detached or hidden control has no client rects either.
+    const target = drawerFocusFrom?.getClientRects().length && drawerFocusFrom !== document.body
+      ? drawerFocusFrom : document.querySelector(".panel-toggle");
     target?.focus({ preventScroll: true });
   }
   drawerFocusFrom = null;
@@ -6512,7 +7173,10 @@ function drawChanges(preserve = true) {
 const undo = guard(async () => {
   if (!view.session || !view.state) { toast("no session yet"); return; }
   if (view.state.busy) { toast("this waits until the model is done"); return; }
-  const data = await api(at("changes"));
+  const id = view.session, load = sessionLoad;
+  const current = () => load === sessionLoad && view.session === id;
+  const data = await api(`/api/sessions/${id}/changes`);
+  if (!current()) return;
   if (data.off) { notice(data.off); return; }
   if (!data.files.length) { toast("no file has changed since your last message"); return; }
   const verbs = { A: "remove ", M: "restore", D: "restore" };
@@ -6522,12 +7186,13 @@ const undo = guard(async () => {
   const about = `The files go back to how they were before “${data.label}”. `
     + "The model is told with your next message.";
   const sure = await confirmDialog("Undo these changes?", about, "Yes, restore these files", { extra: listing });
-  if (!sure) return;
-  const done = await api(at("undo"), {});
+  if (!sure || !current()) return;
+  const done = await api(`/api/sessions/${id}/undo`, {});
+  if (!current()) return;
   setState(done.state);
   toast(`${plural(done.files.length, "file")} restored`);
   await refreshChanged();
-});
+}, true);
 
 async function rewindPreview(id, n) {
   const base = `/api/sessions/${id}`;
@@ -6696,7 +7361,7 @@ function restoreUserMessage(text) {
   const message = splitMessageFiles(text);
   if (message.text) putInInput(message.text);
   for (const file of message.files) {
-    if (!view.files.some((f) => f.path === file.path)) view.files.push(file);
+    if (!view.files.some((f) => f.path === file.path)) addDraftFile(view.files, file);
   }
   drawThumbs();
 }
@@ -6728,6 +7393,7 @@ const rewind = guard(async (n, text) => {
   toast(overwritten.length ? `rewound; your changes to ${plural(overwritten.length, "file")} were replaced`
     : done.conversation ? "rewound" : `${plural(done.files, "file")} restored`,
   overwritten.length ? ["Put them back", putBack(id)] : null);
+  if (done.warning) notice(done.warning);
   if (done.files) refreshChanged();
   loadOverview().catch(() => {});
 }, true);
@@ -6745,13 +7411,16 @@ function putBack(id, recovery) {
 
 const tryAgain = guard(async (turn, button) => {
   if (atWork(view.state)) { toast("this waits until the model is done"); return; }
-  const load = sessionLoad;
+  const load = sessionLoad, label = button.textContent;
   button.disabled = true;
+  button.textContent = "Retrying…";
   try {
     await api(at("resume"), { turn });
     if (load === sessionLoad) input.focus();
-  } finally {
+  } catch (error) {
     button.disabled = false;
+    button.textContent = label;
+    throw error;
   }
 }, true);
 
@@ -7207,9 +7876,11 @@ async function openSettings(tab = null, adding = null) {
         mark.alt = "";
         const words = el("div");
         words.append(el("b", "", `Freehand ${data.version}`),
-                     el("span", "", "One loop, one bash tool, and a transcript the model edits itself."));
+                     el("span", "", "Give the model a freehand!"));
         hero.append(mark, words);
-        pane.append(hero, el("h3", "", "Where things are"));
+        pane.append(hero);
+        if (desktop?.updateSettings) pane.append(window.freehandWorkbench.updateControls());
+        pane.append(el("h3", "", "Where things are"));
         for (const [label, path] of [["Settings", data.paths.config], ["Conversations", data.paths.sessions]]) {
           const button = el("button", "btn", "Copy path");
           button.type = "button";
@@ -7390,12 +8061,59 @@ input.addEventListener("keydown", (event) => {
     revealLastLine();
   }
 });
+function copiedLink(data) {
+  if (!data?.types.includes("text/html") || data.files.length) return "";
+  const text = data.getData("text/plain").trim();
+  if (!text || text.includes("\n") || text.includes("\r")) return "";
+  const html = data.getData("text/html");
+  const page = new DOMParser().parseFromString(html, "text/html");
+  const links = [...page.querySelectorAll("a[href]")];
+  if (links.length !== 1 || links[0].textContent.trim() !== text || page.body.textContent.trim() !== text) {
+    return "";
+  }
+  const url = links[0].getAttribute("href");
+  return /^(https?|mailto):/i.test(url) && url !== text ? url : "";
+}
+
 input.addEventListener("paste", (event) => {
-  const files = [...(event.clipboardData?.files || [])];
-  if (files.length) { event.preventDefault(); attach(files); }
+  const data = event.clipboardData;
+  const files = [...(data?.files || [])];
+  if (files.length) { event.preventDefault(); attach(files); return; }
+  const url = copiedLink(data);
+  if (!url) return;
+  // A copied link often carries its label as text/plain: keep the address visible in the editable draft.
+  event.preventDefault();
+  // Use the editing command so the ordinary input handler saves the draft and native undo still works.
+  if (!document.execCommand("insertText", false, url)) {
+    const start = input.selectionStart;
+    setInput(input.value.slice(0, start) + url + input.value.slice(input.selectionEnd), start + url.length);
+    grow();
+  }
 });
 input.addEventListener("blur", () => setTimeout(hidePopup, 150));
-$("attach").addEventListener("click", () => $("file").click());
+// What can go with a message, files first, and what can be asked beside it. Typing / still offers every command.
+$("attach").addEventListener("click", () => {
+  const row = (label, glyph, action, hint = "") => {
+    const line = el("span", "overview-row");
+    line.append(icon(glyph), el("span", "menu-label", label));
+    if (hint) line.append(el("span", "overview-hint", hint));
+    return [line, action];
+  };
+  const pop = popMenu($("attach"), [
+    row("Attach images or files", "clip", () => $("file").click()),
+    row("Additional folders…", "folder", () => additionalDirectories("manage")),
+    ...(view.session ? ["-", row("Ask a side question", "bubble", () => openSide(), "/btw")] : []),
+    "-",
+    row("Skills", "book", () => openSettings("skills")),
+    row("MCP servers", "plug", () => openSettings("mcp")),
+  ], "add-menu");
+  if (!pop) return;
+  // over the field, from its left edge: it covers neither what was typed nor the sidebar
+  const box = $("composer").getBoundingClientRect();
+  pop.style.left = `${Math.max(8, Math.min(box.left, innerWidth - pop.offsetWidth - 8))}px`;
+  pop.style.top = `${Math.max(8, box.top - pop.offsetHeight - 6)}px`;
+  pop.style.transformOrigin = "bottom left";
+});
 $("file").addEventListener("change", (event) => { attach([...event.target.files]); event.target.value = ""; });
 // Files dropped anywhere on the window attach to the message (the input lights up while they are over it).
 const carriesFiles = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
@@ -7420,14 +8138,15 @@ document.addEventListener("drop", (event) => {
   attach([...event.dataTransfer.files], event.shiftKey);    // with Shift, in the desktop app: their paths
   input.focus();
 });
-const stop = () => {
-  if (!view.state || !view.state.busy || view.state.stopping) return;
+const stop = (sendNow = false) => {
+  // Esc still takes back a "Send now" that has not stopped the turn yet.
+  if (!view.state?.busy || (view.state.stopping && (sendNow || !view.state.sending_now))) return;
   const load = sessionLoad;
-  setStopping(true);
-  api(at("interrupt"), {}).catch((err) => {
+  setStopping(true, sendNow);
+  api(at(sendNow ? "send-now" : "interrupt"), {}).catch((err) => {
     if (load !== sessionLoad) return;
     setStopping(false);
-    notice(err.message);
+    if (sendNow) toast(err.message); else notice(err.message);
   });
 };
 $("send").addEventListener("click", (event) => {
@@ -7626,6 +8345,7 @@ $("more").addEventListener("click", () => {
     ["Copy the last reply", () => copyLast()],
     "-",
     ["Copy working directory", () => copy(view.state.cwd, "working directory copied")],
+    ["File access…", () => additionalDirectories("manage")],
     "-",
   ]));
 });
@@ -7730,30 +8450,96 @@ const addProject = guard(async (folder) => {
   if (!picked) return;
   await openFolder((await api("/api/projects", { path: picked })).path);
 });
-const additionalDirectories = guard(async (action, raw = "") => {
-  const project = view.session ? view.state?.project : view.cwd;
-  if (!project) return toast("Open a project to manage additional folders.");
-  const location = view.session ? { session: view.session } : { cwd: project };
-  const query = new URLSearchParams(location);
-  const cwd = view.state?.cwd || view.cwd;
-  let path = raw, remove = action === "remove";
-  if (!path && action !== "add") {
-    const { directories } = await api(`/api/additional-directories?${query}`);
-    const options = directories.map((p) => ({ label: p, detail: "Remove folder", value: p }));
-    if (action === "manage") options.unshift({ label: "Add a folder…", value: "" });
-    if (!options.length) return toast("No additional folders.");
-    path = await choose("Additional folders", "Choose a folder to remove it from @ completion.", options);
-    if (path === null) return;
-    remove = Boolean(path);
+const refreshFileAccess = (folder = "") => {
+  // Authority changed: use the normal reload path so loading and drawing stay consistent.
+  for (const tab of fileTabs) {
+    if (tab.sid === view.session && (tab.error || !folder || tab.path === folder
+        || tab.path.startsWith(`${folder}/`))) refreshFile(tab);
   }
+};
+const additionalDirectories = guard(async (action, raw = "") => {
+  const location = view.session ? { session: view.session } : { cwd: view.cwd };
+  const query = new URLSearchParams(location);
+  const noProject = view.session && view.state?.project === null;
+  if (noProject && (action === "add" || action === "remove")) {
+    return toast("Open a project to manage additional folders.");
+  }
+  if (action === "remove" && !raw) {
+    const { folders = [] } = await api(`/api/additional-directories?${query}&details=1`);
+    if (!folders.length) return toast("No additional folders.");
+    const folder = await choose("Remove folder", "This also revokes its file access immediately.",
+      folders.map((entry) => ({ label: entry.path, detail: "Remove folder", value: entry.path })));
+    if (folder === null) return;
+    await api("/api/additional-directories", { ...location, path: folder, remove: true });
+    refreshFileAccess(folder);
+    return toast("Additional folder removed and file access revoked");
+  }
+  async function changeAccess(path, grant) {
+    const scope = noProject ? "this conversation" : "this project's conversations";
+    const ok = await confirmDialog(grant ? "Allow file access" : "Revoke file access",
+      `${grant ? "Allow" : "Stop"} previews, downloads, images and file actions for this folder in ${scope}?`,
+      grant ? "Allow access" : "Revoke access", { extra: el("p", "raw", path) });
+    if (!ok) return;
+    await api("/api/additional-directories", { ...location, path, remove: false, access: grant });
+    refreshFileAccess(path);
+    if (!grant) return toast("File access revoked");
+    toast(noProject ? "File access allowed for this conversation" : "File access allowed across this project");
+  }
+  if (action === "allow" || action === "revoke") {
+    if (raw.trim()) return changeAccess(raw.trim(), action === "allow");
+    action = "manage";
+  }
+  if (action === "manage" || action === "access") {
+    const { folders = [] } = await api(`/api/additional-directories?${query}&details=1`);
+    if (noProject) {
+      const options = folders.map((folder) => ({ label: folder.path, detail: "Allowed · click to revoke",
+        value: folder.path }));
+      options.unshift({ label: "Allow a folder for this conversation…", value: "" });
+      const picked = await choose("File access", "No project grants apply only to this conversation.", options);
+      if (picked === null) return;
+      if (picked) {
+        await api("/api/additional-directories", { ...location, path: picked, remove: false, access: false });
+        refreshFileAccess(picked);
+        return toast("File access revoked");
+      }
+    } else {
+      const options = folders.map((folder) => ({ label: folder.path,
+        detail: folder.file_access ? "File access allowed · click to revoke" : "@ completion only · click to allow",
+        value: folder.path }));
+      options.unshift({ label: "Add a folder for @ completion…", value: "" });
+      if (folders.length) options.unshift({ label: "Remove a folder…", value: "remove" });
+      const picked = await choose("Additional folders", "File access is separate and applies across this project.",
+                                  options);
+      if (picked === "remove") return additionalDirectories("remove");
+      if (picked === null) return;
+      if (picked) {
+        const enabled = folders.find((folder) => folder.path === picked)?.file_access;
+        return changeAccess(picked, !enabled);
+      }
+    }
+    const adding = !noProject;
+    const folder = desktop ? await desktop.pickFolder()
+      : await askText(adding ? "Add a folder" : "Allow file access",
+        adding ? "Include files from this folder in @ completion. File access stays off until you allow it."
+          : "Choose a folder for this conversation only.", view.state?.cwd || view.cwd || "",
+        { action: adding ? "Add" : "Allow access" });
+    if (!folder) return;
+    await api("/api/additional-directories", { ...location, path: folder, remove: false,
+      ...(adding ? {} : { access: true }) });
+    return toast(adding ? "Additional folder added; file access is off" : "File access allowed for this conversation");
+  }
+  let path = raw, remove = action === "remove";
   if (!path) {
     path = desktop ? await desktop.pickFolder()
-      : await askText("Add a folder", "Include files from this folder in @ completion.", cwd, { action: "Add" });
+      : await askText("Add a folder", "Include files from this folder in @ completion.", view.state?.cwd || view.cwd,
+                      { action: "Add" });
     if (!path) return;
   }
   await api("/api/additional-directories", { ...location, path, remove });
-  toast(remove ? "Additional folder removed" : "Additional folder added");
+  if (remove) refreshFileAccess(path);
+  toast(remove ? "Additional folder removed and file access revoked" : "Additional folder added");
 });
+
 const removeProject = guard(async (p) => {
   await api("/api/projects", { path: p.path, remove: true });
   const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing);
@@ -7849,7 +8635,7 @@ function findTextRanges(query, scope) {
       if (node.nodeType === Node.TEXT_NODE) {
         nodes.push(node);
         text += node.data;
-      } else if (node.matches?.(".web-icon, .foot, .acts, .tag, .changed, .code-bar, .code > [hidden]")) {
+      } else if (node.matches?.(".web-icon, .web-copy, .foot, .acts, .tag, .changed, .code-bar, .code > [hidden]")) {
         continue;  // Exclude decorations and controls, not the code or the link text.
       } else if (inline.has(node.tagName)) {
         visit(node);
@@ -7990,7 +8776,29 @@ document.addEventListener("keydown", (event) => {
 });
 
 if (desktop && desktop.onCommand) {                   // the application menu's items
+  let pendingUpdate;
+  const announceUpdate = () => {
+    if (!pendingUpdate || !document.hasFocus() || dialog.open) return;
+    const { tr } = freehandI18n;
+    const { version, ready } = pendingUpdate;
+    pendingUpdate = null;
+    toast(ready ? tr("Freehand $1 downloaded", version) : tr("Freehand $1 is available", version),
+      [tr("Updates"), () => openSettings("about")]);
+  };
+  window.addEventListener("focus", announceUpdate);
+  dialog.addEventListener("close", announceUpdate);
   desktop.onCommand((name, value) => {
+    if (name === "cancel-update") return cancelUpdateNotice?.();
+    if (name === "update-status" || name === "update-ready" || name === "update-available") {
+      if (name === "update-status") pendingUpdate = null;
+      const settings = dialog.open && dialog.querySelector(".update-controls");
+      if (settings) settings.refresh();
+      else window.freehandWorkbench?.refreshUpdate();
+      if (settings || name === "update-status") return;
+      pendingUpdate = { version: value, ready: name === "update-ready" };
+      announceUpdate();
+      return;
+    }
     if (dialog.open) {
       if (name === "settings" && dialog.classList.contains("settings")
           && !document.querySelector("dialog.stacked[open]")) dialog.focus();

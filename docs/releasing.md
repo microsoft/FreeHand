@@ -105,6 +105,10 @@ A configured workflow is not evidence that a signed installer has shipped. See
    `rpm -q freehand-desktop`, launch from the application menu, upgrade and remove with dnf (see the
    [RPM instructions](../desktop/README.md#install-the-rpm-on-fedora)). On Windows, download the installer with a
    browser and check the SmartScreen steps in the [Windows guide](windows.md).
+8. Keep the release body under 10,000 characters and write download URLs inline in the installer table, not as
+   reference definitions at the end. The GitHub Releases list page, which the README links to, cuts longer bodies and
+   breaks every link defined after the cut; the page of a single release does not show the problem. After publishing,
+   open the [list page](https://github.com/microsoft/FreeHand/releases) and check every download link there.
 
 Do not treat local partial test results or dependency-audit success as a substitute for the complete release checks.
 
@@ -127,9 +131,18 @@ Before advertising automatic updates, test two consecutive signed builds with th
 4. Install and confirm the new app **and bundled CLI** versions, service restart, and retained sessions/settings/drafts.
    Repeat on Linux x64 for AppImage and deb, including package-manager permission failure and service recovery.
    Check Fedora RPM with dnf and Windows x64 with `Freehand-Setup-VERSION.exe`. Verify background downloads,
-   idle-quit installation, authorization refusal, digest mismatches and the automatic update switch on each target.
-5. For ad-hoc signed Mac previews, confirm that Finder reveals the verified DMG for manual installation and that
-   **Later** followed by **Check for updates** reuses the file. Label the manual step in the release notes.
+   idle-quit installation, authorization refusal, digest mismatches and each available update policy.
+5. On Windows and AppImage, verify a clean profile starts on **Automatic** and explains restarts only once.
+   Upgrade existing profiles with no explicit preference, **Notify only** and **Off**. None may start restarting
+   automatically. Check the top-right **Updates** action and its absence on the current version.
+   Select **Automatic**. In the foreground verify the 30-second countdown and **Later**. Verify the explicit
+   **Install and restart** action, a failed installer handoff, and that a task started during the warning prevents
+   the restart. Complete the task and check that the app retries without waiting for another release check.
+   In the background, leave an idle browser open. Verify the restart, version, service, session, Git and chat
+   drafts, attachments and window state. A hidden tray window must not steal focus. Check **Notify only** and
+   **Off** separately, including a manual check while background checks are off.
+6. For ad-hoc signed Mac previews, confirm that the non-blocking notice opens About and that **Show in Finder**
+   reveals the verified DMG even after dismissing the notice. Label the manual step in the release notes.
 
 The published 0.1.0/0.1.1 clients require a one-time manual installation of a release containing the new updater.
 Repository code and offline tests cannot retroactively repair those binaries or prove a signed end-to-end upgrade.

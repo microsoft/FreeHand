@@ -18,6 +18,71 @@ def show(page, event):
     page.eval(f"show({json.dumps(event)})")
 
 
+def test_manual_retry_revives_only_the_last_fold_and_tracks_new_output(page):
+    history = [
+        {"type": "user", "n": 0, "at": 100, "text": "Check this"},
+        {"type": "tool", "name": "bash", "args": {"command": "echo first"}, "ok": True, "output": "first"},
+        {"type": "user", "queued": True, "at": 110, "text": "Also check the build"},
+        {"type": "tool", "name": "bash", "args": {"command": "echo build"}, "ok": True, "output": "build"},
+        {"type": "turn_end", "status": "error", "turn": 0, "at": 140, "summary": "Connection lost"},
+    ]
+    page.eval(f"drawHistory({json.dumps(history)})")
+    show(page, {"type": "hello", "state": {"busy": False, "project": None, "cwd": "/work", "queued": []}})
+    assert "Worked for 30s" in page.eval("log.innerText")
+    show(page, {"type": "turn_resume"})
+    show(page, {"type": "model_call", "turn": 2})
+    assert page.eval("[...log.querySelectorAll('.turn > summary > span:first-child')].map(n => n.textContent)") == [
+        "Worked for 10s", "Retrying…"]
+    assert not page.eval("Boolean(log.querySelector('.receipt.err'))")
+    assert page.eval("Boolean(view.turnStart && log.querySelector('.turn.live .took').textContent)")
+    page.eval("view.turnStart = Date.now() - 5000; tick()")
+    assert page.eval("log.querySelector('.turn.live .took').textContent") == "5s"
+    clock = page.eval("view.turnStart")
+    line = "log.querySelector('.turn.live .shimmer').textContent"
+    show(page, {"type": "retry_end"})
+    assert page.eval(line) == "Thinking"
+    show(page, {"type": "text", "delta": "Build passed", "buffered": True})
+    assert page.eval(line) == "Writing"
+    assert page.eval("view.turnStart") == clock
+    show(page, {"type": "turn_end", "status": "done", "at": 145})
+    assert not page.eval("Boolean(log.querySelector('.turn.live'))")
+    assert page.eval("log.querySelectorAll('.turn [data-kind=tool]').length") == 2
+    assert page.eval("log.querySelector('.say.final').innerText.includes('Build passed')")
+
+
+def test_manual_retry_survives_reload_and_can_fail_again_or_stop(page):
+    history = [{"type": "user", "n": 0, "text": "Check this"},
+               {"type": "tool", "name": "bash", "args": {"command": "echo ok"}, "ok": True, "output": "ok"},
+               {"type": "turn_end", "status": "error", "turn": 0, "summary": "Connection lost"},
+               {"type": "turn_resume"}]
+    page.eval(f"drawHistory({json.dumps(history)}, true); freehandLanguage('zh')")
+    show(page, {"type": "hello", "state": {"busy": True, "project": None, "cwd": "/work", "queued": []}})
+    assert page.eval("log.querySelectorAll('.turn.live').length") == 1
+    page.wait_for("log.querySelector('.turn.live .shimmer').textContent === '正在重试…'")
+    # The journal still ends at turn_resume when a response has begun but no text has arrived.
+    state = {"busy": True, "resuming": False, "project": None, "cwd": "/work", "queued": []}
+    page.eval(f"drawOpening({json.dumps({'history': history, 'state': state})})")
+    page.wait_for("log.querySelector('.turn.live .shimmer').textContent === '思考中'")
+    show(page, history[2])
+    assert page.eval("log.querySelectorAll('.receipt.err .again').length") == 1
+    assert not page.eval("Boolean(log.querySelector('.turn.live'))")
+    show(page, history[3])
+    show(page, {"type": "stopping"})
+    assert page.eval("log.querySelector('.turn.live .shimmer').dataset.label") == "Stopping…"
+    show(page, {"type": "turn_end", "status": "interrupted"})
+    assert not page.eval("Boolean(log.querySelector('.turn.live, .receipt.err'))")
+
+
+def test_manual_retry_button_shows_pending_request_and_recovers_on_rejection(page):
+    timeline.draw(page, [{"type": "user", "n": 0, "text": "Check this"},
+                         {"type": "turn_end", "status": "error", "turn": 0, "summary": "Connection lost"}])
+    page.eval("api = () => new Promise((_, reject) => window.rejectResume = reject); "
+              "log.querySelector('.again').click()")
+    assert page.eval("log.querySelector('.again:disabled').textContent") == "Retrying…"
+    page.eval("window.rejectResume(new Error('Offline'))")
+    page.wait_for("log.querySelector('.again:enabled')?.textContent === 'Try again'")
+
+
 def test_retry_removes_all_failed_blocks_and_preserves_completed_tools(page):
     begin(page)
     show(page, {"type": "tool_start", "name": "bash", "args": {"command": "echo checked"}})
@@ -32,6 +97,7 @@ def test_retry_removes_all_failed_blocks_and_preserves_completed_tools(page):
     show(page, {"type": "retry", "reason": "stream cut", "detail": "Unexpected end of stream",
                 "layer": "stream", "attempt": 1, "max_retries": 5, "wait_s": 10})
     page.wait_for("Boolean(log.querySelector('.retry-status'))")
+    assert page.eval("log.querySelector('.turn.live .shimmer').textContent") == "Retrying…"
     assert "Failed" not in page.eval("log.textContent")
     assert page.eval("log.querySelectorAll('[data-kind=tool]').length") == 1
     assert "1/5" in page.eval("log.querySelector('.retry-status').textContent")
@@ -134,6 +200,23 @@ def test_terminal_failure_discards_unaccepted_streamed_blocks(page):
         assert "The provider rejected the response." in page.eval("log.querySelector('.receipt').textContent")
 
 
+def test_manual_retry_ends_on_first_response_event_before_text(tmp_path):
+    c = control.Controller(session.create(tmp_path, interactive=True), tmp_path)
+    try:
+        c.busy = True
+        c.observe("turn_resume", {})
+        c.observe("model_call", {"turn": 2})
+        assert c.doing == {"kind": "retrying"} and c.state()["resuming"]
+        c.observe("stream", {"event": "response.created", "data": {}})
+        assert c.buffer[-1]["type"] == "retry_end"
+        assert c.doing == {"kind": "thinking"} and not c.state()["resuming"]
+        c.observe("stream", {"event": "response.output_text.delta", "data": {"delta": "Hi"}})
+        assert c.doing == {"kind": "writing"}
+        assert sum(event["type"] == "retry_end" for event in c.buffer) == 1
+    finally:
+        c.closed = True
+
+
 def test_controller_snapshot_keeps_retry_until_progress_or_turn_end(tmp_path):
     c = control.Controller(session.create(tmp_path, interactive=True), tmp_path)
     try:
@@ -164,3 +247,72 @@ def test_a_retry_is_tinted_and_marked_as_a_notice_is_and_has_no_bar_down_its_sid
     })()""")
     assert look["bar"] == "0px" and look["fill"] != look["page"] and look["round"] >= 8, look
     assert look["mark"] and look["first"] == "mark" and look["words"] == look["ink"], look
+
+
+def test_retry_compaction_is_explicit_and_survives_a_failed_click(page):
+    page.set_viewport(320, 680)
+    event = {"type": "turn_end", "status": "context_full", "turn": 19, "summary": "Context full"}
+    history = [{"type": "user", "n": 0, "text": "Check this"}, event]
+    timeline.draw(page, history)
+    assert not page.eval("Boolean(log.querySelector('.again'))")
+    event["retry_compaction"] = True
+    timeline.draw(page, history)
+    page.eval("freehandLanguage('zh')")
+    button = "log.querySelector('.again')"
+    page.wait_for(f"{button}?.textContent === '重试压缩并继续'")
+    assert page.eval("log.innerText.includes('重试可能产生费用')")
+    assert page.eval(f"{button}.getBoundingClientRect().right <= innerWidth")
+    page.eval("window.attempts = []; api = (url, body) => new Promise((_, reject) => {"
+              "attempts.push(body); window.rejectResume = reject; }); "
+              f"{button}.click(); {button}.click()")
+    assert page.eval("attempts") == [{"turn": 19}]
+    page.eval("rejectResume(new Error('Offline'))")
+    page.wait_for(f"!{button}.disabled && {button}.textContent === '重试压缩并继续'")
+    show(page, {"type": "turn_resume"})
+    assert not page.eval("Boolean(log.querySelector('.compact-retry'))")
+
+
+def test_recover_compaction_after_tool_and_page_reload(tmp_path, isolated_home, page, monkeypatch, request):
+    from browser_ui import review_screenshots
+    from fakes import FakeResponses, call, say
+    from freehand.runtime.agent import Agent, ModelError
+    from test_web_e2e_more import IDLE, send
+
+    model = FakeResponses([[say("Earlier report. " * 1000)],
+                           [call("bash", 1, command="echo checked >> checks.txt", description="Check the report")],
+                           [say("Check finished")]])
+    request.addfinalizer(model.close)
+    calls = []
+    original = Agent.call_model
+
+    def answer(agent):
+        calls.append(agent._compacting)
+        if len(calls) == 3:
+            raise ModelError(400, "prompt is too long")
+        if agent._compacting:
+            return {"status": "completed", "output": [] if len(calls) == 4 else [say("Report ready")]}
+        return original(agent)
+
+    monkeypatch.setattr(Agent, "call_model", answer)
+    session.set_trust(tmp_path, True)
+    session.save_setting("compaction", {"keep_recent_tokens": 400, "enabled": False})
+    session.save_setting("api_base", model.url)
+    page.navigate(page.eval("location.href"))
+    page.wait_for("typeof view !== 'undefined' && Boolean(view.overview) && Boolean(log.querySelector('.welcome'))")
+    send(page, "Prepare the report")
+    page.wait_for(f"{IDLE} && !view.sending && log.innerText.includes('Earlier report')")
+    send(page, "Check the saved report")
+    page.wait_for(f"{IDLE} && Boolean(log.querySelector('.compact-retry .again'))")
+    assert calls == [False, False, False, True]
+    before = page.eval("performance.timeOrigin")
+    page.call("Page.reload")
+    page.wait_for(f"performance.timeOrigin !== {before} && Boolean(document.querySelector('.compact-retry .again'))")
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("log.querySelector('.again').textContent === '重试压缩并继续'")
+    review_screenshots(page, "retry-compaction")
+    page.eval("log.querySelector('.again').click()")
+    page.wait_for(f"{IDLE} && log.innerText.includes('Check finished')")
+    assert calls == [False, False, False, True, True, False]
+    assert (tmp_path / "checks.txt").read_text().splitlines() == ["checked"]
+    assert page.eval("log.querySelectorAll('.you').length") == 2
+    assert not page.eval("Boolean(log.querySelector('.again'))")

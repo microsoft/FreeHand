@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+from markdown_it.token import Token
 from rich import box
 from rich._loop import loop_first
 from rich.console import COLOR_SYSTEMS, Console, Group
@@ -32,6 +33,7 @@ from rich.markdown import (
     CodeBlock,
     Heading,
     HorizontalRule,
+    ImageItem,
     ListItem,
     Markdown,
     TableElement,
@@ -42,10 +44,11 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
-                      session, style, tui, updates, usercommands)
+from freehand import (__version__, attachments, brand, btw, cli, connections, export, hooks, inputs, meter, questions,
+                      rewinds, session, style, tui, updates, usercommands)
 from freehand.runtime import auth, osutil, providers
-from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
+from freehand.runtime.agent import (PRICING, Agent, Cancelled, Resume, SessionBusy, base_model, catalog_pricing,
+                                    estimate_tokens, image_part, plan_signs)
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
@@ -55,8 +58,10 @@ COMMAND_GROUPS = [
     ("Conversation", {
         "/diff": "file changes since your last message (/diff all: since the first; /diff PATH: one file)",
         "/undo": "put the files back as they were before your last message",
+        "/btw": "ask a side question without interrupting the model",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
+        "/retry-compact": "retry a failed summary and continue the same request (may incur charges)",
         "/context": "open the model's editable transcript in $EDITOR",
         "/thinking": "show the model's reasoning summaries (full) or leave them out",
         "/export": "save this session as a web page (or Markdown: /export notes.md)",
@@ -80,6 +85,8 @@ COMMAND_GROUPS = [
         "/skills": "the skills a new session here is told about",
         "/add-dir": "add a folder to @ file completion",
         "/remove-dir": "remove an additional folder from @ file completion",
+        "/allow-dir": "allow or revoke file access for an additional folder",
+        "/revoke-dir": "revoke file access for a folder in this conversation",
         "/theme": "dark or light colours, or auto (the terminal's)",
         "/vim": "vim keys in the input, or back to the usual ones",
         "/mouse": "turn mouse capture off (the terminal selects) or back on (wheel scrolls, drag copies)",
@@ -87,7 +94,7 @@ COMMAND_GROUPS = [
     }),
 ]
 COMMANDS = {name: about for _, group in COMMAND_GROUPS for name, about in group.items()}
-NEEDS_ARG = {"/rename"}
+NEEDS_ARG = {"/btw", "/rename"}
 SCROLLBACK_LINES = 5000                   # of the conversation, written to the terminal on leaving the full screen
 # the words other coding agents use for these, so that habit does not end in "no command"; not in the menu
 ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork"}
@@ -97,6 +104,7 @@ DOT, PIPE, BRANCH, CLOSE = "●", " │", " ├─ ", " ╰─ "
 ELBOW = INDENT = " │    "                              # tool output and diffs, under the thread
 FRAMES = tui.SPIN
 FAILED_LINES, FAILED_SHOWN = 8, 3                      # of a failed command's output; failed commands per run
+WAITING_ROWS = 4                                       # messages not read yet, shown above the input
 TAIL_LINES = 4                                         # of a running command's output, under the activity line
 WAIT_NOTE_S = 5.0                                      # seconds without a byte back before "Waiting for …"
 MCP_TIMEOUT_S = 30.0                                   # for a server to list its tools when /mcp asks
@@ -300,6 +308,79 @@ def user_item_text(item: Any) -> str:
     return " ".join(str(b.get("text", "")) for b in content or [] if isinstance(b, dict))
 
 
+def cut_point(items: list[Any], sent: list[dict[str, Any]], message: dict[str, Any],
+              record: dict[str, Any] | None) -> int | None:
+    """Where the transcript goes back to: before the item of *message*, one of the person's messages in *sent*
+    (the timeline's, with those delivered mid-turn), and any notes sent with it. None when a context edit took it out.
+    An edit moves the items, and a message can be repeated or quoted in another, so whole messages are paired in
+    order (their longest common subsequence). Of identical ones, the latest are taken as the ones kept."""
+    def key(text: str) -> str:
+        return export.user_text(text)[:200]           # an edit may have shortened a long message
+
+    texts = [key(e["text"]) for e in sent]
+    known = set(texts) - {""}
+    places = [(i, text) for i, item in enumerate(items) if (text := key(user_item_text(item))) in known]
+    best = [[0] * (len(places) + 1)]                  # pairs among the first a messages and the first b places
+    for text in texts:
+        row = [0]
+        for b, (_, kept) in enumerate(places):
+            row.append(best[-1][b] + 1 if kept == text else max(best[-1][b + 1], row[b]))
+        best.append(row)
+    a, b = len(texts), len(places)
+    while a and b:
+        if texts[a - 1] == places[b - 1][1]:
+            a, b = a - 1, b - 1
+            if sent[a] is message:
+                found, at = places[b][0], int((record or {}).get("items") or 0)
+                return at if record is not None and at <= found <= at + 2 else found
+        elif best[a - 1][b] >= best[a][b - 1]:
+            a -= 1
+        else:
+            b -= 1
+    return None
+
+
+def context_before(agent: Agent, session_dir: Path, sent: list[dict[str, Any]], message: dict[str, Any],
+                   record: dict[str, Any] | None) -> tuple[list[dict[str, Any]], bool]:
+    """The model's context to go back to, before *message* (see cut_point()), and whether it is exactly that.
+    While the message is in the transcript, the edits made since stay. Once an edit took it out, or one of several
+    identical ones, the context is the one saved when it was sent."""
+    items, text = agent.items, export.user_text(message["text"])[:200]
+
+    def same(other: str) -> bool:
+        return export.user_text(other)[:200] == text
+
+    cut = cut_point(items, sent, message, record)
+    if cut is not None and sum(same(user_item_text(i)) for i in items) >= sum(same(e["text"]) for e in sent):
+        return items[:cut], True
+    later = sent[next(i for i, e in enumerate(sent) if e is message) + 1:]
+    until = next((e["ts"] for e in later if e.get("ts")), math.inf)
+    saved = rewinds.Saved(session_dir).before((record or {}).get("time"), message.get("ts") or math.inf, until,
+                                              lambda item: same(user_item_text(item)), agent.provider.name)
+    if saved is not None:
+        return saved, True
+    if cut is None:                                   # the nearest place: before the next message still there
+        cuts = (cut_point(items, sent, e, None) for e in later)
+        cut = next((c for c in cuts if c is not None), len(items))
+    return items[:cut], False
+
+
+def go_back(agent: Agent, items: list[dict[str, Any]]) -> None:
+    """Make *items*, from context_before(), the transcript."""
+    if items == agent.items[:len(items)]:
+        agent.cut_items(len(items))
+    else:
+        tokens = agent.context_est or int(agent.meta.get("last_context_tokens") or 0)
+        agent.context_est = estimate_tokens(tokens, agent.items, items)[0]
+        agent.cut_items(0)
+        agent.items, agent.edited_pending, agent.request_ends = items, False, []    # no edit is left to reject
+    agent.save_transcript()
+
+
+NOT_EXACT = ("Rewound, but no saved context was found, so the model may still remember some of what came after "
+             "this message.")
+
+
 def short_path(p: Path) -> str:
     home = str(Path.home())
     s = str(p)
@@ -361,29 +442,55 @@ class _Rule(HorizontalRule):
         yield Text("---", style="markdown.hr")
 
 
+class _Image(ImageItem):
+    @classmethod
+    def create(cls, markdown: Any, token: Any) -> Any:
+        return cls(str(token.attrs.get("src", "")), False)       # a picture is its title, as before: not a link
+
+
 class Md(Markdown):
     elements = {**Markdown.elements, "heading_open": _Heading, "fence": _CodeBlock, "code_block": _CodeBlock,
-                "list_item_open": _ListItem, "table_open": _Table, "hr": _Rule}
+                "list_item_open": _ListItem, "table_open": _Table, "hr": _Rule, "image": _Image}
 
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
-        # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
-        super().__init__(clean(text), code_theme=code_theme, hyperlinks=False)
+        # hyperlinks: rich marks what it prints of a link with the address (OSC 8). The full screen reads that mark to
+        # open the link on a click and draws none of it: drawn, it came out as "8;id=…;https://…".
+        super().__init__(clean(text), code_theme=code_theme, hyperlinks=True)
         for token in self.parsed:
-            self._say_once(token.children or [])
+            if token.children:
+                token.children = self._links(token.children)
 
-    inlines = Markdown.inlines | {"link"}
+    inlines = Markdown.inlines | {"link", "link_url"}
 
     @staticmethod
-    def _say_once(tokens: list[Any]) -> None:
-        """A link whose words are its address ([app/main.py](app/main.py), <https://…>) is that address, once."""
-        for i, token in enumerate(tokens):
+    def _links(tokens: list[Any]) -> list[Any]:
+        """A link as its words and its address after them, as rich shows one that cannot be followed, and both of
+        them a link where the address is a web one. A link whose words are its address ([app/main.py](app/main.py),
+        <https://…>) is that address, once."""
+        def styled(name: str, *inside: Any) -> list[Any]:                    # drawn in the style markdown.<name>
+            return [Token("same_open", name, 1), *inside, Token("same_close", name, -1)]
+
+        def said(text: str) -> Any:
+            return Token("text", "", 0, content=text)
+
+        out: list[Any] = []
+        i = 0
+        while i < len(tokens):
+            token = tokens[i]
             if token.type != "link_open":
+                out.append(token)
+                i += 1
                 continue
             end = next(j for j in range(i, len(tokens)) if tokens[j].type == "link_close")
+            href = str(token.attrs.get("href", ""))
             words = "".join(t.content for t in tokens[i + 1:end])
-            if words and unquote(str(token.attrs.get("href", ""))).removeprefix("mailto:") == words:
-                for t, kind in ((token, "same_open"), (tokens[end], "same_close")):
-                    t.type, t.tag = kind, "link"             # drawn as a style: rich's own link adds the address
+            same = bool(words) and unquote(href).removeprefix("mailto:") == words
+            label, address = styled("link", *tokens[i + 1:end]), styled("link_url", said(href))
+            if tui.web_link(href):                                           # rich's own link: the address rides along
+                label, address = [token, *label, tokens[end]], [token, *address, tokens[end]]
+            out += label if same else [*label, said(" ("), *address, said(")")]
+            i = end + 1
+        return out
 
 
 class Deferred:
@@ -1401,8 +1508,8 @@ class Interactive:
     """The input stays at the bottom while the model works in a background thread. Enter while it works sends a
     message for its next step; Esc or Ctrl-C stops the turn; Ctrl-D quits when idle."""
 
-    BUSY_OK = {"/help", "/status", "/usage", "/thinking", "/theme", "/skills", "/diff", "/copy", "/quit", "/vim",
-               "/mouse"}
+    BUSY_OK = {"/btw", "/help", "/status", "/usage", "/thinking", "/theme", "/skills", "/diff", "/copy", "/quit",
+               "/vim", "/mouse"}
 
     def __init__(self, session_dir: Path, cwd: Path, *, console: Console | None = None,
                  pt_input: Any = None, pt_output: Any = None, first: str | None = None,
@@ -1418,8 +1525,10 @@ class Interactive:
         if console is None and sys.stdout.isatty() and sys.stdin.isatty():
             self.log = tui.ScreenLog(on_change=lambda: self.refresh())
             probe = Console()
+            # not a legacy Windows console, whatever the terminal is: the log is text that prompt_toolkit draws, and
+            # rich leaves a link's address out of what it writes to one, so no link in it could be clicked
             console = Console(file=self.log, force_terminal=True, color_system=probe.color_system,  # type: ignore[arg-type]
-                              width=probe.width, highlight=False)
+                              width=probe.width, highlight=False, legacy_windows=False)
             self.logc = tui.LogConsole(console, self.log)   # keeps every print, to draw the log again
         self.c = console or Console(highlight=False)
         settings = session.load_settings()
@@ -1442,6 +1551,7 @@ class Interactive:
         self.queue_lock = threading.RLock()
         self.question_boxes: dict[Path, questions.Questions] = {}
         self.sent_as: dict[str, str] = {}       # a queued message as typed -> as the model gets it (@ expanded)
+        self.send_now_requested = False
         self.images: dict[int, tuple[str, bytes]] = {}
         self.image_paths: dict[int, str] = {}          # an image pasted as a file: its path, for the history
         self.pastes: dict[int, str] = {}
@@ -1587,7 +1697,7 @@ class Interactive:
         tokens = round(r.stream_chars / 4)
         if tokens:
             parts.append(f"↓ {kfmt(tokens).lower()} tokens")
-        if not self.stopping:
+        if not (self.stopping or self.asking or self.prompt and self.prompt.question):   # there Esc is the dialog's
             parts.append("esc to interrupt")
         doing = "Stopping" if self.stopping else r.doing()
         while len(parts) > 1 and tui.get_cwidth(doing) + len("  " + " · ".join(parts)) + 5 > width:
@@ -1606,17 +1716,35 @@ class Interactive:
             for line in [] if r.expanded and self.logc is not None else r.live_tail(TAIL_LINES):
                 out += [("class:rule", "\n" + PIPE + "    "),
                         ("class:dim", tui.fit(plain_line(line), max(width - 8, 12)))]
-        for n, text in enumerate(self.queued):
-            first = text.splitlines()[0] if text else ""
-            reply = reply_pairs(text, r.asked)
+        return out + self.waiting_messages(width)
+
+    def waiting_messages(self, width: int) -> tui.Fragments:
+        """What was sent and not read yet, on the band of a sent message and off the command's thread: in small
+        print under the command it passed for a line of its output."""
+        queued = list(self.queued)
+        if not queued:
+            return []
+        out: tui.Fragments = [("", "\n")]
+        shown = queued[-WAITING_ROWS:]                     # the newest is the one ↑ takes back
+        if len(shown) < len(queued):
+            out.append(("class:dim", f"\n   +{len(queued) - len(shown)} earlier"))
+        for text in shown:
+            lines = text.splitlines() or [""]
+            first = lines[0] + (" …" if len(lines) > 1 else "")
+            reply = reply_pairs(text, self.renderer.asked)
             if reply:                  # answers to the model's questions read as what was said, not as the form sent
                 first = " · ".join(a.splitlines()[0] for _, a in reply[0] if a) or reply[1]
-            note = " · at the next step"
-            if n == len(self.queued) - 1 and tui.get_cwidth(first) + len(note) + 26 <= width:   # only where it fits
-                note += " · ↑ takes it back"
-            out += [("class:rule", "\n" + PIPE + "  "), ("class:accent", "↳ "),
-                    ("class:dim", tui.fit(first, max(width - 8 - len(note), 12)) + note)]
-        return out
+            out += [("", "\n"), ("class:band class:accent.bold", " › "),
+                    ("class:band bold", tui.pad(tui.fit(clean(first), width - 5), width - 3))]
+        count = f"{len(queued)} messages wait" if len(queued) > 1 else "Waiting"
+        note = [("class:accent", "\n   ⎿ "), ("", f"{count} for the next step")]
+        room = width - 6 - tui.get_cwidth(note[1][1])
+        for hint, style_ in ((" · ctrl-x ctrl-s sends now", ""),
+                             (" · ↑ takes back the last" if len(queued) > 1 else " · ↑ takes it back", "class:dim")):
+            if not self.stopping and tui.get_cwidth(hint) <= room:
+                note.append((style_, hint))
+                room -= tui.get_cwidth(hint)
+        return out + note
 
     @property
     def palette(self) -> dict[str, str]:
@@ -1659,9 +1787,34 @@ class Interactive:
     def interrupt(self) -> None:
         if self.busy:
             self.stopping = True
+            self.send_now_requested = False             # Esc overrules a send-now that has not stopped the turn yet
             self.agent.cancel()
             self.questions.clear()
             self.refresh()
+
+    def send_now(self, draft: str) -> bool:
+        """Stop the running turn so the waiting messages (and a typed draft) go to the model at once.
+        Returns whether the draft was taken and can leave the input."""
+        if not self.busy:
+            return False
+        submitted = draft_returned = False
+        if draft.strip():
+            prefill_before = self.prefill
+            submitted = self.handle(draft) == "submitted"
+            if not submitted and self.prefill != prefill_before:
+                # Busy Enter gives an image or a mistyped command back; here it never left the input.
+                self.prefill = prefill_before
+                draft_returned = True
+        with self.queue_lock:
+            if not self.queued:
+                # The draft may have started a new turn or already been taken by the worker.
+                if not submitted and self.busy:
+                    self.flash("Nothing to send")
+                return submitted
+            # The worker must not pick up the next message before this turn's cancel has landed.
+            self.interrupt()
+            self.send_now_requested = True
+        return not draft_returned
 
     def _wait_snapshot(self) -> None:
         snap = self._last_snap
@@ -1686,21 +1839,41 @@ class Interactive:
     def for_history(self, text: str) -> str:
         """What ↑ brings back of a sent message: pasted text whole, an image file by its path (it attaches again);
         a clipboard image, which nothing can bring back, is left out."""
+        if re.match(r"^/btw(?:\s|$)", text):
+            return ""
         text = self.expand_pastes(text)
-        for n, path in self.image_paths.items():
-            text = text.replace(f"[Image #{n}]", shlex.quote(path))
-        return re.sub(r"\[Image #\d+\] ?", "", text)
+        def image_history(match: re.Match[str]) -> str:
+            n = int(match[1])
+            if n in self.image_paths:
+                return shlex.quote(self.image_paths[n]) + match[2]
+            if n in self.images:
+                return ""
+            # Literal labels are ordinary text, not unrecoverable clipboard attachments.
+            return match[0]
 
-    def paste_image(self) -> str | None:
-        data = inputs.clipboard_image()
+        return re.sub(r"\[Image #(\d+)\]( ?)", image_history, text)
+
+    def paste_image(self, pasted: bool = False) -> str | None:
+        """Ctrl-V, or (*pasted*) a paste that brought no text. Every way out says something: a key that seems to do
+        nothing cannot be told from one the terminal never passed on."""
+        try:
+            data = inputs.clipboard_image()
+        except inputs.ClipboardError as exc:
+            self.flash(f"Nothing to paste: no text on the clipboard, and no image could be read ({exc})" if pasted
+                       else f"Could not read the clipboard ({exc})")
+            return None
         if not data:
-            hint = " (Cmd+V pastes text)" if sys.platform == "darwin" else ""
-            self.flash("No image on the clipboard" + hint)
+            hint = " (Cmd+V pastes text)" if sys.platform == "darwin" and not pasted else ""
+            self.flash(("Nothing to paste: no text or image on the clipboard" if pasted else
+                        "No image on the clipboard") + hint)
             return None
         token = self.add_image(data, "clipboard")
         return token + " " if token else None
 
     def on_paste(self, data: str) -> str:
+        if not data:
+            # The terminal's own paste key (Cmd+V) sends the clipboard's text, and a copied screenshot has none.
+            return self.paste_image(pasted=True) or ""
         path = inputs.image_path(data, self.cwd)
         if path:
             token = self.add_image(attachments.read(path), path.name)
@@ -1741,10 +1914,15 @@ class Interactive:
     def make_prompt(self) -> tui.InputArea:
         auth.home().mkdir(parents=True, exist_ok=True)
         settings = session.load_settings()
+        keys = settings.get("keys") if isinstance(settings.get("keys"), dict) else {}
+        answer_key = tui.parse_key(keys.get("answer", tui.ANSWER_KEY[0]))
         area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd, project=self.file_project()),
                              history=inputs.ProjectHistory(str(auth.home() / "history"), self.cwd), style=self.style,
                              needs_arg=NEEDS_ARG, input=self.pt_input, output=self.pt_output, log=self.log,
-                             vim=settings.get("editor_mode") == "vim")
+                             vim=settings.get("editor_mode") == "vim", answer_key=answer_key or tui.ANSWER_KEY)
+        if answer_key is None:
+            area.flash('"keys": {"answer": …} in the config is not a function key or Ctrl with a letter: F2 answers',
+                       10.0)
         kind = settings.get("context_bar")
         area.bar_kind = kind if kind in meter.KINDS else "wide"
         return area
@@ -1841,7 +2019,6 @@ class Interactive:
         available = updates.notice()
         if available:
             self.renderer.notice(available)
-        updates.check_later()
         self.refresh_models_later()
         session.sync_catalog_later()
         if connections.saved_models(self.agent.cfg) is None:
@@ -1850,7 +2027,9 @@ class Interactive:
         self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
         self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
         threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
+        stop_updates = threading.Event()
         try:
+            updates.check_later(stop=stop_updates)
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
                 try:
@@ -1862,6 +2041,7 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            stop_updates.set()
             self.status_cmd.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
@@ -1980,7 +2160,8 @@ class Interactive:
             stripped = ALIASES[cmd] + stripped[len(cmd):]
             cmd = ALIASES[cmd]
         if stripped.startswith("/") and cmd in COMMANDS:
-            self.renderer.command(stripped)
+            if cmd != "/btw":  # a side question belongs only in its temporary window
+                self.renderer.command(stripped)
             if self.busy and cmd not in self.BUSY_OK:
                 # it cannot run mid-turn; back in the input, Enter runs it once the model is done
                 self.prefill = stripped
@@ -2026,12 +2207,12 @@ class Interactive:
                 self.queued.append(text)
                 self.sent_as[text] = model_text
                 self.agent.queue_message(model_text)
-                return None
+                return "submitted"
         self.renderer.user(stripped, labels)
         for note in problems:
             self.renderer.info(Text(note, style="warn"))
         self.start_turn(model_text, images)
-        return None
+        return "submitted"
 
     def shell(self, text: str) -> None:
         """`!command` runs in your shell and the model gets the output with your next message; `!!command` only runs."""
@@ -2100,7 +2281,7 @@ class Interactive:
             self.renderer.user(text)
             self.start_turn(text)
 
-    def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> None:
+    def start_turn(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None) -> None:
         self.agent.reset_cancel()
         self.busy, self.stopping, self.quit_requested = True, False, False
         self.turns_started += 1
@@ -2108,6 +2289,7 @@ class Interactive:
         self.renderer.stream_chars = 0
 
         def finish() -> None:
+            self.send_now_requested = False
             self.return_pending()
             self.stopping = False
             self.renderer.close_line()
@@ -2116,21 +2298,25 @@ class Interactive:
         def work() -> None:
             finished = False
             try:
-                message: str | None = text
+                message: str | Resume | None = text
                 attached = images or []
                 while message:
-                    if not self.send(message, attached):
-                        break
+                    sent = self.send(message, attached)
                     attached = []
                     with self.queue_lock:
-                        leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
-                        if not leftovers:
+                        if not sent and not self.send_now_requested:
+                            break
+                        if self.send_now_requested:
+                            # The turn may have ended naturally just before the shortcut was pressed.
+                            self.agent.reset_cancel()
+                            self.stopping = self.send_now_requested = False
+                        pending, typed = self._take_pending()
+                        if not pending:
                             finished = True
                             finish()
                             return
-                        self.queued.clear()
-                    message = "\n\n".join(leftovers)
-                    self.renderer.user(message)
+                    message = "\n\n".join(pending)
+                    self.renderer.user(message if sent else "\n\n".join(typed))
             finally:
                 if not finished:
                     with self.queue_lock:
@@ -2140,17 +2326,22 @@ class Interactive:
         self.worker = threading.Thread(target=work, name="freehand-turn", daemon=True)
         self.worker.start()
 
+    def _take_pending(self) -> tuple[list[str], list[str]]:
+        """Under queue_lock, match the remaining inbox to the original drafts before @ expansion."""
+        pending = self.agent.take_inbox()
+        queued = list(self.queued)
+        self.queued.clear()
+        restored = []
+        for message in pending:
+            index = next((i for i, text in enumerate(queued) if self.sent_as.get(text, text) == message), None)
+            restored.append(queued.pop(index) if index is not None else message)
+        self.sent_as.clear()
+        return pending, restored
+
     def return_pending(self) -> None:
         """A failed or stopped turn must leave no invisible messages for the next request."""
         with self.queue_lock:
-            pending = self.agent.take_inbox()
-            queued = list(self.queued)
-            self.queued.clear()
-            restored = []
-            for message in pending:
-                index = next((i for i, text in enumerate(queued) if self.sent_as.get(text, text) == message), None)
-                restored.append(queued.pop(index) if index is not None else message)
-            self.sent_as.clear()
+            _, restored = self._take_pending()
             if restored:
                 self.renderer.info(Text("Not sent: " + " / ".join(t.splitlines()[0][:60] for t in restored)
                                         + " · back in the input", style="dim"))
@@ -2204,13 +2395,18 @@ class Interactive:
             app.invalidate()
         tui.redraw_questions()                    # a picker open over the log draws it too, as it grows
 
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None) -> bool:
+    def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None) -> bool:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         session.apply_conversation_settings(self.agent)
-        asked, at, sent = text, len(self.agent.items), time.time()
+        asked = text if isinstance(text, str) else "Retry compaction"
+        at, sent = len(self.agent.items), time.time()
+        if not isinstance(text, Resume):
+            rewinds.save(self.agent, self.agent.items, sent)
 
         def record(commit: str | None) -> None:
+            if isinstance(text, Resume):
+                return
             with self.snap_lock:
                 self.save_messages(self.messages()
                                    + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
@@ -2223,7 +2419,7 @@ class Interactive:
         for _, data in images or []:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
-        if self.fresh:
+        if self.fresh and isinstance(text, str):
             text = session.context_block(self.cwd, project=self.trusted()) + text
             self.fresh = False
         t0 = time.time()
@@ -2251,7 +2447,6 @@ class Interactive:
             self._said = ""
             self.wait_stage(cut=True)
             self.renderer.interrupted()
-            self.return_pending()
             return False
         except SessionBusy as exc:
             ready.wait()
@@ -2284,9 +2479,10 @@ class Interactive:
                                       "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
         self.status_cmd.trigger()
         if status == "context_full":
-            self.renderer.close_turn(Text(f"The conversation no longer fits: {summary}. /context opens the transcript so "
-                                          "you can cut it down (the model's own edits work the same way), /new starts a "
-                                          "fresh session, /model can switch to a model with a larger window.", style="err"))
+            hint = ("Use /retry-compact to retry summarizing and continue here without resending your message. "
+                    "This may incur charges." if self.agent.meta.get("retry_compaction") else
+                    "This request still needs more space. Try a smaller attachment or a shorter selection.")
+            self.renderer.close_turn(Text(f"{summary}. {hint}", style="err"))
         elif status not in ("replied", "done"):
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
@@ -2365,22 +2561,12 @@ class Interactive:
     def save_messages(self, records: list[dict[str, Any]]) -> None:
         session._atomic_write_json(self.dir / "messages.json", records)
 
-    def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
-        """Where the transcript goes back to: before the message's item (and any notes sent with it). None when the
-        message is no longer in the transcript (a context edit took it out)."""
-        items, snippet = self.agent.items, text.strip()[:200]
-        found = [i for i, item in enumerate(items) if snippet and snippet in user_item_text(item)]
-        if record is not None:
-            at = int(record.get("items") or 0)
-            if any(at <= i <= at + 2 for i in found):
-                return at
-        return found[min(nth, len(found) - 1)] if found else None
-
     def rewind(self) -> None:
         """Esc Esc: rewind to before one of your messages, with the conversation, the files or
         both; the message goes back into the input."""
         self._wait_snapshot()
-        shown = [e for e in export.timeline(self.dir) if e["kind"] == "user" and not e.get("queued")]
+        sent = [e for e in export.timeline(self.dir) if e["kind"] == "user"]
+        shown = [e for e in sent if not e.get("queued")]
         if not shown:
             self.say("Nothing to rewind yet.", "dim")
             return
@@ -2395,7 +2581,6 @@ class Interactive:
             return
         record = records[pick - offset] if 0 <= pick - offset < len(records) else None
         text = shown[pick]["text"]
-        cut = self.cut_point(record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
         changes: list[tuple[str, str]] = []
         if (record and record.get("commit") and not self.snaps.disabled
                 and self.snaps.has_checkpoint(record["commit"])):
@@ -2405,13 +2590,9 @@ class Interactive:
                 changes = []
         files = f"{len(changes)} file{'s' * (len(changes) != 1)}"
         options = ([("Restore code and conversation", f"{files} and everything from this message on")]
-                   if changes and cut is not None else [])
-        options += [("Restore conversation", "keep the files as they are")] if cut is not None else []
+                   if changes else [])
+        options.append(("Restore conversation", "keep the files as they are"))
         options += [("Restore code", f"{files}; keep the conversation")] if changes else []
-        if not options:
-            self.say("Nothing to restore: the files have not changed since, and a context edit took this message "
-                     "out of the transcript.", "dim")
-            return
         options.append(("Never mind", ""))
         choice = self.select(f"Rewind to before “{tui.fit(firsts[pick], 50)}”", options, filterable=False)
         if choice is None or options[choice][0] == "Never mind":
@@ -2429,14 +2610,15 @@ class Interactive:
             except SnapshotError as exc:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return
-        if "conversation" in what and cut is not None:
-            self.agent.cut_items(cut)
-            self.agent.save_transcript()
+        exact = True
+        if "conversation" in what:
+            items, exact = context_before(self.agent, self.dir, sent, shown[pick], record)
+            go_back(self.agent, items)
             self.questions.clear()
             self.agent.journal("rewind", users=pick)
             self.agent.save_meta()
             self.save_messages(records[:max(pick - offset, 0)])
-            self.fresh = self.fresh or cut == 0
+            self.fresh = self.fresh or not items
             self.context_estimate = None
             if "code" not in what and changes:
                 self.agent.notes.append("[harness] the user rewound the conversation to before one of their messages; "
@@ -2450,6 +2632,8 @@ class Interactive:
             "Restore code and conversation": f"the conversation and {files}",
             "Restore conversation": "the conversation; the files stay as they are",
             "Restore code": f"{files}; the conversation stays"}[what] + ".", "ok")
+        if not exact:
+            self.say(NOT_EXACT, "warn")
 
     def redraw_conversation(self, every: bool = False) -> None:
         """After a rewind, the full screen shows the conversation as it now is (*every*: all of its steps)."""
@@ -2512,7 +2696,11 @@ class Interactive:
             self.say("Nothing to undo in this session.", "dim")
             return
         last = entries[-1]
-        changes = self.snaps.changes_since(last["commit"])
+        try:
+            changes = self.snaps.changes_since(last["commit"])
+        except SnapshotError as exc:
+            self.say(f"The files could not be checked: {exc}", "err")
+            return
         if not changes:
             self.snaps.drop(last["commit"])
             self.say(f"No file changes since before “{label_text(last)}”. /undo again to go further back.", "dim")
@@ -2623,10 +2811,52 @@ class Interactive:
         grid.add_row("Session", short_path(self.dir))
         self.renderer.info(grid)
 
-    def additional_directory(self, arg: str, *, remove: bool) -> None:
+    def additional_directory(self, arg: str, *, remove: bool, access: bool | None = None) -> None:
         project = self.file_project()
         if project is None:
-            self.say("Open a project to manage additional folders.", "dim")
+            if access is None:
+                self.say("Open a project to manage additional folders.", "dim")
+                return
+            if not arg and not access:
+                roots = session.saved_session_file_access(self.dir)
+                if not roots:
+                    self.say("No file access grants for this conversation.", "dim")
+                    return
+                pick = self.select("Revoke file access", [(str(path), "allowed") for path in roots])
+                if not isinstance(pick, int):
+                    return
+                arg = str(roots[pick])
+            raw = arg or self.ask("Allow file access for this conversation", default=str(self.cwd)) or ""
+            if not raw:
+                return
+            try:
+                roots = session.set_session_file_access(self.dir, raw, access)
+            except ValueError as exc:
+                self.say(str(exc), "err")
+                return
+            self.say("File access for this conversation:\n" + "\n".join(map(str, roots)) if roots
+                     else "No file access grants for this conversation.", "dim")
+            return
+        if access is not None:
+            entries = session.additional_folder_entries(project)
+            if not arg:
+                if not entries:
+                    self.say("No additional folders.", "dim")
+                    return
+                pick = self.select("Allow file access", [(entry["path"],
+                                    "allowed" if entry["file_access"] else "not allowed") for entry in entries])
+                if not isinstance(pick, int):
+                    return
+                arg = entries[pick]["path"]
+                if access:
+                    access = not entries[pick]["file_access"]
+            try:
+                entries = session.set_additional_directory_access(project, arg, access)
+            except ValueError as exc:
+                self.say(str(exc), "err")
+                return
+            self.say("File access:\n" + "\n".join(f"{entry['path']} — "
+                     f"{'allowed' if entry['file_access'] else 'not allowed'}" for entry in entries), "dim")
             return
         if not arg:
             paths = session.additional_directories(project)
@@ -2650,7 +2880,34 @@ class Interactive:
         self.say("Additional folders for @ completion:\n" + "\n".join(map(str, paths)) if paths
                  else "No additional folders.", "dim")
 
+    def side_question(self, text: str) -> None:
+        if not text:
+            self.prefill = "/btw "
+            return
+        question = btw.Question(self.agent, text)
+
+        def render(answer: str, width: int) -> list[tui.Fragments]:
+            screen = tui.ScreenLog()
+            # the colours of the conversation above it
+            console = Console(file=screen, width=width, force_terminal=True, highlight=False, legacy_windows=False,
+                              color_system=self.c.color_system or "standard")  # type: ignore[arg-type]
+            console.push_theme(style.rich_theme(self.renderer.p))
+            console.print(Md(answer, self.renderer.syntax))
+            return screen.view(len(screen.lines))
+
+        self.asking = "Side question"
+        try:
+            tui.side_answer(clean(text), question.answer, render, lambda: clean(question.note),
+                            lambda: self.activity() if self.busy else [], style=self.style,
+                            input=self.pt_input, output=self.pt_output, log=self.log)
+        finally:
+            question.cancel()
+            self.asking = None
+
     def command(self, text: str) -> str | None:
+        if re.match(r"^/btw(?:\s|$)", text):
+            self.side_question(self.expand_pastes(text[4:].strip()))
+            return None
         cmd, _, arg = text.partition(" ")
         arg = arg.strip()
         if cmd == "/quit":
@@ -2659,8 +2916,10 @@ class Interactive:
             self.undo()
         elif cmd == "/help":
             self.help()
-        elif cmd in ("/add-dir", "/remove-dir"):
-            self.additional_directory(arg, remove=cmd == "/remove-dir")
+        elif cmd in ("/add-dir", "/remove-dir", "/allow-dir", "/revoke-dir"):
+            self.additional_directory(arg, remove=cmd == "/remove-dir",
+                                      access=False if cmd == "/revoke-dir" else
+                                      True if cmd == "/allow-dir" else None)
         elif cmd == "/model":
             if not arg:
                 models = self.models()
@@ -2828,6 +3087,12 @@ class Interactive:
             self.fork()
         elif cmd == "/status":
             self.status()
+        elif cmd == "/retry-compact":
+            turn = self.agent.meta["turn"]
+            if self.busy or arg or self.agent.meta.get("status") != "context_full" or not self.agent.can_resume(turn):
+                self.say("No failed summary to retry. Use /retry-compact without arguments after a failed summary.")
+            else:
+                self.start_turn(Resume(turn))
         elif cmd == "/context":
             editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or (
                 "notepad" if sys.platform == "win32" else "vi")
@@ -3515,14 +3780,9 @@ def standard_prices(models: list[str]) -> dict[str, list[str]]:
 
     result = {}
     for model in models:
-        base = base_model(model)
-        rate = PRICING.get(base)
+        rate = PRICING.get(base_model(model))
         if not rate and isinstance(catalog, dict):
-            for key in (model, base, base.lower()):
-                entry = catalog.get(key)
-                if isinstance(entry, dict) and isinstance(entry.get("pricing"), dict):
-                    rate = entry["pricing"]
-                    break
+            rate = catalog_pricing(model, catalog)
         if rate:
             result[model] = [amount(rate.get(key)) for key in fields]
     return result
@@ -3741,6 +4001,33 @@ class JsonEvents:
 JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an event changes its meaning or loses a field
 
 
+def _headless_record(snaps: Snapshots, text: str) -> str | None:
+    """Checkpoint the files before a headless turn."""
+    label = (export.user_text(text).strip().splitlines() or ["headless task"])[0][:80]
+    return snaps.checkpoint(label)
+
+
+def _headless_message(session_dir: Path, text: str, at: int, commit: str | None, when: float) -> None:
+    """The message record rewind reads. Only for a turn that started: a refused one would shift every later
+    message to the wrong checkpoint."""
+    try:
+        records = json.loads(osutil.read_text(session_dir / "messages.json"))
+    except (FileNotFoundError, ValueError):
+        records = []
+    records = records if isinstance(records, list) else []
+    records.append({"items": at, "commit": commit, "text": export.user_text(text)[:4000], "time": when})
+    session._atomic_write_json(session_dir / "messages.json", records)
+
+
+def _headless_finish(snaps: Snapshots, commit: str | None) -> None:
+    if not commit:
+        return
+    try:
+        snaps.finish(commit, snaps.diff(commit, max_chars=0)["to"])
+    except SnapshotError:
+        pass
+
+
 def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, message: str | None = None,
                  overrides: dict[str, Any] | None = None) -> tuple[int, str]:
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
@@ -3779,6 +4066,20 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         agent.interrupted()
         agent.finish("interrupted", "interrupted by the user")
 
+    @contextlib.contextmanager
+    def checkpoint(text: str, at: int):
+        # Only a turn that acquired the session lock owns a place in the rewind history.
+        snaps = Snapshots(session_dir, workdir)
+        commit = _headless_record(snaps, text)
+        try:
+            when = time.time()
+            rewinds.save(agent, agent.items[:at], when)
+            _headless_message(session_dir, text, at, commit, when)
+            yield
+        finally:
+            _headless_finish(snaps, commit)
+
+    agent.headless_checkpoint = checkpoint
     try:
         if message is None:
             rc = agent.run()

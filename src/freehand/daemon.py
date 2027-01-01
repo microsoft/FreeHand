@@ -2,8 +2,9 @@
 
 Quitting the app (or closing its window) leaves the server, and every turn running in it, going; opening the app
 again finds the server through ~/.freehand/web.json and shows the same page. The server ends by itself once nothing
-has run in it and no page has been open for IDLE_S. A server of an older build is replaced when it is idle, and
-kept (and used) while it is working, so an update never cuts a running turn.
+has run in it and no page has been open for IDLE_S. A server of an older build, or one started with a different
+credential environment, is replaced when it is idle, and kept (and used) while it is working, so neither an update
+nor a changed key cuts a running turn.
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -48,6 +50,32 @@ def build_id() -> str:
     return h.hexdigest()[:16]
 
 
+# Variables whose values can change which account or service a running model call uses. The desktop app's launch
+# can supply these from the login shell; a server started before that must not be reused with the old values.
+_CREDENTIAL_NAME = re.compile(r"(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|CREDENTIALS)(?:_|$)", re.I)
+_CREDENTIAL_NAMES = {"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"}
+
+
+def credential_digest(env: dict[str, str] | None = None) -> str:
+    """A short digest of credential-bearing environment values, never the values themselves."""
+    source = os.environ if env is None else env
+    h = hashlib.sha256()
+    for name in sorted(source):
+        if _CREDENTIAL_NAME.search(name) or name.upper() in _CREDENTIAL_NAMES:
+            h.update(name.encode("utf-8", "surrogatepass"))
+            h.update(b"=")
+            h.update(str(source[name]).encode("utf-8", "surrogatepass"))
+            h.update(b"\0")
+    return h.hexdigest()[:16]
+
+
+def service_id() -> str:
+    """The build plus the credentials its environment carries: either changing needs a fresh service."""
+    if os.environ.get("FREEHAND_WEB_BUILD"):          # tests choose the whole identity
+        return os.environ["FREEHAND_WEB_BUILD"]
+    return f"{build_id()}:{credential_digest()}"
+
+
 def read_state() -> dict[str, Any] | None:
     try:
         state = json.loads(osutil.read_text(state_path()))
@@ -77,7 +105,7 @@ def ensure(cwd: Path) -> dict[str, Any]:
     """The address of a background server of this build, started when there is none. {"url", "version", "reused",
     "stale"}: stale when an older build is kept because something is running in it."""
     from freehand import __version__
-    build = build_id()
+    build = service_id()
     state = read_state()
     answer = ping(state) if state else None
     if answer is not None:
@@ -87,7 +115,7 @@ def ensure(cwd: Path) -> dict[str, Any]:
             return {"url": state["url"], "version": answer.get("version"), "reused": True, "stale": True}
         # Older servers can exit before the shutdown response finishes arriving.
         try:                                              # idle and out of date: replaced
-            _call(state, "/api/shutdown", {})
+            _call(state, "/api/shutdown", {"only_if_idle": True})
         except urllib.error.HTTPError as exc:
             if exc.code != 409:
                 raise
@@ -161,8 +189,13 @@ def _remove_own_state(path: Path, tmp: Path) -> None:
 def serve(cwd: Path) -> int:
     """Run as the background server: say where in web.json (readable by this account only), end when idle."""
     from freehand import __version__, server
+    if os.name == "nt":
+        # CREATE_NEW_PROCESS_GROUP disables Ctrl+C for the daemon and its children. The daemon already has its
+        # own hidden console; restore Ctrl+C before starting interactive shells in their own pseudo consoles.
+        import ctypes
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
     httpd, hub = server.make_server(cwd, 0)
-    build = build_id()
+    build = service_id()
     hub.build = build
     state = {"url": server.address(httpd, hub), "token": hub.token, "pid": os.getpid(), "build": build,
              "version": __version__, "started": time.time()}

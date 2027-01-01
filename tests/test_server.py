@@ -80,6 +80,17 @@ def client(tmp_path):
     c.close()
 
 
+def test_desktop_quit_checks_terminals_again_at_shutdown(client, monkeypatch):
+    stopped = []
+    client.hub.on_shutdown = lambda: stopped.append(True)
+    monkeypatch.setattr(client.hub.workbench, "terminals_running", lambda: True)
+    assert client.request("/api/shutdown", {"only_if_idle": True})[0] == 409
+    assert not stopped
+    # A confirmed restart still intentionally closes integrated terminals.
+    assert client.request("/api/shutdown", {})[0] == 200
+    assert stopped == [True]
+
+
 @pytest.fixture()
 def project(tmp_path):
     """A folder of its own to work in, so what a turn changes is only what the test made it change."""
@@ -678,6 +689,36 @@ def test_a_message_carries_images_and_thinking_comes_back_with_the_history(proje
         assert history[-1]["type"] == "thought" and history[-1]["text"] == "**Looking**\n\nIt is one pixel."
     finally:
         srv.close()
+
+
+@pytest.mark.parametrize("denied", [False, True])
+def test_chatgpt_reuses_pending_signin_but_not_a_finished_one(client, monkeypatch, denied):
+    finish = threading.Event()
+    started = []
+
+    def login(store, *, open_browser, notify):
+        started.append(len(started) + 1)
+        open_browser(f"https://example.test/sign-in/{started[-1]}")
+        assert finish.wait(10)
+        if denied:
+            raise server.auth.AuthError("declined")
+
+    monkeypatch.setattr(server.auth, "login", login)
+    try:
+        first = client.hub.sign_in()
+        assert client.hub.sign_in() == first
+        # Switching services changes the status shown by Settings, not the listener still waiting for ChatGPT.
+        client.hub.signin = {"service": "copilot", "done": False}
+        assert client.hub.sign_in() == first
+        assert client.hub.signin["url"] == first["url"]
+        assert started == [1]
+    finally:
+        finish.set()
+    field = "error" if denied else "done"
+    wait_until(lambda: client.hub.signin.get(field), what="first sign-in")
+    assert client.hub.sign_in()["url"] != first["url"]
+    wait_until(lambda: client.hub.signin.get(field), what="second sign-in")
+    assert started == [1, 2]
 
 
 def test_settings_are_changed_from_the_page_and_a_saved_key_is_never_sent_back(client):
@@ -1779,6 +1820,11 @@ def test_queued_images_can_be_withdrawn_or_returned_on_stop(project, mode):
         assert end["not_sent"] == end["give_back"] == ["look"]
         assert end["returned_images"][0]["data"] == data
         assert not any(e["type"] == "returned" for e in seen)
+        assert end["return_id"]
+        assert project.request(at)[1]["returned"] == [
+            {"type": "returned", "texts": ["look"], "images": end["returned_images"],
+             "return_id": end["return_id"], "seq": end["seq"]}
+        ]
         assert not (project.hub.controller(sid).dir / "images").exists()
     finally:
         srv.close()
@@ -1821,6 +1867,178 @@ def test_queue_waits_for_the_turn_but_steer_reaches_its_next_step(project, monke
         srv.close()
 
 
+def test_queued_effort_is_per_id_and_never_becomes_the_chat_default(project, monkeypatch):
+    srv = FakeResponses([[say("Done.")]] * 5)
+    try:
+        session.save_setting("api_base", srv.url)
+        session.save_setting("reasoning_effort", "medium")
+        session.set_trust(project.hub.cwd, True)
+        c = project.hub.create(project.hub.cwd)
+        c.busy = True
+        c.send("same", mode="queue")
+        c.configure("reasoning_effort", "low")
+        c.send("same", mode="queue")
+        c.configure("reasoning_effort", "medium")
+        first, second = c.state()["queued_messages"]
+        at = f"/api/sessions/{c.dir.name}/queue-effort"
+        assert project.request(at, {"queue_id": first["id"], "reasoning_effort": "high"})[0] == 200
+        assert first["reasoning_effort"] == "medium"  # An earlier snapshot must not change in place.
+        original = c.agent.call_model
+        seen = []
+
+        def call_model():
+            if len(srv.requests) == 1:
+                seen.append(c.state()["reasoning_effort"])
+                c.send("while high is running", mode="queue")
+            return original()
+
+        monkeypatch.setattr(c.agent, "call_model", call_model)
+        c.work("start", [])
+        assert seen == ["medium"]
+        assert project.request(at, {"queue_id": second["id"], "reasoning_effort": "high"})[0] == 409
+        c.send("regular turn")
+        c.worker.join(10)
+        assert [r["reasoning"]["effort"] for r in srv.requests] == ["medium", "high", "low", "medium", "medium"]
+        project.close()
+        restarted = Client(project.hub.cwd)
+        try:
+            state = restarted.request(f"/api/sessions/{c.dir.name}")[1]["state"]
+            assert state["reasoning_effort"] == "medium" and not state["queued_messages"]
+        finally:
+            restarted.close()
+    finally:
+        srv.close()
+
+
+def test_queued_effort_rejects_stale_ids_steers_and_unsupported_levels(project, monkeypatch):
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    c.busy = True
+    monkeypatch.setattr("freehand.modelmetadata.bundled_efforts", lambda: {"api.openai.com": {"limited": "low high"}})
+    c.configure("model", "limited")
+    c.send("same", mode="queue")
+    c.send("same", mode="steer")
+    c.send("same", mode="queue")
+    removed, steer, waiting = c.state()["queued_messages"]
+    c.unqueue("same", removed["id"])
+    at = f"/api/sessions/{c.dir.name}/queue-effort"
+    for key, level in [(removed["id"], "low"), (steer["id"], "low"), ("", "low"), (waiting["id"], "max"),
+                       (waiting["id"], None)]:
+        assert project.request(at, {"queue_id": key, "reasoning_effort": level})[0] == 409
+    assert c.state()["queued_messages"] == [steer, waiting]
+    assert "reasoning_effort" not in steer
+    c.busy = False
+
+
+def test_queued_message_keeps_its_model_when_another_is_chosen_later(project, monkeypatch):
+    monkeypatch.setattr("freehand.modelmetadata.bundled_efforts", lambda: {"api.openai.com": {"limited": "low high"}})
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    before = c.agent.cfg["model"]
+    seen = []
+
+    def turn(text, images):
+        seen.append((text, c.agent.cfg["model"], c.agent.cfg["reasoning_effort"]))
+        return True
+
+    monkeypatch.setattr(c, "turn", turn)
+    c.busy = True
+    c.send("review", mode="queue")
+    c.set_queue_effort(c.waiting[0]["id"], "xhigh")
+    c.configure("model", "limited")
+    c.configure("reasoning_effort", "low")
+    c.send("docs", mode="queue")
+    c.work("start", [])
+    assert seen[1:] == [("review", before, "xhigh"), ("docs", "limited", "low")]
+    assert (c.state()["model"], c.state()["reasoning_effort"]) == ("limited", "low")
+    assert not c.pending
+
+
+def test_queued_messages_each_run_on_the_model_they_were_sent_with(project, monkeypatch):
+    srv = FakeResponses([[say("Done.")]] * 4)
+    try:
+        for key, value in (("api_base", srv.url), ("model", "gpt-6-astra"), ("reasoning_effort", "medium")):
+            session.save_setting(key, value)
+        session.set_trust(project.hub.cwd, True)
+        c = project.hub.create(project.hub.cwd)
+        original = c.agent.call_model
+
+        def call_model():
+            if not srv.requests:
+                for text, model, effort in (("A", "gpt-6.3-astra", "high"), ("B", "gpt-6-astra", "low"),
+                                            ("C", "gpt-6.3-astra", "medium")):
+                    c.configure("model", model)
+                    c.configure("reasoning_effort", effort)
+                    c.send(text, mode="queue")
+                c.configure("model", "gpt-6-astra")
+            elif len(srv.requests) == 1:
+                assert session.read_settings()["model"] == "gpt-6-astra"     # a borrowed model is no new default
+            return original()
+
+        monkeypatch.setattr(c.agent, "call_model", call_model)
+        c.send("first")
+        c.worker.join(10)
+        assert [(r["model"], r["reasoning"]["effort"]) for r in srv.requests] == [
+            ("gpt-6-astra", "medium"), ("gpt-6.3-astra", "high"), ("gpt-6-astra", "low"), ("gpt-6.3-astra", "medium")]
+        assert c.state()["model"] == "gpt-6-astra" and not c.pending
+    finally:
+        srv.close()
+
+
+def test_a_queued_model_that_cannot_be_used_returns_the_message_and_keeps_the_chats_choice(project, monkeypatch):
+    from freehand.control import ControlError
+
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    monkeypatch.setattr(c, "turn", lambda text, images: True)
+    configure = c.configure
+
+    def refuse(key, value, *args, **kwargs):
+        if value == "gone" and kwargs.get("between_turns"):
+            raise ControlError("That model is gone.")
+        return configure(key, value, *args, **kwargs)
+
+    monkeypatch.setattr(c, "configure", refuse)
+    c.busy = True
+    c.configure("model", "gone")
+    c.send("not sent", mode="queue")
+    c.configure("model", "gpt-6.3-astra")
+    c.work("start", [])
+    assert c.state()["model"] == "gpt-6.3-astra" and not c.pending and not c.busy
+    assert "not sent" in json.dumps([e for e in c.buffer if e["type"] != "user"])
+
+
+@pytest.mark.parametrize("stop", [False, True], ids=["error", "interrupt"])
+def test_queued_effort_ends_even_when_the_turn_fails_or_is_stopped(project, monkeypatch, stop):
+    from freehand.runtime.agent import Cancelled, ModelError
+
+    session.set_trust(project.hub.cwd, True)
+    session.save_setting("reasoning_effort", "medium")
+    c = project.hub.create(project.hub.cwd)
+    c.busy = True
+    c.send("override", mode="queue")
+    c.set_queue_effort(c.waiting[0]["id"], "high")
+    c.send("not sent", mode="queue")
+    levels = []
+
+    def submit(*args, **kwargs):
+        levels.append(c.agent.cfg["reasoning_effort"])
+        if len(levels) == 1:
+            return "replied", "OK"
+        if stop:
+            c.interrupt()
+            raise Cancelled()
+        raise ModelError(400, "invalid request")
+
+    monkeypatch.setattr(c.agent, "submit", submit)
+    c.work("first", [])
+    assert levels == ["medium", "high"]
+    assert c.agent.cfg["reasoning_effort"] == c.state()["reasoning_effort"] == "medium"
+    assert not c.busy and not c.waiting
+    returned = [e.get("give_back") or e.get("texts") for e in c.buffer if e.get("give_back") or e.get("texts")]
+    assert returned == [["not sent"]]
+
+
 def test_queued_turns_use_the_model_and_effort_chosen_mid_turn(project, monkeypatch):
     srv = FakeResponses([[say("First.")], [say("Second.")], [say("Third.")]])
     try:
@@ -1847,6 +2065,32 @@ def test_queued_turns_use_the_model_and_effort_chosen_mid_turn(project, monkeypa
         assert [e["type"] for e in c.buffer if e["type"] in ("user", "idle")] == ["user", "user", "user", "idle"]
         state = [e["state"] for e in c.buffer if e["type"] == "queue_changed"][-1]
         assert state["busy"] and not state["pending"] and state["reasoning_effort"] == "high"
+    finally:
+        srv.close()
+
+
+def test_stop_while_file_changes_are_compared_returns_the_queued_message(project, monkeypatch):
+    srv = FakeResponses([[call("bash", 1, command="echo hi")], [say("Done.")], [say("Next.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        c = project.hub.create(project.hub.cwd)
+        png = b"\x89PNG\r\n\x1a\nqueued"
+        events = []
+        c.listeners.append(events.append)
+
+        def comparing(commit):
+            c.send("next", [("shot.png", png)], mode="queue")
+            c.interrupt()
+
+        monkeypatch.setattr(c, "report_changes", comparing)
+        c.send("start")
+        c.worker.join(10)
+        assert not c.busy and len(srv.requests) == 2
+        assert not [e for e in events if e["type"] == "user" and e.get("text") == "next"]   # never shown as sent
+        [returned] = [e for e in events if e["type"] == "returned"]
+        assert returned["texts"] == ["next"]
+        assert [base64.b64decode(im["data"]) for im in returned["images"]] == [png]
     finally:
         srv.close()
 
@@ -2095,3 +2339,211 @@ def test_opening_before_the_assistant_record_is_written_keeps_the_stream(project
     saved = project.request(path)[1]
     assert not saved["said"]
     assert [e["text"] for e in saved["history"] if e["type"] == "assistant"] == [answer]
+
+
+def test_browsing_idle_sessions_releases_old_histories_and_stops_their_watchers(client, monkeypatch):
+    hub = client.hub
+    monkeypatch.setattr(server, "MAX_IDLE_CONTROLLERS", 2)
+    first = hub.create(None)
+    before = set(threading.enumerate())
+    second = hub.create(None)
+    watcher, = [t for t in threading.enumerate() if t not in before and t.name == "freehand-watch"]
+    second.emit({"type": "changed"})
+    assert hub.controller(first.dir.name) is first  # keep the recently reopened chat
+    third = hub.create(None)
+    assert set(hub.controllers) == {first.dir.name, third.dir.name}
+    watcher.join(timeout=2)
+    assert second.closed and not watcher.is_alive()
+    reopened = hub.controller(second.dir.name)
+    assert reopened is not second and not reopened.closed
+    assert reopened.replay_after(second.seq) is None  # force a fresh snapshot on reconnect
+
+
+def test_cache_pressure_preserves_live_sessions_and_unacknowledged_returns(client, monkeypatch):
+    hub = client.hub
+    monkeypatch.setattr(server, "MAX_IDLE_CONTROLLERS", 1)
+    live = hub.create(None)
+    live.listeners.append(lambda event: None)
+    working = hub.create(None)
+    working.busy = True
+    pending = hub.create(None)
+    pending.pending_returns["unsaved"] = {"text": "follow-up"}
+    idle = hub.create(None)
+    hub.create(None)
+    assert idle.closed
+    for c in (live, working, pending):
+        assert hub.controller(c.dir.name) is c and not c.closed
+    working.busy = False
+
+
+def test_cache_pressure_during_a_request_does_not_replace_its_controller(client, monkeypatch):
+    monkeypatch.setattr(server, "MAX_IDLE_CONTROLLERS", 1)
+    hub = client.hub
+    reading = hub.create(None)
+    original = reading.opening_history
+    entered, resume = threading.Event(), threading.Event()
+
+    def delayed(recent):
+        entered.set()
+        assert resume.wait(10)
+        return original(recent)
+
+    monkeypatch.setattr(reading, "opening_history", delayed)
+    results = []
+    request = threading.Thread(target=lambda: results.append(client.request(f"/api/sessions/{reading.dir.name}")))
+    request.start()
+    try:
+        assert entered.wait(5)
+        hub.create(None)
+        assert hub.controller(reading.dir.name) is reading and not reading.closed
+    finally:
+        resume.set()
+        request.join(10)
+    assert results[0][0] == 200
+    hub.create(None)
+    wait_until(lambda: reading.closed, what="release after the handler returns")
+
+
+def test_desktop_update_rechecks_work_and_rejects_new_turns_after_shutdown(client, monkeypatch):
+    hub = client.hub
+    stopped = []
+    hub.on_shutdown = lambda: stopped.append(True)
+
+    def ticket():
+        return client.request("/api/ping?update=1")[1]["update_ticket"]
+
+    def stop(value):
+        return client.request("/api/shutdown", {"update_ticket": value})[0]
+
+    first = ticket()
+    assert first
+    with hub.using_service():
+        assert ticket() is None
+        assert stop(first) == 409
+    assert stop(first) == 409  # the short task has already finished
+    current = ticket()
+    with monkeypatch.context() as patch:
+        patch.setattr(hub.workbench, "terminals_running", lambda: True)
+        assert stop(current) == 409
+        assert client.request("/api/ping?update=1")[1]["update_blocked"] == "terminal"
+    assert ticket() == current  # No new work. A previous veto does not consume the ticket.
+    assert client.request("/api/workbench/state", {"changes": {}})[0] == 200
+    assert not stopped and stop(current) == 200
+    assert client.request("/api/sessions", {"no_project": True})[0] == 409
+    assert stop(current) == 409 and stopped == [True]
+
+
+def test_update_blocks_queued_work_but_not_browser_subscriptions_or_external_agents(client):
+    sid = client.request("/api/sessions", {"no_project": True})[1]["id"]
+    c = client.hub.controller(sid)
+    c.queued.append("waiting")
+    assert client.hub.update_status() == (None, "work")
+    c.queued.clear()
+    ticket, _ = client.hub.update_status()
+    assert ticket
+    client.events(sid, [])
+    c.elsewhere = True
+    assert client.hub.update_status() == (ticket, "")
+    c.busy = True
+    assert client.hub.update_status() == (None, "work")
+    c.busy = False
+
+
+def test_update_distinguishes_finished_work_from_a_pending_reply(client, monkeypatch):
+    # The client can receive the entire response before the handler returns from writing it.
+    hub = client.hub
+    sent = threading.Event()
+    release = threading.Event()
+    stopped = threading.Event()
+    hub.on_shutdown = stopped.set
+    respond = server.Handler.json
+
+    def slow_return(handler, *args, **kwargs):
+        respond(handler, *args, **kwargs)
+        if handler.path == "/api/sessions":
+            sent.set()
+            release.wait(10)
+
+    monkeypatch.setattr(server.Handler, "json", slow_return)
+    try:
+        assert client.request("/api/sessions", {"no_project": True})[0] == 200
+        assert sent.wait(5)
+        ticket = hub.update_status()[0]
+        assert ticket
+        # An unresponsive writer must not be cut off just because a ticket was issued.
+        assert client.request("/api/shutdown", {"update_ticket": ticket})[0] == 409
+        assert not stopped.is_set()
+    finally:
+        release.set()
+    assert client.request("/api/shutdown", {"update_ticket": ticket})[0] == 200
+    assert stopped.is_set()
+
+
+@pytest.mark.parametrize("new_work", [False, True])
+def test_update_rechecks_activity_when_the_last_reply_drains(client, monkeypatch, new_work):
+    hub = client.hub
+    ticket = hub.update_status()[0]
+    waiting = threading.Event()
+    wait = hub.update_lock.wait
+    result = []
+
+    def signal_wait(timeout):
+        waiting.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(hub.update_lock, "wait", signal_wait)
+    with hub.pending_reply():
+        shutdown = threading.Thread(target=lambda: result.append(hub.update_status(stop=ticket)))
+        shutdown.start()
+        assert waiting.wait(5)
+        if new_work:
+            with hub.using_service():  # A short turn can finish before the last writer returns.
+                pass
+    shutdown.join(5)
+    assert result == [(None, "work") if new_work else (ticket, "")]
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+@pytest.mark.parametrize("reopen_first", [False, True])
+def test_pending_followup_survives_restart_until_draft_save(tmp_path, stopped, reopen_first):
+    folder = tmp_path / "project"
+    first = Client(folder)
+    session.set_trust(first.hub.cwd, True)
+    image = {"name": "one.png", "data": base64.b64encode(b"image").decode()}
+    try:
+        sid = first.request("/api/sessions", {})[1]["id"]
+        at = f"/api/sessions/{sid}"
+        c = first.hub.controller(sid)
+        if stopped:
+            c.emit({"type": "turn_end", "status": "interrupted", "give_back": ["later"], "returned_images": [image]})
+        else:
+            c.emit({"type": "returned", "texts": ["later"], "images": [image]})
+        pending, = first.request(at)[1]["returned"]
+    finally:
+        first.close()
+    second = Client(folder)
+    try:
+        if reopen_first:
+            assert second.request(at)[1]["returned"] == [pending]
+        receipts = {pending["return_id"]: sid}
+        state = "/api/workbench/state"
+        assert second.request(state, {"changes": {"invalid": "x"}, "returns": receipts})[0] != 200
+        if reopen_first:
+            assert second.request(at)[1]["returned"] == [pending]
+        else:
+            assert sid not in second.hub.controllers
+            assert (c._returns / (pending["return_id"] + ".json")).is_file()
+        changes = {"freehand.drafts": {sid: "later"}, "freehand.draftImages": {sid: [image]}}
+        for _ in range(2):  # The first response can be lost.
+            assert second.request(state, {"changes": changes, "returns": receipts})[0] == 200
+        assert second.request(at)[1]["returned"] == []
+    finally:
+        second.close()
+    third = Client(folder)
+    try:
+        assert third.request(at)[1]["returned"] == []
+        saved = third.request(state)[1]
+        assert json.loads(saved["freehand.drafts"])[sid] == "later"
+        assert json.loads(saved["freehand.draftImages"])[sid] == [image]
+    finally:
+        third.close()

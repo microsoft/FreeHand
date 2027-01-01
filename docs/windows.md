@@ -27,6 +27,15 @@ Native Windows needs Freehand 0.2.0 or later. Install the [desktop app](#desktop
 4. Open **Freehand** from the Start menu, sign in and choose a project folder. The app starts its local service
    automatically; you do not need to run `freehand web`.
 
+### Close or quit
+
+**×** and **Alt+F4** hide the window in the system tray. Freehand keeps running, including tasks and integrated
+terminals. Click the Freehand icon (check **Show hidden icons** near the clock), or open Freehand from Start to return.
+
+To stop both the app and its local service, right-click the tray icon and choose **Quit Freehand completely**.
+You can also press **Ctrl+Q** in Freehand or use **Settings → About → Quit Freehand completely**. Finish running
+tasks and close integrated terminals first. Freehand saves drafts before quitting and stays open if saving fails.
+
 ### Build the desktop app
 
 To build the installer yourself, also install [uv](https://docs.astral.sh/uv/) and [Node.js](https://nodejs.org/) 22.12 or
@@ -92,9 +101,15 @@ To install from a checkout instead, run `.\install.ps1` in its root.
   interactive sessions exit. For a manual upgrade, run `freehand update` for the PowerShell command, then close
   running sessions before upgrading. For a checkout, pull the changes and repeat `.\install.ps1`.
 - **Desktop updates:** To upgrade from 0.2.0, quit Freehand and run the new installer. Starting with 0.2.1,
-  installed previews download updates by default and try to install them when you quit. Running tasks, open
-  terminals or a failed draft save defer installation. Windows may block unsigned installers. For notices only,
-  turn off **Settings → About → Automatic updates**. If you built Desktop locally, rebuild it.
+  installed previews download updates by default and try to install them when you quit. Upgrades keep this
+  behavior. New desktop profiles default to **Automatic**, with a first-run notice and a link to settings.
+  Starting with 0.2.2, closing the window hides it in the tray. To install on quit, choose
+  [Quit Freehand completely](#close-or-quit) instead. Running tasks, open terminals or a failed draft save defer
+  installation. Windows may block unsigned installers. In **Settings → About → Automatic updates**, choose
+  **Automatic** to allow restarts after saving your work. Freehand can restart directly in the background,
+  including in the tray. In the foreground, you have 30 seconds to postpone the restart for six hours.
+  Choose **Notify only** to skip background downloads or **Off** to check manually.
+  If you built Desktop locally, rebuild it.
 
 ## Stopping a command
 

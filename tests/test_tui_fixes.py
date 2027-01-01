@@ -188,6 +188,20 @@ def test_backspace_takes_a_paste_placeholder_out_whole_and_the_history_keeps_the
         srv.close()
 
 
+def test_history_keeps_literal_image_labels_after_sending(tmp_path):
+    srv, drv = started(tmp_path, [[say("done")]])
+    try:
+        text = "record [Image #12] under notes"
+        drv.turn(text)
+        buffer = drv.app.prompt.buffer
+        assert buffer.history.get_strings()[-1] == text
+        reloaded = inputs.ProjectHistory(buffer.history.filename, tmp_path)
+        assert next(iter(reloaded.load_history_strings())) == text
+        drv.quit()
+    finally:
+        srv.close()
+
+
 # ---- 4. failures and retries ----------------------------------------------------------------------------------------
 def test_a_retry_counts_down_and_says_what_the_service_said():
     r = ui.Renderer(Console(file=io.StringIO()), live=True, draw_spinner=False)

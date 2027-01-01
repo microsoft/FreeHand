@@ -19,7 +19,7 @@ def test_desktop_source_ui_and_cli_selection():
     assert result.stdout == "ok\n"
 
 
-@pytest.mark.parametrize("script", ["desktop_recovery.js", "desktop_service.js"])
+@pytest.mark.parametrize("script", ["desktop_recovery.js", "desktop_service.js", "desktop_shellenv.js"])
 def test_desktop_service_recovery(script):
     node = shutil.which("node")
     if not node:

@@ -1,7 +1,7 @@
 {
   "name": "freehand-desktop",
   "productName": "Freehand",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "A local-first AI workbench with a bundled Freehand CLI.",
   "homepage": "https://github.com/microsoft/FreeHand",
   "license": "MIT",
@@ -19,7 +19,7 @@
   "devDependencies": {
     "electron": "^45.0.0",
     "electron-builder": "^26.0.0",
-    "js-yaml": "^4.3.2"
+    "js-yaml": "^4.3.3"
   },
   "build": {
     "appId": "com.microsoft.freehand",
@@ -31,6 +31,7 @@
       "recovery.js",
       "notice.js",
       "notice.html",
+      "shellenv.js",
       "notice-preload.js",
       "notice-sound.js",
       "build/icon-mac.png",

@@ -2,6 +2,21 @@
 (() => {
   // Canonical English keys and Simplified Chinese. Keep the other packs in sync with scripts/web_locales.py.
   const zh = {
+    "This connection does not support side questions.": "此连接不支持顺便提问。",
+    "Stopped after 2 minutes. The answer may be incomplete.": "2 分钟后已停止，回答可能不完整。",
+    "The answer was cut off before it finished.": "回答尚未完成就被截断。",
+    "The model tried to use a tool instead of answering. Try rephrasing the question.": "模型没有回答，而是试图调用工具。请换个问法再试。",
+    "No answer was returned.": "没有返回回答。",
+    "Add files and more": "添加文件和更多",
+    "Temporary: not saved, and cleared when the page reloads": "临时对话：不会保存，刷新页面后清空",
+    "Ask a side question": "顺便问一下",
+    ["Ask about this conversation without interrupting it. The model answers from what it "
+      + "has already seen."]:
+      "在不打断当前任务的情况下，问问关于这个对话的事。模型只根据它已经看到的内容回答。",
+    "ask a side question without interrupting the model": "顺便问一句，不打断模型",
+    "Side question": "顺便问一下",
+    "Side questions take text only.": "只能输入文字，不能添加附件。",
+    "ask about the current context (separate request, tools disabled)": "根据当前上下文提问（单独请求，禁用工具）",
     "$1 d": "$1 天",
     "$1 turns · $2–$3 of $4": "$1 轮 · 第 $2–$3 轮，共 $4 轮",
     "Turn $1: $2": "第 $1 轮：$2",
@@ -63,6 +78,7 @@
     "$1 must be a JSON object.": "$1 必须是 JSON 对象。",
     "$1 of $2": "$1 / $2",
     "$1 of interface data · $2 terminals": "界面数据 $1 · $2 个终端",
+    "$1 questions": "$1 个问题",
     "$1 questions for you": "$1 个问题等你回答",
     "$1 removed": "已移除 $1",
     ["$1 reports what is left of a plan only through the $2, which is not installed on this computer. "
@@ -84,6 +100,7 @@
     "(next turn)": "（下一轮）",
     "(no title)": "（无标题）",
     "/ commands · @ files · ! your own shell": "/ 命令 · @ 文件 · ! 你自己的 shell",
+    "1 question": "1 个问题",
     "1 question for you": "1 个问题等你回答",
     "7 days": "7 天",
     "A blank page? The server may refuse to be framed: open it in your browser.": "页面空白？服务器可能禁止嵌入，请在浏览器中打开。",
@@ -138,7 +155,9 @@
     "Add “$1”": "添加“$1”",
     "Added": "新增",
     "Additional folder added": "已添加额外文件夹",
+    "Additional folder added; file access is off": "已添加额外文件夹，未授予文件访问权限",
     "Additional folder removed": "已移除额外文件夹",
+    "Additional folder removed and file access revoked": "已移除额外文件夹并撤销文件访问权限",
     "Additional folders": "额外文件夹",
     "Additional folders…": "额外文件夹…",
     "Address": "地址",
@@ -199,6 +218,24 @@
     "Automatic compaction": "自动压缩",
     ["Automatic prefers ChatGPT on OpenAI's own endpoint. Use API key for compatible services, or no "
       + "authentication for a local server."]: "自动模式在 OpenAI 官方接口优先使用 ChatGPT 登录；兼容服务选择 API 密钥，本地服务可选择无需认证。",
+    "Notify only": "仅提醒",
+    "Install on quit": "退出时安装",
+    "Check for updates without downloading them.": "只检查更新，不自动下载。",
+    "Freehand $1 downloaded": "已下载 Freehand $1",
+    "Freehand $1 is available": "Freehand $1 可用",
+    "Install and restart": "安装并重启",
+    "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+      "已开启自动更新。即使在后台，Freehand 也可能保存工作后自动重启。",
+    "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+      "保存工作后自动重启。窗口在前台时，你有 30 秒可以选择稍后。",
+    "Only check when I ask.": "只在你手动检查时查询更新。",
+    "Freehand $1 will restart in $2 s": "Freehand 将在 $2 秒后重启并更新到 $1",
+    "Later": "稍后",
+    "Waiting for work to finish. Freehand will retry automatically.": "正在等待任务完成，完成后会自动重试。",
+    "Close integrated terminals to update without interrupting them.": "为避免中断命令，请先关闭集成终端。",
+    "Finish editing or save your drafts before restarting.": "请先完成编辑或保存草稿，再重启。",
+    "Postponed for 6 hours. You can update now.": "已推迟 6 小时，也可以立即更新。",
+    "Could not install the update. Try again later.": "安装失败，请稍后重试。",
     "Automatic updates": "自动更新",
     "Available": "可用",
     "Available models": "可用模型",
@@ -262,6 +299,8 @@
     "Close terminal…": "关闭终端…",
     "Close the sidebar": "关闭侧栏",
     "Close this terminal": "关闭此终端",
+    "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+      "关闭窗口后，Freehand 仍在托盘运行。完全退出会停止本机服务。",
     "Codex CLI was not installed.": "Codex CLI 未能安装。",
     "Collapse queued message": "收起排队消息",
     "Comfortable": "舒适",
@@ -331,6 +370,8 @@
     "Copy diagnostics": "复制诊断信息",
     "Copy image": "复制图片",
     "Copy its path": "复制路径",
+    "Link copied": "链接已复制",
+    "Copy link address": "复制链接地址",
     "Copy path": "复制路径",
     "Copy reply": "复制回复",
     "Copy saved": "副本已保存",
@@ -472,6 +513,9 @@
     "Feedback added to draft": "反馈已加入草稿",
     "Fetch": "获取",
     "Fewer providers": "收起服务商",
+    "File access allowed across this project": "已允许本项目的所有对话访问文件",
+    "File access allowed for this conversation": "已允许当前对话访问文件",
+    "File access revoked": "已撤销文件访问权限",
     "File path copied": "已复制文件路径",
     "File preview": "文件预览",
     "File preview unavailable. Your selection has not changed.": "暂时无法预览文件改动，已保留你的回退选项。",
@@ -764,6 +808,8 @@
     "Nothing to go back to yet": "还没有可回退的内容",
     "Nothing to revert": "没有可还原的改动",
     "Nothing used on this plan in this period.": "这段时间没有使用该订阅。",
+    ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+      + "Git panel, then commit again."]: "未提交任何内容：$1 中还有未解决的冲突。请先解决冲突，在 Git 面板中暂存这些文件，然后重新提交。",
     "Notifications": "通知",
     ["Notifications are blocked for this page: allow them in the browser's settings for this site, then "
       + "choose Notify again."]: "此页面的通知已被阻止：请在浏览器的网站设置中允许通知，然后再次选择“通知”。",
@@ -780,7 +826,6 @@
     "Ollama (local)": "Ollama（本地）",
     "On": "开启",
     "On $1": "已切换到 $1",
-    "One loop, one bash tool, and a transcript the model edits itself.": "一个循环，一个 bash 工具，一份模型自己编辑的记录。",
     "Only archived sessions": "只有已归档的会话",
     "Only chosen": "只显示选中的",
     "Only the $1 turned on below. The service is not asked.": "只有下面打开的 $1 个，不再询问服务。",
@@ -845,6 +890,8 @@
     "Pinned": "已置顶",
     "Pinned to the top": "已置顶",
     "Pinned to the top of the list": "已置顶",
+    "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+      "HTTP 连接未加密：网络中的其他人可能读取你的 API 密钥和消息。",
     "Plan limits": "订阅额度",
     "Pop stash": "恢复最近的贮藏",
     "Press keys…": "按下快捷键…",
@@ -892,6 +939,7 @@
     "Quick switcher": "快速切换",
     "Quick switcher results": "快速切换结果",
     "Quiet": "静默",
+    "Quit Freehand completely": "完全退出 Freehand",
     "Ran $1 command": "运行了 $1 条命令",
     "Ran $1 commands": "运行了 $1 条命令",
     "Read only · $1": "只读 · $1",
@@ -974,6 +1022,8 @@
     "Review feedback": "评审反馈",
     "Reviewed ones leave this list; All still has them.": "标为已查看后会离开这个列表，“全部”里仍然能找到。",
     "Rewind": "回退",
+    "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+      "已回退，但没找到当时的存档，模型可能还记得这条消息之后的部分内容。",
     "Rewound": "已回退",
     "Room between lines of lists and messages": "列表与消息的行距",
     "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1154,6 +1204,7 @@
       + "without touching your checkout. Name the branch:"]: "会话将获得独立目录，基于 $1 新建分支，可与其他会话并行而不影响当前检出。分支名：",
     "The conversation starts in a new folder on branch $1, from $2": "会话将在新目录中开始，分支 $1，基于 $2",
     "The conversation will go back to before this message.": "对话将回退到这条消息发送之前。",
+    "The current branch changed. Review the branch and try again.": "当前分支已改变。请检查分支后重试。",
     "The diff is long; only its beginning is shown.": "差异较长，仅显示开头部分。",
     "The editor that Open in editor uses": "“在编辑器中打开”使用的编辑器",
     "The file checkpoint is still being saved. Only the conversation will be undone.": "文件检查点仍在保存中，本次仅回退对话。",
@@ -1190,6 +1241,7 @@
     "Theme, type and spacing. The theme follows you to every window.": "主题、文字与间距。主题会同步到每个窗口。",
     "There is no session yet": "还没有会话",
     "Thinking": "思考强度",
+    "Thinking (status)": "思考中",
     "This browser cannot show notifications.": "这个浏览器无法显示通知。",
     "This connection lists no models.": "该连接没有提供模型列表。",
     "This conversation and new ones": "当前会话及新会话",
@@ -1238,6 +1290,8 @@
       "来自 MCP 服务器的工具。模型通过 bash 中的 freehand mcp 使用它们。",
     "Trash": "废纸篓",
     "Trash is empty.": "废纸篓为空。",
+    "Retry compaction and continue": "重试压缩并继续",
+    "Your messages are saved. Retrying may incur charges.": "消息已保存。重试可能产生费用。",
     "Try again": "重试",
     "Turn on the models to list. Until then the picker shows everything the service offers.":
       "打开要列出的模型。在此之前选择器仍显示服务提供的全部模型。",
@@ -1270,6 +1324,8 @@
     "Use an uppercase key variable, such as CUSTOM_API_KEY.": "请使用大写密钥变量名，例如 CUSTOM_API_KEY。",
     "Use folder name": "使用文件夹名",
     "Use for new conversations": "用于新会话",
+    "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+      "不在你本地网络中的地址请使用 HTTPS：HTTP 会以明文发送 API 密钥。",
     "Use worktree": "使用工作树",
     "Use your ChatGPT plan": "使用你的 ChatGPT 订阅",
     ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
@@ -1334,6 +1390,7 @@
     "Wrap diff lines": "差异自动换行",
     "Wrap long lines": "长行换行",
     "Write a skill": "编写技能",
+    "Writing": "正在回复",
     "Writing a reply": "正在写回复",
     "Yes, I trust this folder": "是，我信任这个文件夹",
     "Yesterday": "昨天",
@@ -1348,6 +1405,9 @@
     "Your manual limits are kept. You can also set limits for individual models below.": "已保留手动限额，也可在下方为单个模型设置限额。",
     "Your model. Your files. Room to get things done.": "用你选择的模型，在你的文件里，把想法变成成果。",
     "Your resource's name, as it appears in its endpoint address.": "资源名称，即端点地址中的那一段。",
+    ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+      + "in Settings, or remove slow commands from your shell's startup files."]:
+      "你的 shell 启动太慢，Freehand 未能读取其中设置的 API 密钥。请在设置中保存密钥，或从 shell 启动文件中移除较慢的命令。",
     "Your skills": "你的技能",
     "Zoom in": "放大",
     "Zoom level": "缩放比例",
@@ -1457,7 +1517,14 @@
     "Not a text file": "不是文本文件",
     "Could not read this file": "无法读取此文件",
     "This image could not be read back": "无法重新读取此图片",
-    "take back": "撤回",
+    "Up next": "下一条",
+    "Show less": "收起",
+    "Collapse": "收起",
+    "Take back": "撤回",
+    "Send now": "立即发送",
+    "Stop the current step and send the waiting messages now": "停止当前步骤，并立即发送等待中的消息",
+    "The model has read it already.": "模型已经读过这条消息了。",
+    "$1 more": "还有 $1 条",
     "Back to the question, before the model reads it": "在模型读取前返回问题",
     "Back into the input, before the model reads it": "在模型读取前撤回到输入框",
     "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -1651,6 +1718,10 @@
     [/^Deleted “(.+)”$/, "Deleted “$1”"],
     [/^Restored “(.+)”$/, "Restored “$1”"],
     [/^(\d+) files? put back$/, "$1 files put back", "$1 file put back"],
+    [new RegExp("^Nothing was committed: there are unresolved conflicts in ([\\s\\S]+)\\. Resolve them, "
+      + "stage the files in the Git panel, then commit again\\.$"),
+      "Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the Git "
+      + "panel, then commit again."],
     [/^The files could not be restored: Cannot restore (.+): a folder is in the way\. No files were changed\.$/,
       "The files could not be restored: Cannot restore $1: a folder is in the way. No files were changed."],
     [/^Model: (.+), for this new session$/, "Model: $1, for this new session"],
@@ -1738,6 +1809,11 @@
     if (Object.hasOwn(messages, source)) return messages[source];
     const key = source.trim();
     if (key !== source && Object.hasOwn(messages, key)) return messages[key];
+    // toast() capitalizes copy confirmations. Keep the English source for the next language switch.
+    if (key.endsWith(" copied")) {
+      const label = key.toLowerCase();
+      if (Object.hasOwn(messages, label)) return cap(messages[label]);
+    }
     for (const [re, id, singular] of patterns) {
       const match = re.exec(key);
       if (!match) continue;
@@ -1768,7 +1844,9 @@
     const saved = originals.get(node);
     const previous = saved?.[key];
     const source = previous?.value === current ? previous.source : current;
-    const value = source === null ? null : translate(source);
+    // The settings label “Thinking” names an effort level; the same word in a live row names an action.
+    const value = messages && source === "Thinking" && node.parentElement?.classList.contains("shimmer")
+      ? messages["Thinking (status)"] : source === null ? null : translate(source);
     if (source !== value) {
       if (!saved) originals.set(node, {});
       originals.get(node)[key] = { source, value };
@@ -1780,9 +1858,10 @@
   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
   // summaries, the footers of replies)
   const excluded = "#log .say,#log .you,#log .step:not(.asked),code,pre,.math,textarea:not(#input),"
+    + ".queue-preview,.queue-body,"
     + ".file-name,.commit-row,.palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,"
     + "#next-question-text,.raw,.receipt .said:not(.builtin)";
-  const roots = ".code-tools,#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"
+  const roots = ".web-ref,.code-tools,#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"
     + "#log .welcome,#log details.work > summary,#log .turn > summary,#log .step.asked > summary,"
     + "#log .retry-status,"
     + "#log .note,#log .asked-skipped,"
@@ -1800,7 +1879,7 @@
         localize(node, "text", node.nodeValue);
       }
       for (const node of root.querySelectorAll("[placeholder],[aria-label],[title]")) {
-        if (node.closest(excluded) && !node.closest(".code-tools")) continue;
+        if (node.closest(excluded) && !node.closest(".code-tools,.web-copy")) continue;
         for (const key of ["placeholder", "aria-label", "title"]) {
           if (key === "title" && node.matches("#sessions .row, .proj-head")) continue;
           localize(node, key, node.getAttribute(key));
@@ -1848,6 +1927,7 @@
     document.documentElement.lang = code === "zh" ? "zh-CN" : code;
     const title = $("title");
     if (!view.state?.title && !title.isContentEditable) title.textContent = translate("New conversation");
+    localize(title, "title", title.title);
     title.dataset.archived = pack ? translate("Archived") : "archived";
     if (changed) {
       // Only refresh controls inside rendered Markdown, never walk or translate the author's prose.

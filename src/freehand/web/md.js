@@ -929,7 +929,12 @@ function markdown(source, previewFences = true) {
       flush();
       const head = cells(line);
       const rows = [];
-      for (i += 2; i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]); i++) rows.push(cells(lines[i]));
+      for (i += 2; i < lines.length && lines[i].includes("|"); i++) {
+        const row = cells(lines[i]);
+        // Outer pipes are optional. A pipe inside code or math alone does not make a row.
+        if (row.length === 1 && !/^\s*\|.*\|\s*$/.test(lines[i])) break;
+        rows.push(row);
+      }
       i--;
       out.push('<div class="table"><table><thead><tr>' + head.map((c) => `<th>${inline(c)}</th>`).join("")
                + "</tr></thead><tbody>"
@@ -1030,6 +1035,8 @@ function diffHtml(patch, split = false) {
     const cls = line.startsWith("@@") ? "d-hunk" : line.startsWith("+") ? "d-add"
       : line.startsWith("-") ? "d-del" : "d-ctx";
     if (line.startsWith("Binary files")) return '<div class="d-note">Binary file</div>';
+    if (line.startsWith("\\ ")) return `<div class="d-note">${esc(line.slice(2))}</div>`;
+    if (/^rename (from|to) /.test(line)) return `<div class="d-note">${esc(line)}</div>`;
     const text = cls === "d-hunk" ? line : line.slice(1);
     const body = cls === "d-hunk" ? esc(text) : lang ? highlight(text, lang) : esc(text);
     const number = cls === "d-hunk" ? "" : `<span class="d-num" data-line="${num}"`

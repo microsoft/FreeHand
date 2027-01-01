@@ -187,11 +187,14 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--muted); outline-
 .primary-nav .i { width: 16px; height: 16px; color: var(--muted); }
 .nav-action.quiet-nav:not([aria-current]) { color: var(--muted); }
 #inbox > span:first-of-type { margin-right: auto; }
-#inbox.live .i path { stroke: url(#activity-flow); stroke-width: 1.9; }
+#inbox.live > .i path { stroke: url(#activity-flow); stroke-width: 1.9; }
 /* Only the running dot breathes; the green reminder stays still even while other sessions work. */
 #inbox .badge:not([hidden]) { display: inline-flex; align-items: center; gap: 6px; height: 18px;
   color: var(--ink); font-size: var(--text-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
-#inbox .badge::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+#inbox .badge:not(.asks)::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--ok); }
+#inbox .badge.asks:not([hidden]) { gap: 5px; }
+#inbox .badge.asks .i { width: 15px; height: 15px; color: var(--pink); }
 #inbox .badge.running::before { background: linear-gradient(135deg, #ff8a2a, #ff4d8d, #7a4dff, #3a78ff);
   animation: activity-breathe 1.6s ease-in-out infinite; }
 @keyframes activity-breathe { 50% { transform: scale(.7); opacity: .55; } }
@@ -206,7 +209,7 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--muted); outline-
 .side-head:hover { color: var(--muted); }
 .side-head > .i { width: 11px; height: 11px; flex: none; transform: rotate(90deg); transition: transform .12s;
                   opacity: 0; }
-.side-head:hover > .i, .side-head:focus-visible > .i, section.folded > .side-head > .i { opacity: 1; }
+.side-head:hover > .i, .side-head:has(h2 :focus-visible) > .i, section.folded > .side-head > .i { opacity: 1; }
 section.folded > .side-head > .i { transform: none; }
 .side-head.stuck-top { box-shadow: 0 1px 0 var(--hair); border-radius: 0; }
 .side-head.stuck-bottom { box-shadow: 0 -1px 0 var(--hair); border-radius: 0; }
@@ -336,6 +339,22 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
                            color: var(--faint); border: 1px solid var(--hair); border-radius: var(--radius-s);
                              padding: 0 5px; }
 .head-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
+.update-shortcut { position: relative; display: flex; }
+#head-update { display: inline-flex; align-items: center; gap: 5px; margin-right: 4px; height: 28px;
+  padding: 0 10px 0 8px; border-radius: var(--radius-full); font-size: var(--text-s); font-weight: 550;
+  background: color-mix(in srgb, var(--ok) 10%, transparent); color: var(--ok); }
+#head-update:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+#head-update-tip { display: none; position: absolute; z-index: 20; top: calc(100% + 6px); right: 0;
+  width: max-content; max-width: min(260px, 100cqw - 108px); padding: 8px 12px; pointer-events: none;
+  background: var(--raised); border: 1px solid var(--hair); border-radius: var(--radius-m); box-shadow: var(--shadow);
+  color: var(--muted); font-size: var(--text-s); line-height: 1.5; overflow-wrap: anywhere; }
+#head-update-tip strong { color: var(--ink); font-weight: 550; }
+#head-update:enabled:is(:hover, :focus-visible) + #head-update-tip { display: block; }
+#head-update span { max-width: 14ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 600px) {
+  #head-update { padding: 0 6px; margin-right: 0; }
+  #head-update span { display: none; }
+}
 #menu { display: none; }
 #log { flex: 1; overflow-y: auto; padding: 20px 32px 32px; min-height: 0; }
 #log > .earlier { display: block; padding: 6px 12px; margin-bottom: 16px; border: 1px solid var(--hair);
@@ -434,8 +453,10 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .you .pics img, .note.queued .pics img { height: 84px; max-width: min(240px, 100%); object-fit: cover;
                  object-position: top left;
                  border-radius: var(--radius-m); border: 1px solid var(--hair); }
-.you .acts { position: absolute; right: 2px; top: calc(100% + 2px); display: flex; gap: 2px; opacity: 0;
-             transition: opacity .12s; }
+/* Padding keeps the row hovered as the pointer crosses the gap to the time or a button. */
+.you .acts { position: absolute; right: 2px; top: 100%; padding-top: 2px; display: flex; align-items: center;
+  gap: 2px; opacity: 0; transition: opacity .12s; }
+.you .acts time { margin-right: 3px; font-size: var(--text-s); color: var(--faint); font-variant-numeric: tabular-nums; }
 .you:hover .acts, .you .acts:focus-within { opacity: 1; }
 .you .acts .act { display: inline-flex; padding: 4px; border-radius: var(--radius-s); color: var(--faint); }
 .you .acts .act:hover { background: var(--hover); color: var(--ink); }
@@ -481,9 +502,11 @@ Q11.5 6.9 18.8 3.4 Q12.5 8.8 8.35 15.8 Q7.6 17 6.7 15.9 Z'/%3E%3C/svg%3E");
   text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--violet) 30%, transparent);
   text-underline-offset: 3px; }
 .file-open:hover { text-decoration-color: currentColor; }
-.file-more { display: inline-flex; align-items: center; justify-content: center; margin-left: 4px; padding: 0 5px;
+.file-more, .web-copy { display: inline-flex; align-items: center; justify-content: center;
+  margin-left: 4px; padding: 0 5px;
   min-width: 24px; min-height: 24px; border-radius: var(--radius-s); color: var(--muted); vertical-align: baseline; }
-.file-more:hover, .file-more:focus-visible { background: var(--hover); color: var(--ink); }
+.web-copy { min-width: 22px; min-height: 19px; padding: 0 3px; vertical-align: middle; }
+:is(.file-more, .web-copy):is(:hover, :focus-visible) { background: var(--hover); color: var(--ink); }
 .say .table { overflow-x: auto; margin: 12px 0; }
 /* A block around the native row groups lets Chromium resolve drags outside the grid by line, not table start/end. */
 .say table { display: block; border-collapse: collapse; font-size: var(--text-m); overflow-wrap: normal; }
@@ -508,7 +531,7 @@ Q11.5 6.9 18.8 3.4 Q12.5 8.8 8.35 15.8 Q7.6 17 6.7 15.9 Z'/%3E%3C/svg%3E");
 .say .foot .act:hover { background: var(--hover); color: var(--ink); }
 .say .foot time { margin-left: 6px; font-variant-numeric: tabular-nums; }
 .code { margin: 12px 0; border: 1px solid var(--hair); border-radius: var(--radius-l); background: var(--codebg);
-        overflow: hidden; }
+        overflow: clip; }
 .code-bar { display: flex; justify-content: space-between; align-items: center; padding: 5px 12px 0;
             font-size: var(--text-s); color: var(--faint); min-height: 20px; }
 .code-bar button { font: inherit; color: inherit; opacity: 0; }
@@ -658,6 +681,10 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .receipt .again { flex: none; margin: -2px 0 -2px 4px; padding: 1px 9px; border: 1px solid var(--hair);
                   border-radius: var(--radius-s); background: none; font: inherit; color: var(--soft); cursor: pointer;
                     }
+.receipt.err.compact-retry { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+.receipt.compact-retry .hint { grid-column: 2; color: var(--muted); }
+.receipt.compact-retry .again { grid-column: 2; justify-self: start; max-width: 100%; margin: 0;
+                                white-space: normal; overflow-wrap: anywhere; }
 .receipt .again:hover { background: var(--hover); color: var(--ink); }
 .note.warn { color: var(--amber); white-space: pre-wrap; }
 .note .link { border: 0; background: none; padding: 0; font: inherit; color: var(--muted); cursor: pointer;
@@ -678,6 +705,12 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 /* ---- the composer ---- */
 #dock { position: relative; padding: 0 32px 18px; background: var(--bg); }
 #dock > * { max-width: 760px; margin-left: auto; margin-right: auto; }
+.update-intro { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 10px;
+  background: var(--side); color: var(--soft); border-radius: var(--radius-l); font-size: var(--text-m); }
+.update-intro > .i { flex: none; color: var(--ok); }
+.update-intro span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.update-intro button:not(.icon) { font-weight: 600; padding: 4px; color: var(--ink); }
+.update-intro button:not(.icon):hover { text-decoration: underline; }
 #dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 22px; max-width: none;
                 background: linear-gradient(transparent, var(--bg)); pointer-events: none; }
 /* something went wrong: as wide as its words and tinted, so it is not one more outlined box the width of the input */
@@ -726,8 +759,10 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 :root[data-font="mono"] #next-question { font-family: ui-monospace, monospace; }
 :root[data-font="serif"] #next-question { font-family: Georgia, "Songti SC", serif; }
 @media (hover: none), (pointer: coarse) { #next-question kbd, .primary-nav kbd { display: none; } }
-/* the suggestion stands where the placeholder does; the placeholder itself stays, in whichever language it is */
-#input-wrap:has(> #next-question:not([hidden])) > #input::placeholder { color: transparent; }
+/* The suggestion stands where the placeholder does; the placeholder itself stays, in whichever language it is. The
+   input is described by a suggestion only while one shows. Asking that with :has() on #input-wrap instead made every
+   node added to a long conversation restyle all of it. */
+#input[aria-describedby="next-question-text"]::placeholder { color: transparent; }
 #input:focus { outline: none; }
 #input::placeholder { color: var(--faint); }
 #composer .bar { display: flex; align-items: flex-end; gap: 6px; margin-left: -8px; min-width: 0; }
@@ -756,15 +791,16 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #composer .bar #model .effort { color: var(--muted); white-space: nowrap; }
 #composer .bar #model .i { width: 14px; height: 14px; color: var(--faint); }
 #thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 2px 0 8px; }
-#thumbs .image-thumb { position: relative; flex: none; width: 76px; height: 76px; margin: 0; }
-#thumbs .image-preview { display: block; width: 100%; height: 100%; padding: 4px; border: 1px solid var(--hair);
-                        border-radius: var(--radius-m); background: var(--side); cursor: zoom-in; }
+/* Keep the input reachable when images wrap, with room for the floating remove buttons and focus rings. */
+#thumbs:has(.image-thumb) { max-height: 40vh; overflow-y: auto; margin: -4px -6px 0 -4px; padding: 6px 6px 8px 4px; }
+#thumbs .image-thumb { position: relative; flex: none; align-self: center; max-width: min(226px, 100%); margin: 0; }
+#thumbs .image-preview { display: grid; place-items: center; width: 100%; min-width: 36px; min-height: 36px;
+                        padding: 2px; border: 1px solid var(--hair); border-radius: var(--radius-m);
+                        background: var(--side); cursor: zoom-in; }
 #thumbs .image-preview:hover { border-color: var(--edge); }
-/* Keep the whole thumbnail visible without letting long filenames dictate the tile's size. */
-#thumbs .image-preview img { display: block; width: 100%; height: 100%; object-fit: contain;
-  border-radius: var(--radius-s); }
-#thumbs .image-remove { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px;
-                       border-radius: var(--radius-s);
+#thumbs .image-preview img { display: block; max-width: 100%; max-height: 70px; object-fit: contain;
+                             border-radius: var(--radius-s); }
+#thumbs .image-remove { position: absolute; top: -5px; right: -5px; width: 20px; height: 20px; border-radius: 50%;
                        background: var(--raised); border: 1px solid var(--hair); color: var(--muted); }
 #thumbs .image-remove:hover { color: var(--ink); border-color: var(--edge); }
 #thumbs .image-remove .i { width: 12px; height: 12px; }
@@ -898,6 +934,33 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--text-s); color: var(--muted);
   margin-bottom: 14px; }
 .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+/* the composer's + menu: roomier than a context menu, as its rows are looked for and not aimed at */
+.pop.add-menu { width: 256px; padding: 6px; }
+.pop.add-menu button { padding: 8px 10px; border-radius: var(--radius-m); }
+.pop.add-menu .overview-row { gap: 12px; }
+.pop.add-menu .overview-row .i { width: 18px; height: 18px; color: var(--soft); }
+.pop.add-menu .overview-hint { font-family: var(--mono); }
+.pop.add-menu hr { margin: 6px 10px; }
+#attach[aria-expanded="true"] { background: var(--press); color: var(--ink); }
+
+/* side questions: the thread scrolls, the field stays at the bottom */
+#drawer-body:has(> .side-thread) { display: flex; flex-direction: column; padding-bottom: 10px; overflow: hidden; }
+.side-thread { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex;
+  flex-direction: column; gap: 26px; padding-bottom: 20px; }
+.side-empty { margin: auto; max-width: 300px; text-align: center; color: var(--muted); font-size: var(--text-m);
+  line-height: 1.55; }
+.side-asked { margin: 0 0 10px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+.side-answer { overflow-wrap: anywhere; line-height: 1.55; color: var(--muted); }
+.side-answer.say { color: var(--ink); }
+.side-note { margin: 10px 0 0; color: var(--muted); font-size: var(--text-s); overflow-wrap: anywhere; }
+.side-note:empty { display: none; }
+.side-answer-tools { margin: 6px 0 0 -6px; }
+.side-ask { flex: none; display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 14px;
+  background: var(--raised); border: 1px solid var(--hair); border-radius: var(--radius-l); }
+.side-kept { flex: none; margin: 8px 0 0; text-align: center; color: var(--faint); font-size: var(--text-xs); }
+.side-ask:focus-within { border-color: var(--edge); }
+.side-ask textarea { flex: 1; min-width: 0; padding: 4px 0; border: 0; outline: none; background: none; resize: none;
+  color: var(--ink); font: inherit; line-height: 1.5; }
 /* These grids must fill the drawer. Extend each row into its padding without changing column widths. */
 :is(.items, .data-table) tr { position: relative; }
 :is(.items, .data-table) tr::before, :is(.items, .data-table) tr::after {
@@ -1006,10 +1069,13 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 .lede.warn { color: var(--amber); margin-top: 8px; }
 
 #toasts { position: fixed; inset: auto; left: var(--toast-x, 50%);
-          bottom: var(--toast-bottom, max(24px, env(safe-area-inset-bottom)));
+          --offset: var(--toast-bottom, max(24px, env(safe-area-inset-bottom)));
+          bottom: var(--offset); max-height: min(40dvh, calc(100dvh - var(--offset) - 12px));
           transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center;
           width: max-content; max-width: min(520px, calc(100vw - 32px)); margin: 0; padding: 0; border: 0;
           background: transparent; color: var(--ink); overflow: visible; z-index: 50; pointer-events: none; }
+#toasts.scrolling { overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; scrollbar-width: thin; }
+#toasts > .toast { flex: none; }
 #toasts[popover]:not(:popover-open) { display: none; }
 #toasts::backdrop { background: transparent; pointer-events: none; }
 /* a notice at the foot: a dark, quiet capsule over either theme, the way system HUDs read */
@@ -1180,18 +1246,33 @@ a, .file-open { color: var(--link); }
 .web-icon { display: inline-block; width: 14px; height: 14px; vertical-align: -.125em; margin: 0 .25em 0 .1em;
   border-radius: 3px; }
 /* the globe and a code host's mark are drawn in the link's own colour */
-.file-link { position: relative; }
-.file-more { position: absolute; right: 0; top: 0; transform: translateY(-100%); z-index: 1;
+.file-link, .web-ref { position: relative; }
+.file-more, .web-copy { position: absolute; right: 0; top: 0; transform: translateY(-100%); z-index: 1;
   opacity: 0; pointer-events: none; transition: opacity .12s; background: var(--raised); box-shadow: var(--shadow); }
-.file-link:hover .file-more, .file-link:focus-within .file-more { opacity: 1; pointer-events: auto; }
+/* A table's scrolling viewport clips anything above its header. */
+th .web-copy { position: relative; transform: none; }
+.link-confirmation { position: absolute; right: 0; top: 0; display: inline-flex; align-items: center; gap: 3px;
+  width: max-content; min-height: 19px; padding: 0 6px; pointer-events: none; white-space: nowrap;
+  border-radius: var(--radius-s); background: var(--raised); box-shadow: var(--shadow);
+  font: 500 var(--text-s)/1.4 var(--sans);
+  animation: link-confirm .14s ease-out; }
+/* Keep the confirmation out of the reply's selectable and searchable text. */
+.link-confirmation::after { content: attr(data-label); color: var(--ink); }
+@keyframes link-confirm { from { clip-path: inset(0 0 0 calc(100% - 22px)); } to { clip-path: inset(0); } }
+.file-link:is(:hover, :focus-within) .file-more, .web-ref:is(:hover, :has(:focus-visible)) .web-copy {
+  opacity: 1; pointer-events: auto; }
 .act, .code-bar button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px;
   min-height: 28px; padding: 5px; border-radius: var(--radius-s); color: var(--muted); }
 .act:hover, .code-bar button:hover { background: var(--hover); color: var(--ink); }
-.act.copied, button.copied { color: var(--ok); opacity: 1; }
+.act.copied, .web-copy.copied, button.copied { color: var(--ok); opacity: 1; }
 .btn[aria-pressed="true"], .code-bar button[aria-pressed="true"] { background: var(--press); color: var(--ink); }
 .pop :is([role="menuitem"], [role="menuitemradio"]) { min-height: 32px; }
 .you .acts, .say .foot { gap: 3px; }
-.code-bar { padding: 4px 8px 0 14px; min-height: 32px; }
+/* Copy stays in reach while a long block scrolls by. `overflow: clip` above keeps the chat as the scroller. */
+.code-bar { padding: 4px 8px 0 14px; min-height: 32px; position: sticky; top: 0; z-index: 1;
+  background: var(--codebg); }
+#log .code-bar { top: -20px; }                        /* past the chat's own top padding, or code shows above it */
+.code .code .code-bar { position: static; }           /* an example inside a Markdown preview: the outer bar stays */
 .code-tools { display: inline-flex; align-items: center; gap: 2px; }
 .code-bar button { opacity: .7; }
 .code.wrap > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1335,9 +1416,13 @@ body.resizing { cursor: col-resize; user-select: none; }
   .palette-option small { max-width: 36%; }
 }
 @media (hover: none), (pointer: coarse) {
-  .file-more, .code-bar button, .say .copy-all, .you .acts { opacity: 1; }
-  .file-more { position: static; transform: none; pointer-events: auto; background: none; box-shadow: none; }
-  .act, .code-bar button, .file-more { min-height: 32px; min-width: 32px; }
+  .file-more, .web-copy, .code-bar button, .say .copy-all, .you .acts { opacity: 1; }
+  .file-more, .web-copy { position: static; transform: none; pointer-events: auto; background: none; box-shadow: none; }
+  .web-copy.copied { position: relative; }
+  .web-copy .link-confirmation { top: auto; bottom: calc(100% - 4px); }
+  .web-copy .link-confirmation .i { display: none; }
+  th .web-copy .link-confirmation { top: 0; bottom: auto; }
+  .act, .code-bar button, .file-more, .web-copy { min-height: 32px; min-width: 32px; }
 }
 
 /* the opening animation (splash.js): the page's background, light or dark, until the logo flies to the sidebar */
@@ -1413,6 +1498,7 @@ dialog.picture[open]::backdrop { background-color: rgba(10, 10, 14, .78); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.96); } }
 .toast.out { opacity: 0; transform: translateY(4px) scale(.98); }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; }
+.toast.update-countdown { flex-wrap: wrap; justify-content: center; column-gap: 18px; }
 .toast button { flex: none; color: #9ec1ff; font-weight: 600; padding: 4px 9px; margin: -4px -9px -4px 2px;
   border-radius: var(--radius-m); background: transparent; transition: background var(--quick), color var(--quick); }
 .toast button:hover { background: rgba(255, 255, 255, .1); color: #fff; }
@@ -1456,6 +1542,9 @@ input[type="search"]::-webkit-search-cancel-button:hover { color: var(--ink); }
 /* "New session" is where you are only while no session is open; otherwise it is one more place to go */
 .new { background: none; color: var(--soft); }
 .new[aria-current="page"] { background: var(--press); color: var(--ink); }
+/* Let the shortcut fade back with the row, not before its background clears. */
+.new kbd { transition: color var(--quick) ease-out; }
+.new:is([aria-current="page"], :hover, :active) kbd { color: var(--muted); }
 /* scrollbars in the page's greys where the system does not overlay its own */
 #log, #sessions, #drawer-body, .tabs .pane, .tabs nav, .palette-results, .pop, .menu { scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--faint) 55%, transparent) transparent; }
@@ -1468,7 +1557,7 @@ input[type="search"]::-webkit-search-cancel-button:hover { color: var(--ink); }
    right; the rows of a run share one rounded card, so a page reads as a few calm blocks, not a form. Controls are
    pills of one height, so a row's right edge lines up from the top of the page to the bottom ---- */
 dialog.settings { --set-card: color-mix(in srgb, var(--ink) 1.6%, var(--bg)); --set-line: var(--hair);
-  --set-h: 34px;
+  --set-h: 34px; flex-direction: column;
   width: min(1120px, calc(100vw - 48px)); height: min(800px, calc(100dvh - 48px)); max-height: none;
   padding: 0; border-radius: var(--radius-xl); border: 0; overflow: hidden; background: var(--bg);
   box-shadow: 0 0 0 1px rgba(24, 24, 27, .07), 0 32px 90px -18px rgba(24, 24, 27, .34),
@@ -1481,7 +1570,7 @@ dialog.settings { --set-card: color-mix(in srgb, var(--ink) 1.6%, var(--bg)); --
 }
 dialog.settings::backdrop { background: rgba(8, 8, 12, .55); -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px); }
-dialog.settings[open] { display: flex; flex-direction: column; }
+dialog.settings[open] { display: flex; }
 .settings-select { display: none; }
 dialog.settings .tabs { flex: 1; min-height: 0; display: grid; grid-template-columns: 248px minmax(0, 1fr); }
 dialog.settings .tabs nav { background: var(--side); border-right: 1px solid var(--hair); padding: 22px 14px 18px;
@@ -1537,6 +1626,10 @@ dialog.settings :is(.card, .wb-field, .appearance-row):not(:has(+ :is(.card, .wb
   border-bottom-left-radius: var(--radius-xl); border-bottom-right-radius: var(--radius-xl); }
 /* a name with a line under it needs more room around it than a name alone */
 dialog.settings :is(.card:has(> .what > span), .wb-field:has(> span > small)) { min-height: 64px; padding-block: 14px; }
+dialog.settings .update-controls { margin-top: 16px; }
+dialog.settings .update-controls .card { flex-wrap: wrap; }
+dialog.settings .update-controls .card .what { flex-basis: 194px; }
+dialog.settings .update-controls :is(select, button) { max-width: 100%; }
 dialog.settings .card .what { flex: 1; min-width: 0; }
 dialog.settings .card .what b { display: block; font-weight: 500; font-size: var(--text-l); line-height: 1.4;
   color: var(--ink); }
@@ -1654,8 +1747,10 @@ dialog.settings .keys-button.recording { box-shadow: var(--ring); background: va
 @media (prefers-reduced-motion: reduce) { dialog.settings .pane { animation: none; } }
 
 /* about: who and which */
-dialog.settings .card.config-path { flex-wrap: wrap; gap: 10px; }
-dialog.settings .card.config-path .what { flex-basis: 220px; }
+dialog.settings :is(.card.config-path, [data-section="health"] .card:has(> button)) { flex-wrap: wrap; gap: 10px; }
+dialog.settings :is(.card.config-path, [data-section="health"] .card:has(> button)) .what { flex-basis: 220px; }
+dialog.settings [data-section="health"] .card > .btn { max-width: 100%; height: auto; min-height: var(--set-h);
+  white-space: normal; overflow-wrap: anywhere; }
 .about-hero { display: flex; align-items: center; gap: 16px; padding: 4px 0 6px; }
 .about-hero img { width: 52px; height: 52px; border-radius: var(--radius-l); }
 .about-hero b { display: block; font-size: var(--text-xl); font-weight: 600; }
@@ -1878,6 +1973,7 @@ dialog.palette input.palette-search:focus { border-color: var(--muted); box-shad
    place, and adding one as a grid of services, then a short form */
 dialog.settings .models-hero { display: flex; align-items: center; gap: 16px; margin-bottom: 36px; padding: 20px 22px;
   border: 1px solid var(--set-line); border-radius: var(--radius-xl); background: var(--set-card); }
+dialog.settings .signin-notice + .models-hero { margin-top: 12px; }
 dialog.settings .models-hero > .what { flex: 1; min-width: 0; font-size: var(--text-l); color: var(--soft); }
 dialog.settings .models-hero .eyebrow { display: block; font-size: var(--text-s); color: var(--muted); }
 dialog.settings .models-hero b { display: block; margin-top: 3px; font-size: var(--text-2xl); font-weight: 600;
@@ -1991,7 +2087,7 @@ dialog.settings .card .what .load-models { display: inline-block; margin-top: 3p
   background: none; font-size: var(--text-s); color: var(--link); cursor: pointer; }
 dialog.settings .card .what .load-models:hover { text-decoration: underline; }
 dialog.settings .card .what .load-models:disabled { color: var(--faint); cursor: default; text-decoration: none; }
-dialog.settings .card.needs .what span { color: var(--amber); }
+dialog.settings .card.needs .what span, dialog.settings .card .what .plain-http { color: var(--amber); }
 dialog.settings .settings-actions .delete { margin-right: auto; }
 dialog.settings .model-overrides { margin-top: 18px; }
 dialog.settings .model-overrides h4 { margin: 0 2px; font-size: var(--text-m); font-weight: 600; color: var(--ink); }
@@ -2033,15 +2129,15 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 /* Pending questions sit with the outbox. The composer remains available for ordinary messages. */
 #questions { margin-bottom: 8px; max-height: 46vh; overflow-y: auto; overscroll-behavior: contain;
   container-type: inline-size; }
-.question-card { --sheet: color-mix(in srgb, var(--raised) 65%, var(--bg)); background: var(--sheet);
-  padding: 8px 12px 0; border: 1px solid var(--hair); border-radius: var(--radius-l); }
-.question-card.collapsed { padding: 0; border-color: transparent; background: none; }
-/* whose turn it is and where in the set, then the ways out of it: the question itself has the line below */
+.question-card { padding-left: 14px; border-left: 2px solid var(--hair); }
+.question-card.collapsed { padding: 0; border: 0; }
 .question-head { display: flex; align-items: center; gap: 6px; min-height: 28px; color: var(--muted);
   font-size: var(--text-s); }
 .question-kicker { flex: none; padding-left: 2px; }
-.question-pager { display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0;
-  font-variant-numeric: tabular-nums; }
+/* Keep the count with the heading and the arrows with the fold button, even when the note wraps. */
+.question-pager { display: contents; font-variant-numeric: tabular-nums; }
+.question-label { margin-left: 4px; padding-left: 10px; border-left: 1px solid var(--hair); overflow-wrap: anywhere; }
+.question-pager .icon, .question-toggle { order: 1; }
 .question-pager > span { flex: none; white-space: nowrap; color: var(--faint); }
 .question-pager > span::before { content: "·"; margin-right: 6px; }
 .question-pager .icon { flex: none; width: 26px; height: 26px; }
@@ -2049,7 +2145,7 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 .question-pager .icon:disabled { opacity: .28; }
 .question-toggle { display: flex; flex: none; align-items: center; justify-content: center; gap: 8px;
   width: 26px; height: 26px; margin-left: auto; border-radius: var(--radius-s); color: var(--muted); cursor: pointer; }
-.question-pager:not([hidden]):not(:empty) + .question-toggle { margin-left: 0; }
+.question-pager:not([hidden]) ~ .question-toggle { margin-left: 0; }
 .question-toggle:hover { background: var(--hover); color: var(--ink); }
 .question-toggle > .i { flex: none; width: 16px; height: 16px; }
 .question-toggle[aria-expanded=true] > :not(.i) { display: none; }
@@ -2064,16 +2160,14 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 .answer-preview { flex: 0 10 auto; color: var(--soft); }
 .answer-preview::before { content: "·  "; color: var(--faint); }
 .answer-preview:empty { display: none; }
-.question-title { margin: 2px 2px 10px; color: var(--ink); font-size: var(--text-l); font-weight: 600;
+.question-title { margin: 3px 2px 10px; color: var(--ink); font-size: var(--text-xl); font-weight: 600;
   line-height: 1.45; overflow-wrap: anywhere; text-wrap: pretty; outline: none; }
-.question-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; border: 0; padding: 0; margin: 0;
-  min-width: 0; }
-/* an answer is a row to press, with an edge of its own: read as a list of choices, not as lines of text */
+.question-body { display: flex; flex-direction: column; gap: 2px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .answer-choice { display: flex; align-items: flex-start; gap: 10px; min-width: 0; min-height: 36px; padding: 7px 10px;
-  border: 1px solid var(--hair); border-radius: var(--radius-m); background: var(--bg); color: var(--ink);
+  border: 1px solid transparent; border-radius: var(--radius-m); color: var(--ink);
   font-size: var(--text-m); line-height: 20px; cursor: pointer;
   transition: border-color var(--swift) ease-out, background-color var(--swift) ease-out; }
-.answer-choice:hover { border-color: var(--edge); }
+.answer-choice:hover { background: var(--hover); }
 .answer-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .answer-number { position: relative; display: grid; place-items: center; flex: none; width: 20px; height: 20px;
   border-radius: 50%; background: var(--fill-strong); color: var(--muted); font-size: var(--text-xs);
@@ -2086,35 +2180,30 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
   color: var(--bg); font-size: 0; }
 .answer-choice:has(:checked, .custom-answer:not(:placeholder-shown)) .answer-number .i { display: none; }
 .answer-choice:has(:checked, .custom-answer:not(:placeholder-shown)) .answer-number .i:last-child { display: block; }
-.answer-choice:has(:focus-visible) { outline: 2px solid var(--muted); outline-offset: 1px; }
+.answer-choice:has(:focus-visible) { outline: 2px solid var(--muted); outline-offset: -2px; }
 /* the answer in the person's own words is a field: it takes a caret, and its mark is a pen until there are words */
-.answer-choice.custom { grid-column: 1 / -1; cursor: text; }
+.answer-choice.custom { cursor: text; }
 .answer-choice.custom:has(.custom-answer:focus) { outline: none; border-color: var(--edge); }
 .answer-choice.custom .answer-number { background: none; }
 .custom-answer { flex: 1; min-width: 0; padding: 0; border: none; background: none; outline: none; color: var(--ink);
   font: inherit; line-height: 20px; }
 .custom-answer::placeholder { color: var(--faint); }
-.question-actions { display: flex; align-items: center; gap: 6px; padding: 10px 0 10px 2px;
-  position: sticky; bottom: 0; background: var(--sheet); border-radius: 0 0 var(--radius-l) var(--radius-l); }
+.question-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 8px 0 0;
+  position: sticky; bottom: 0; background: var(--bg); }
 .question-actions .btn { padding: 5px 12px; }
 .question-actions .btn span { display: flex; align-items: center; }
 .question-actions .btn .i { width: 14px; height: 14px; margin-left: 5px; }
 .question-actions .btn:disabled { opacity: .32; pointer-events: none; }
-.question-card .question-label { color: var(--muted); font-size: var(--text-s); margin-right: auto; }
-@container (min-width: 600px) {
-  .question-body:is(.four, .many) { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: column; }
-  .question-body.four { grid-template-rows: repeat(2, auto); }
-  .question-body.many { grid-template-rows: repeat(3, auto); }
-  .question-body:is(.four, .many) .custom { grid-row: -1; }
-}
 @container (max-width: 599px) {
+  .question-card { padding-left: 10px; }
+  .question-head { flex-wrap: wrap; row-gap: 0; }
+  .question-label { order: 2; flex-basis: 100%; margin: 0; border: 0; padding: 0 2px 4px; }
   .answer-choice { min-height: 44px; padding-block: 9px; }
   .answer-number { margin-top: 2px; }
   .question-toggle[aria-expanded=false] { min-height: 44px; }
   .question-pager .icon, .question-toggle[aria-expanded=true] { width: 34px; height: 34px; }
   .custom-answer { font-size: var(--text-xl); }
-  .question-actions { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-  .question-card .question-label:not(:empty) { flex-basis: 100%; }
+  .question-actions { flex-wrap: wrap; gap: 4px; }
   .question-actions .quiet, .question-actions .btn { flex: none; min-height: 36px; }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -2122,28 +2211,95 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
   @keyframes question-in { from { opacity: 0; transform: translateY(4px); } }
 }
 
-#outbox { max-height: 30vh; overflow-y: auto; margin-bottom: 8px; padding: 0; }
-/* One fixed line box for the chevron, the text and the button: baseline alignment would follow the larger chevron. */
-#outbox .queued { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 12px; color: var(--muted);
-  line-height: 20px; }
-#outbox details { flex: 1; min-width: 0; position: relative; }
-#outbox summary { cursor: pointer; display: grid; grid-template-columns: 12px minmax(0, 1fr); align-items: start;
-  column-gap: 6px; list-style: none; }
+#outbox { max-height: 30vh; overflow-y: auto; overscroll-behavior: contain; margin-bottom: 7px;
+  padding: 0 6px 0 13px; counter-reset: waiting; --gap: 12px; --tap: 28px; }
+#outbox .queued { flex-wrap: nowrap; align-items: flex-start; margin: 0; gap: var(--gap); counter-increment: waiting;
+  color: var(--ink); font-size: var(--text-l); line-height: 20px; }
+#outbox .queue-lead { display: inline-flex; gap: 7px; height: 28px; align-items: center; flex: none;
+  font-weight: 700; font-size: var(--text-m); white-space: nowrap; }
+#outbox .queue-lead .i { stroke-width: 2.25; }
+#outbox .queue-lead::after { content: ""; margin-left: 5px; width: 1px; height: 15px;
+  background: color-mix(in srgb, var(--ink) 18%, transparent); }
+#outbox .queued + .queued { margin-top: 5px; padding-top: 4px; border-top: 1px solid var(--hair); }
+#outbox .queued + .queued .queue-lead { display: none; }
+#outbox .queued + .queued::before { content: counter(waiting); min-width: 16px; line-height: 28px;
+  text-align: center; color: var(--muted); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
+#outbox details { flex: 1; min-width: 0; }
+#outbox summary { display: block; cursor: pointer; padding: 4px 0; list-style: none; }
 #outbox summary::-webkit-details-marker { display: none; }
-#outbox summary::before { content: "›"; text-align: center; font-size: var(--text-xl); line-height: 20px; height: 20px;
-  color: var(--faint); }
-#outbox details[open] > summary { position: absolute; top: 0; left: 0; width: 12px; display: block; }
-#outbox details[open] > summary::before { display: block; transform: rotate(90deg); }
-#outbox details[open] .queue-preview { display: none; }
 #outbox .queue-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
-#outbox .queue-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); padding-left: 18px; }
+#outbox details[open] .queue-preview, #outbox details:not([open]) .queue-collapse { display: none; }
+#outbox .queue-collapse { color: var(--muted); font-size: var(--text-s); }
+#outbox .queue-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); padding: 2px 0 6px; }
 /* A queued answer to the model's questions opens to the same pairs as its bubble, without the bubble. */
 #outbox .asked-reply { display: grid; gap: 8px; white-space: normal; }
 #outbox .asked-question { font-size: var(--text-s); line-height: 1.45; color: var(--muted); }
 #outbox .asked-answer { white-space: pre-wrap; }
 #outbox .asked-skipped { color: var(--muted); }
+#outbox .queue-effort { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--ink);
+  height: 28px; flex: none; }
+#outbox .queue-model { display: inline-flex; align-items: center; flex: none; height: 28px; white-space: nowrap;
+  color: var(--ink); }
+/* A long name is cut before the message is. The title has all of it. */
+#outbox .queue-model .name { display: block; max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+#outbox .queue-model :is(svg, img) { width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; }
+/* Hidden ones take no room, so a long message keeps the whole line. Opening it shows them without a pointer. */
+#outbox .queue-settings { display: inline-flex; flex: none; gap: 10px; }
+#outbox .queue-settings:empty,
+#outbox .queued:not(:hover, :focus-within, :has(details[open], [aria-haspopup][aria-expanded=true]))
+  :is(.same, .queue-settings:not(:has(> :not(.same)))) { display: none; }
+/* An open message reads across the whole row, under its controls. */
+#outbox .queued:has(details[open]) { flex-wrap: wrap; row-gap: 0; }
+#outbox .queued:has(details[open]) details { order: 2; flex-basis: 100%; }
+#outbox .queued:has(details[open]) .queue-settings { margin-left: auto; }
+#outbox .queued:has(details[open]) .queue-settings:empty + :is(.send-now, .link),
+#outbox .queued:has(details[open]) .send-now[hidden] + .link { margin-left: auto; }
+#outbox .queued:has(details[open]) .queue-lead::after { display: none; }
+/* What folds the list or an open message stays in reach while it scrolls. */
+#outbox .queued:first-child:not(:has(details[open])), #outbox details[open] summary {
+  position: sticky; top: 0; z-index: 1; background: var(--bg); }
+#outbox .queue-effort svg { width: 12px; height: 12px; color: var(--muted); }
+#outbox .queue-effort:hover svg, #outbox .queue-effort[aria-expanded=true] svg { color: inherit; }
+#outbox .queue-effort[aria-expanded=true] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  #outbox .queue-effort svg { transition: transform .15s ease; }
+}
 #outbox .link { flex-shrink: 0; }
+#outbox .send-now { flex: none; height: 28px; padding: 0 10px; border-radius: var(--radius-m);
+  background: var(--fill-strong); color: var(--ink); font-size: var(--text-s); white-space: nowrap; }
+#outbox .send-now:hover:not(:disabled) { background: var(--press); }
+#outbox .send-now:disabled { color: var(--muted); cursor: default; }
 #outbox .pics img { height: 64px; }
+#outbox .queue-more { display: inline-flex; align-items: center; flex: none; gap: 7px; height: 28px;
+  padding: 0 6px 0 8px; border-radius: var(--radius-m); color: var(--soft);
+  font-size: var(--text-s); white-space: nowrap; }
+#outbox .queue-more[aria-expanded=true] { position: relative; justify-content: center; width: var(--tap); padding: 0; }
+/* The arrow has the last column to itself: Take back lines up down the rows. */
+#outbox .queued + .queued .link { margin-right: calc(var(--tap) + var(--gap)); }
+#outbox .queue-more .i { width: 15px; height: 15px; }
+#outbox .queue-more[aria-expanded=true] .i { transform: rotate(180deg); }
+#outbox .link:hover, #outbox .queue-more:hover { color: var(--ink); background: var(--press); }
+#outbox :focus-visible { outline-offset: -2px; }
+@media (max-width: 560px) {
+  #outbox { padding: 0 2px 0 5px; --gap: 6px; }
+  #outbox .queued { font-size: var(--text-m); }
+  #outbox .queue-lead { gap: 5px; font-size: var(--text-s); }
+  #outbox .queue-lead::after { margin-left: 2px; }
+  #outbox .queue-more:not([aria-expanded=true]) { padding: 0 3px 0 5px; gap: 3px; }
+  /* The clock says it alone where the button needs the room. */
+  #outbox .queued:has(.send-now:not([hidden])):not(:has(details[open])) .queue-lead span { display: none; }
+  /* Beside the model's name nothing of the message would be left. */
+  #outbox .queued { flex-wrap: wrap; row-gap: 0; }
+  #outbox .queued .queue-settings { order: 1; flex-basis: 100%; }
+  #outbox .queued:has(details[open]) .queue-settings + :is(.send-now, .link) { margin-left: auto; }
+}
+@media (pointer: coarse) {
+  #outbox { --tap: 36px; }
+  #outbox :is(.link, .send-now, .queue-more, .queue-lead, .queue-effort) { height: 36px; }
+  #outbox .link { width: 36px; }
+  #outbox .queued + .queued::before { line-height: 36px; }
+  #outbox summary { padding: 8px 0; }
+}
 
 /* Connection explanations need a full line on a phone, not a narrow column beside a fixed-width input. */
 @media (max-width: 760px) {

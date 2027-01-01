@@ -43,15 +43,17 @@ function downloadInstaller(url, file, size) {
 // Only the local cache directory and a fixed name determine the executable, never release metadata.
 const windowsSetup = (directory) => path.join(directory, "Freehand-Setup.exe");
 
-async function installWindows(directory, asset, launch) {
+async function installWindows(directory, asset, launch, restart) {
   const file = windowsSetup(directory);
-  if (!await verified(file, asset)) return;
-  const setup = launch(file, ["/S", "--updated"], { detached: true, stdio: "ignore" });
+  if (!await verified(file, asset)) throw new Error("Installer changed");
+  const args = ["/S", "--updated"];
+  if (restart) args.push("--force-run");
+  const setup = launch(file, args, { detached: true, stdio: "ignore" });
   await once(setup, "spawn");
   setup.unref();
 }
 
-async function installPackage(file, packageType, asset, appImage = process.env.APPIMAGE) {
+async function installPackage(file, packageType, asset, appImage = process.env.APPIMAGE, relaunch) {
   if (packageType === "AppImage") {
     if (!path.isAbsolute(appImage) || !(await fs.lstat(appImage)).isFile()) throw new Error("No installed AppImage");
     // A cache on another filesystem must not turn replacement into an unlink followed by a partial copy.
@@ -61,8 +63,16 @@ async function installPackage(file, packageType, asset, appImage = process.env.A
       await fs.copyFile(file, copy);
       if (!await verified(copy, asset)) throw new Error("AppImage copy failed verification");
       await fs.chmod(copy, 0o755);
+      const previous = path.join(temp, "old.AppImage");
+      if (relaunch) await fs.link(appImage, previous);
       await fs.rename(copy, appImage);
-    } finally { await fs.rm(temp, { recursive: true, force: true }); }
+      if (relaunch) {
+        try { relaunch(); } catch (error) {
+          await fs.rename(previous, appImage);
+          throw error;
+        }
+      }
+    } finally { await fs.rm(temp, { recursive: true, force: true }).catch(() => {}); }
   } else {
     // Use system authorization, with normal package signature policy. Do not disable GPG checks for RPMs.
     const args = packageType === "deb" ? ["/usr/bin/apt-get", "-y", "--no-remove", "install", file]
@@ -75,13 +85,21 @@ async function installPackage(file, packageType, asset, appImage = process.env.A
 }
 
 function createBackground({ directory, platform, arch, packageType, currentVersion, channel, enabled,
-  callService, saveDrafts, showMac, reveal, releases = publishedReleases, download = downloadInstaller,
+  callService, saveDrafts, onReady, onCurrent, reveal, releases = publishedReleases, download = downloadInstaller,
   install = installPackage, launch = spawn }) {
-  let pending, queued, diskImage;
+  let pending, queued, diskImage, notified;
   async function stage() {
     if (!enabled() || (platform === "linux" && !["AppImage", "deb", "rpm"].includes(packageType))) return;
     const release = latestRelease(await releases(channel), currentVersion, channel);
-    if (!release || !enabled()) return;
+    if (!enabled()) return;
+    // A successful check can retract a previously offered release. Network errors never reach here.
+    if (!release) {
+      if (queued || diskImage) {
+        clear();
+        onCurrent?.();
+      }
+      return;
+    }
     const url = installerURL(release, platform, arch, packageType);
     if (!url) return;
     const asset = release.assets.find((entry) => entry.browser_download_url === url
@@ -113,10 +131,13 @@ function createBackground({ directory, platform, arch, packageType, currentVersi
       }
     }
     if (!enabled()) return;
-    if (platform === "darwin") {
-      diskImage = { file, asset };
-      if (await showMac(release.tag_name.slice(1))) await showDownloaded();
-    } else queued = { file, asset };
+    const staged = { file, asset, version: release.tag_name.slice(1) };
+    if (platform === "darwin") diskImage = staged;
+    else queued = staged;
+    if (notified !== staged.version) {
+      notified = staged.version;
+      onReady?.(staged.version);
+    }
   }
   async function showDownloaded() {
     const image = diskImage;
@@ -129,20 +150,37 @@ function createBackground({ directory, platform, arch, packageType, currentVersi
     return pending;
   }
   function ready() { return Boolean(queued && enabled()); }
-  async function apply() {
+  // The caller owns service recovery. Keep the staged file when a late activity check vetoes the restart.
+  async function installAndRestart(stop, relaunch) {
+    if (!ready() || pending || !(platform === "win32" || (platform === "linux" && packageType === "AppImage"))) {
+      throw new Error("No restartable update");
+    }
+    const item = queued;
+    if (!await verified(item.file, item.asset) || item !== queued || !ready()) throw new Error("Update changed");
+    await stop(item.version);
+    if (platform === "win32") await installWindows(directory, item.asset, launch, true);
+    else await install(item.file, packageType, item.asset, process.env.APPIMAGE, relaunch);
+    queued = null;
+  }
+  async function apply({ serviceStopped = false } = {}) {
     if (!ready()) return;
     const { file, asset } = queued;
     queued = null;
     try {
-      if (!await verified(file, asset) || (await callService("/api/ping")).busy !== false) return;
-      await saveDrafts();
-      if (!enabled() || (await callService("/api/ping")).busy !== false) return;
-      await callService("/api/shutdown", {});
+      if (!await verified(file, asset)) return;
+      if (!serviceStopped) {
+        if ((await callService("/api/ping")).busy !== false) return;
+        await saveDrafts();
+        if (!enabled() || (await callService("/api/ping")).busy !== false) return;
+        await callService("/api/shutdown", { only_if_idle: true });
+      }
       if (platform === "win32") await installWindows(directory, asset, launch);
       else await install(file, packageType, asset);
     } catch { /* Ordinary quit still succeeds. The next launch rechecks the release and verifies the cache. */ }
   }
-  return { check, ready, apply, showDownloaded, clear: () => { queued = diskImage = null; } };
+  const version = () => (queued || diskImage)?.version;
+  function clear() { queued = diskImage = notified = null; }
+  return { check, ready, apply, installAndRestart, version, showDownloaded, clear };
 }
 
 module.exports = { createBackground, installPackage };

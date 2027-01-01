@@ -5,8 +5,11 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 import test_web_e2e as e2e
 import test_workbench as wb
+from freehand import session
 from test_web_workbench import start
 
 chrome_page = e2e.chrome_page
@@ -92,6 +95,107 @@ def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, c
     page.eval(f"{row}.click()")
     page.wait_for(f"view.session === {sid!r} && !{row}.matches('.unread')")
     assert page.eval("$('inbox').classList.contains('quiet-nav')")
+    assert not page.exceptions
+
+
+def open_review_queue(page, client, count):
+    from test_no_project import record
+
+    ids = [wb.create(client, True) for _ in range(count)]
+    for i, sid in enumerate(ids):
+        c = client.hub.controller(sid)
+        title = f"Check report {i}"
+        record(c.dir, title)
+        c.agent.journal("user", text=title)
+        c.agent.journal("assistant", text=f"Result for {sid}")
+        c.emit({"type": "turn_end", "status": "replied"})
+        c.mine()
+    start(page, client, wb.create(client, True))
+    page.set_viewport(1100, 800)
+    page.eval(f"for (const id of {json.dumps(ids)}) unmarkSeen(id, MANUAL_UNREAD); drawSessions()")
+    click_control(page, "#inbox")
+    page.wait_for("document.querySelector('.act-tabs .on')?.dataset.filter === 'unread' && "
+                  f"document.querySelectorAll('.act-card').length === {count}")
+
+
+@pytest.mark.parametrize("count, index", [(3, 0), (16, 6)])
+def test_activity_keeps_the_review_queue_beside_consecutive_conversations(client, chrome_page, count, index):
+    page = chrome_page
+    open_review_queue(page, client, count)
+    cards = "[...document.querySelectorAll('.act-card:not(.leaving)')].map(c => c.dataset.id)"
+    remaining = page.eval(cards)
+    page.eval(f"document.querySelectorAll('.act-card')[{index}].scrollIntoView({{block: 'center'}})")
+    position = page.eval("$('drawer-body').scrollTop")
+    if index:
+        assert position > 0
+    for _ in range(3):
+        sid = remaining.pop(index)
+        click_control(page, f'.act-card[data-id="{sid}"]')
+        page.wait_for(f"view.session === {sid!r} && log.textContent.includes('Result for {sid}')")
+        assert page.eval("$('drawer').checkVisibility() && $('side').inert")
+        assert page.eval("document.querySelector('.act-tabs .on').dataset.filter") == "unread"
+        assert page.eval(cards) == remaining
+        page.wait_for("!document.querySelector('.act-card.leaving')")
+        assert page.eval("$('drawer-body').scrollTop") == position
+    assert not page.exceptions
+
+
+def test_activity_closes_when_it_covers_the_opened_conversation(client, chrome_page):
+    page = chrome_page
+    open_review_queue(page, client, 1)
+    page.set_viewport(390, 844)
+    sid = page.eval("document.querySelector('.act-card').dataset.id")
+    click_control(page, ".act-card")
+    page.wait_for(f"view.session === {sid!r}")
+    assert page.eval("$('drawer').hidden && !view.drawer")
+    assert not page.exceptions
+
+
+def test_activity_does_not_keep_files_opened_while_a_conversation_loads(client, chrome_page):
+    page = chrome_page
+    open_review_queue(page, client, 1)
+    sid = page.eval("document.querySelector('.act-card').dataset.id")
+    page.eval("const readApi = api; api = async (path, ...args) => { const data = await readApi(path, ...args); "
+              "if (path.endsWith('?history=recent')) await new Promise(resolve => window.releaseRead = resolve); "
+              "return data; }")
+    click_control(page, ".act-card")
+    page.wait_for("typeof releaseRead === 'function'")
+    page.eval("freehandWorkbench.open('files')")
+    assert page.eval("document.querySelector('.workbench[data-section=files]').checkVisibility()")
+    page.eval("api = readApi; releaseRead()")
+    page.wait_for(f"view.session === {sid!r} && log.textContent.includes('Result for {sid}')")
+    assert page.eval("$('drawer').hidden && !view.drawer")
+    assert not page.exceptions
+
+
+@pytest.mark.parametrize("width", [1100, 390])
+def test_activity_cards_work_without_check_visibility(client, chrome_page, width):
+    page = chrome_page
+    open_review_queue(page, client, 1)
+    page.set_viewport(width, 844)
+    sid = page.eval("document.querySelector('.act-card').dataset.id")
+    assert page.eval("delete Element.prototype.checkVisibility")
+    click_control(page, ".act-card")
+    page.wait_for(f"view.session === {sid!r} && log.textContent.includes('Result for {sid}')")
+    assert page.eval("$('drawer').hidden") == (width == 390)
+    assert not page.exceptions
+
+
+def test_switching_conversations_closes_files_git_and_previews(client, chrome_page):
+    page = chrome_page
+    first, second = wb.create(client), wb.create(client)
+    (client.hub.cwd / "notes.txt").write_text("Notes")
+    start(page, client, first)
+    page.set_viewport(1100, 800)
+    for panel, target in (("files", second), ("git", first), ("preview", second)):
+        page.eval(f"freehandWorkbench.open({panel!r})")
+        assert page.eval(f"document.querySelector('.workbench[data-section={panel}]').checkVisibility()")
+        assert page.eval(f"openSession({target!r})")
+        assert page.eval("$('drawer').hidden && !view.drawer"), panel
+    page.eval("previewFile(view.session, 'notes.txt')")
+    page.wait_for("view.drawer === 'files' && $('drawer-body').textContent.includes('Notes')")
+    assert page.eval(f"openSession({first!r})")
+    assert page.eval("$('drawer').hidden && !view.drawer")
     assert not page.exceptions
 
 
@@ -262,6 +366,20 @@ def test_header_has_three_aligned_icons_with_and_without_a_project(client, chrom
     assert not chrome_page.exceptions
 
 
+def test_projects_toggle_and_add_button_are_separate_keyboard_controls(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.set_viewport(1440, 900)
+    assert page.eval("!$('add-project').parentElement.closest('button, [role=button]')")
+    page.eval("document.querySelector('#projects .side-head [aria-expanded]').focus()")
+    press_enter(page)
+    assert page.eval("$('projects').classList.contains('folded') && document.activeElement.ariaExpanded === 'false'")
+    e2e._press(page, " ", 32)
+    assert page.eval("!$('projects').classList.contains('folded') && document.activeElement.ariaExpanded === 'true'")
+    e2e._press(page, "Tab", 9)
+    assert page.eval("document.activeElement === $('add-project')")
+
+
 def test_sidebar_section_titles_and_add_buttons_share_alignment(client, chrome_page):
     sid = wb.create(client)
     start(chrome_page, client, sid)
@@ -286,11 +404,24 @@ def test_sidebar_section_titles_and_add_buttons_share_alignment(client, chrome_p
     x, y = chrome_page.eval("(() => {const r = $('conversations-heading').getBoundingClientRect(); "
                             "return [r.x + r.width / 2, r.y + r.height / 2]})()")
     chrome_page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
-    assert chrome_page.eval("document.querySelectorAll('#conversations .side-head button').length") == 1
+    assert chrome_page.eval("document.querySelectorAll('#conversations .side-tools button').length") == 1
     assert chrome_page.eval("!$('search') && !$('conversations-menu')")
     chrome_page.eval("$('new-conversation').click()")
     chrome_page.wait_for("view.session === null && view.cwd === null")
     assert not chrome_page.exceptions
+
+
+def test_sidebar_search_accessible_name_includes_its_visible_label(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    root = page.call("DOM.getDocument")["root"]["nodeId"]
+    button = page.call("DOM.querySelector", {"nodeId": root, "selector": "#quick"})["nodeId"]
+    for language in ("ru", "en", "zh"):
+        page.eval(f"freehandLanguage('{language}')")
+        label = page.eval("$('quick').innerText")
+        tree = page.call("Accessibility.getPartialAXTree", {"nodeId": button, "fetchRelatives": False})
+        name = tree["nodes"][0]["name"]["value"]
+        assert label and "".join(label.split()) in "".join(name.split())
 
 
 def test_sidebar_search_and_inbox_are_reachable_without_project_tabs(client, chrome_page):
@@ -491,6 +622,74 @@ def test_the_composer_keeps_to_the_column_of_the_text_at_every_width(client, chr
         assert edges[0] == edges[1], width
         assert edges[1][0] + edges[1][1] == width or width > 760        # a phone's margins are the same on both sides
     assert not chrome_page.exceptions
+
+
+def new_shortcut_contrast(page):
+    page.wait_for("!$('new').getAnimations({subtree: true}).some(a => a instanceof CSSTransition)")
+    return page.eval("""(() => {
+      const button = $('new'), key = button.querySelector('kbd');
+      if (!key.checkVisibility() || !key.textContent) throw Error('Missing New conversation shortcut');
+      // Composite the translucent hover/press background over the sidebar before measuring the text.
+      const ctx = document.createElement('canvas').getContext('2d');
+      function paint(color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, c => c / 255)
+          .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+        return .2126 * r + .7152 * g + .0722 * b;
+      }
+      paint(getComputedStyle($('side')).backgroundColor);
+      const bg = paint(getComputedStyle(button).backgroundColor), fg = paint(getComputedStyle(key).color);
+      return (Math.max(bg, fg) + .05) / (Math.min(bg, fg) + .05);
+    })()""")
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_new_shortcut_contrast_on_hover_press_and_selection(client, chrome_page, theme):
+    page = chrome_page
+    session.save_setting("web_theme", theme)
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'win32'}"})
+    start(page, client, wb.create(client))
+    page.wait_for(f"document.documentElement.dataset.theme === '{theme}'")
+    assert page.eval("!$('new').hasAttribute('aria-current')")
+    assert new_shortcut_contrast(page) >= 4.5
+    assert page.eval("getComputedStyle($('new').querySelector('kbd')).color === "
+                     "getComputedStyle($('quick').querySelector('kbd')).color")
+    x, y = page.eval("(() => {const r = $('new').getBoundingClientRect(); return [r.x + 12, r.y + 12]})()")
+    pointer(page, x, y, "mouseMoved")
+    page.wait_for("$('new').matches(':hover')")
+    assert new_shortcut_contrast(page) >= 4.5
+    pointer(page, x, y, "mousePressed")
+    try:
+        assert page.eval("$('new').matches(':active')")
+        assert new_shortcut_contrast(page) >= 4.5
+    finally:
+        pointer(page, x, y, "mouseReleased")
+    page.wait_for("$('new').getAttribute('aria-current') === 'page'")
+    pointer(page, 4, 4, "mouseMoved")
+    page.wait_for("!$('new').matches(':hover')")
+    assert new_shortcut_contrast(page) >= 4.5
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_new_shortcut_contrast_during_keyboard_press_with_system_theme(client, chrome_page, scheme):
+    page = chrome_page
+    session.save_setting("web_theme", "system")
+    page.call("Emulation.setEmulatedMedia", {"features": [
+        {"name": "prefers-color-scheme", "value": scheme}, {"name": "prefers-reduced-motion", "value": "reduce"},
+    ]})
+    start(page, client, wb.create(client))
+    page.wait_for("!document.documentElement.hasAttribute('data-theme')")
+    page.eval("$('new').focus()")
+    space = {"key": " ", "code": "Space", "windowsVirtualKeyCode": 32}
+    page.call("Input.dispatchKeyEvent", {"type": "keyDown", **space})
+    try:
+        assert page.eval("$('new').matches(':active:not(:hover):not([aria-current])')")
+        assert new_shortcut_contrast(page) >= 4.5
+    finally:
+        page.call("Input.dispatchKeyEvent", {"type": "keyUp", **space})
+    page.wait_for("$('new').getAttribute('aria-current') === 'page'")
+    assert new_shortcut_contrast(page) >= 4.5
 
 
 def test_grey_words_can_be_read_on_every_surface_of_both_themes():

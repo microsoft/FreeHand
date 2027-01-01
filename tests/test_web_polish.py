@@ -83,6 +83,37 @@ def test_what_the_person_sent_is_a_bubble_on_the_right_as_wide_as_its_words(page
     })()""")
 
 
+def test_sent_time_uses_the_messages_own_timestamp_on_hover_and_focus(page):
+    events = turn([], changed=False)
+    events.append({"type": "user", "n": 1, "text": "older format without a timestamp"})
+    page.eval(f"drawHistory({json.dumps(events)})")
+    page.wait_for("log.querySelectorAll('.you').length === 2")
+    assert page.eval("log.querySelectorAll('.you .acts time').length") == 1
+    ui.click(page, "#log .you .text")
+    assert page.eval("""(() => {
+      const actions = log.querySelector('.you .acts'), time = actions.querySelector('time');
+      const sent = new Date(1732500000000);
+      return getComputedStyle(actions).opacity === '1' && time.dateTime === sent.toISOString()
+        && time.title === sent.toLocaleString(freehandI18n.dateLocale())
+        && time.textContent === clockTime(sent.getTime())
+        && time.getBoundingClientRect().right <= actions.querySelector('button').getBoundingClientRect().left;
+    })()""")
+    page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 1, "y": 1})
+    if page.eval("matchMedia('(hover: hover) and (pointer: fine)').matches"):
+        page.wait_for("getComputedStyle(log.querySelector('.you .acts')).opacity === '0'")
+    page.eval("log.querySelector('.you .acts button').focus()")
+    page.wait_for("getComputedStyle(log.querySelector('.you .acts')).opacity === '1'")
+    english = page.eval("log.querySelector('.you time').textContent")
+    page.eval("freehandLanguage('zh')")
+    assert page.eval("log.querySelector('.you time').textContent === clockTime(1732500000000)")
+    assert page.eval("log.querySelector('.you time').textContent") != english
+
+
+def test_live_message_shows_the_send_time_before_a_reply_arrives(page):
+    page.eval("log.replaceChildren(); showEvent({type:'user', text:'check this', n:0})")
+    assert page.eval("log.querySelector('.you time')?.dateTime === new Date(view.clock).toISOString()")
+
+
 def conversation(page, answers=1):
     at = 1732500000
     events = [{"type": "user", "n": 0, "at": at, "text": "What changed in the importer?"},
@@ -393,6 +424,8 @@ def test_settings_reads_as_a_preferences_window_of_grouped_rows(page):
 
 
 def test_the_side_panel_has_its_tabs_in_its_header_and_never_opens_on_an_empty_preview(page):
+    page.eval("void openFolder(null)")
+    page.wait_for("view.cwd === null && view.session === null")
     page.eval("keep('freehand.panelTab', 'preview'); window.freehandPanels.togglePanel()")
     page.wait_for("!$('drawer').hidden && Boolean(document.querySelector('#drawer .workbench'))")
     # a preview nobody opened is not what the panel opens on: the files are
@@ -403,7 +436,7 @@ def test_the_side_panel_has_its_tabs_in_its_header_and_never_opens_on_an_empty_p
     assert page.eval("document.querySelector('.drawer-tabs button.on').textContent") == "Files"
     assert page.eval("document.querySelector('#drawer-tools .refresh').getAttribute('aria-label')") == "Refresh"
     assert page.eval("document.querySelector('#drawer-tools .refresh .i') !== null")
-    # before there is a conversation, the panel says what it will show, in the middle of its space
+    # No project keeps the explicit start action because its private folder does not exist yet.
     page.wait_for("Boolean(document.querySelector('#drawer .workbench .panel-empty'))")
     assert page.eval("document.querySelector('#drawer .panel-empty h3').textContent") == "No conversation yet"
 

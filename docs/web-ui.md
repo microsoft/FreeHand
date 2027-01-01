@@ -10,8 +10,9 @@ add model tools, change messages, or introduce automatic agent workflows.
 - **Enter** sends a message; while working it steers the current task (live where the service supports it,
   otherwise at the next model step). **Cmd-Enter** on macOS, **Ctrl-Enter** elsewhere queues a separate follow-up
   until the current turn finishes. When idle, either sends immediately. **Shift-Enter** inserts a new line.
-  The shortcuts appear beside the composer. Queued text and images can be taken back before delivery;
-  stopping or a failed turn returns unstarted follow-ups to the input.
+  The shortcuts appear beside the composer. **Send now** stops the current reply or command and sends every message
+  waiting for the next step, in order; separate follow-ups keep waiting. Queued text and images can be taken back
+  before delivery; stopping or a failed turn returns unstarted follow-ups to the input.
 - Attach up to eight PNG, JPEG, GIF or WebP images per message, up to 20 MB each. The browser, desktop and
   terminal keep images within the 4 MB sending budget byte-for-byte. Larger images are optimized locally without
   changing the file on disk. Terminal resizing requires Python 3.11 or newer. On Python 3.10, use a smaller
@@ -65,7 +66,10 @@ add model tools, change messages, or introduce automatic agent workflows.
   one in use ticked. During a conversation the composer returns to the bottom.
 - The side panel's tabs (Changes, Files, Git, Preview) are a segmented control in its header; Activity opens from the
   sidebar. Opened from the header, the panel shows the tab last chosen while it has something to show (Preview only
-  where a site was opened), else the conversation's changes, else its files. Empty tabs say what would be there.
+  where a site was opened), else the conversation's changes, else its files. On a project's start page, Files opens
+  an empty conversation and shows its folder without sending a message or calling a model. No project and a
+  preselected new worktree keep the explicit start button: browsing must not create a private folder, branch,
+  worktree, or run setup scripts. Empty tabs say what would be there.
   In Files, the folder is a path of steps; a row's ⋯ button (or a right-click) has its actions, and the ⋯ beside the
   path has the list's options and the folder's actions. A file opened from the list has a back button.
 - Preview has a browser's bar: reload, the address (a local one only), panel or phone width, and open in your
@@ -112,6 +116,12 @@ add model tools, change messages, or introduce automatic agent workflows.
   not counted as failed.
 
 ## Composer and model picker
+
+- **+** in the composer attaches images or files, and opens the additional folders, a side question, skills and MCP
+  servers. Pasting or dropping files works as before, and `/` still lists every command.
+- In an open conversation, type `/btw QUESTION` to ask about it in the side panel, even during a turn. You can ask
+  follow-up questions there. They are not saved, and reloading the page clears them. Each one is a
+  [separate model request](usage.md) and may incur additional costs.
 
 - **Settings → General → Next question** optionally suggests your next message in grey after a reply. Off by
   default, with a cost warning: each suggestion is a separate model request. Only Tab or Right fills the editor,

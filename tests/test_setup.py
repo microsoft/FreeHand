@@ -38,6 +38,25 @@ def test_settings_must_be_a_json_object(isolated_home, capsys):
     assert "must hold a JSON object" in capsys.readouterr().err
 
 
+def test_settings_read_retries_a_windows_sharing_violation(isolated_home, monkeypatch):
+    session.write_settings({"theme": "dark"})
+    path = session.settings_path()
+    read = Path.read_text
+    blocked = True
+
+    def read_text(self, *args, **kwargs):
+        nonlocal blocked
+        if self == path and blocked:
+            blocked = False
+            raise PermissionError("sharing violation")
+        return read(self, *args, **kwargs)
+
+    monkeypatch.setattr(session.osutil, "WINDOWS", True)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert session.read_settings() == {"theme": "dark"}
+    assert not blocked
+
+
 def test_a_setting_is_saved_next_to_the_others(isolated_home):
     session.save_setting("model", "gpt-6-astra")
     session.save_setting("theme", "light")
@@ -495,6 +514,48 @@ def test_ambiguous_resume_never_starts_a_new_session(capsys):
     assert cli.main(["--resume", "example", "-p", "test", "--json"]) == 2
     assert json.loads(capsys.readouterr().out)["error_code"] == "session_not_unique"
     assert len(list(session.sessions_dir().iterdir())) == 2
+
+
+@pytest.mark.parametrize("args, error", [
+    (["--resume", "missing"], "No single session matches 'missing'."),
+    (["--resume", "20261231", "now apply it to the rest"], "'20261231' is ambiguous."),
+    (["--fork", "--resume", "missing", "now apply it to the rest"], "No single session matches 'missing'."),
+    (["--fork", "--resume", "20261231"], "'20261231' is ambiguous."),
+])
+def test_interactive_resume_without_one_match_never_starts_a_new_session(args, error, monkeypatch, capsys):
+    for name in ("20261231-090000-aaaaaa", "20261231-090001-bbbbbb"):
+        (session.sessions_dir() / name).mkdir(parents=True)
+    before = set(session.sessions_dir().iterdir())
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    for target in ("freehand.cli.ask_trust", "freehand.session.create", "freehand.ui.Interactive"):
+        monkeypatch.setattr(target, lambda *a, **k: pytest.fail("went on after the failed --resume"))
+    assert cli.main(args) == 2
+    assert capsys.readouterr().err.strip() == error
+    assert set(session.sessions_dir().iterdir()) == before
+
+
+@pytest.mark.parametrize("flag, found", [("--resume", [{"path": Path("earlier")}]), ("-c", [])])
+def test_resume_without_an_id_can_still_start_a_new_session(flag, found, tmp_path, monkeypatch):
+    calls, opened = [], []
+
+    class Screen:
+        def __init__(self, d, cwd, **kwargs):
+            opened.append(d)
+
+        def run(self):
+            calls.append("run")
+            return 0
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(session, "for_cwd", lambda cwd: found)   # the picker opens only when there is one to pick
+    monkeypatch.setattr("freehand.ui.session_rows", lambda rows: rows)
+    monkeypatch.setattr(cli, "startup_select", lambda *a, **k: calls.append("picker"))   # returns None, as Esc does
+    monkeypatch.setattr(cli, "ask_trust", lambda cwd: calls.append("trust") or True)
+    monkeypatch.setattr("freehand.ui.Interactive", Screen)
+    assert cli.main([flag]) == 0
+    assert calls == (["picker"] if found else []) + ["trust", "run"]
+    assert [d.is_dir() for d in opened] == [True]   # made by session.create(), not the one offered in the picker
 
 
 @pytest.mark.parametrize("as_json", [True, False])

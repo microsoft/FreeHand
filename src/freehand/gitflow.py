@@ -152,6 +152,12 @@ def quick_action(s: dict[str, Any]) -> dict[str, Any]:
 
 def commit_all(root: Path, message: str) -> str:
     require(isinstance(message, str) and message.strip(), "Write a commit message.")
+    # `git add --all` would mark every conflict as resolved, and the commit would take the conflict markers.
+    rows = read_git(root, "ls-files", "--unmerged", "-z", names=[]).split("\0")
+    unmerged = list(dict.fromkeys(row.partition("\t")[2] for row in rows if row))
+    shown = ", ".join(unmerged[:10]) + (f" and {len(unmerged) - 10} more" if len(unmerged) > 10 else "")
+    require(not unmerged, f"Nothing was committed: there are unresolved conflicts in {shown}. "
+                          "Resolve them, stage the files in the Git panel, then commit again.", 409)
     git(root, "add", "--all")
     return git(root, "commit", "-m", message[:10000], timeout=120)
 
@@ -184,21 +190,37 @@ def push_plan(root: Path, upstream: Any = None) -> tuple[str, str, str, bool]:
         target = push_target(root, branch)
         require(target, "Git's configuration does not name one branch this push would update. Push from a terminal.",
                 409)
-        return branch, remote_name(target[0], remotes), target[1][len("refs/heads/"):], False
+        into = target[1][len("refs/heads/"):]
+        # A branch that tracks another name on its own remote starts tracking the one it is pushed to.
+        merge = _try(root, "config", "--get", f"branch.{branch}.merge")
+        track = (into == branch and merge != target[1]
+                 and target[0] == _try(root, "config", "--get", f"branch.{branch}.remote"))
+        return branch, remote_name(target[0], remotes), into, track
     return branch, remote_name("origin" if "origin" in remotes else remotes[0], remotes), branch, True
 
 
-def push(root: Path, upstream: Any = None, expect: Any = None) -> str:
-    """Push the current branch to the one remote branch push_plan() names, as one explicit refspec after `--`: a
-    remote or branch name can never be read as an option, and push.default or a remote's push refspecs cannot
-    widen it. *expect* ("remote/branch", as the confirmation showed it) must still be the target, or nothing is
-    pushed and the person confirms again."""
-    branch, remote, into, track = push_plan(root, upstream)
+def check_branch(expected: Any, current: str) -> None:
+    if expected is not None:
+        require(expected == current, "The current branch changed. Review the branch and try again.", 409)
+
+
+def checked_push_plan(root: Path, upstream: Any, expect: Any, branch: Any = None) -> tuple[str, str, str, bool]:
+    current, remote, into, track = push_plan(root, upstream)
+    check_branch(branch, current)
     if expect is not None:
         require(isinstance(expect, str) and expect == f"{remote}/{into}",
                 f"The push target changed to {remote}/{into} after you confirmed. Nothing was pushed; "
                 "check the branch and remote, then push again.", 409)
     require(_valid_branch(root, into), "Invalid remote branch name.")
+    return current, remote, into, track
+
+
+def push(root: Path, upstream: Any = None, expect: Any = None, *, expected_branch: Any = None) -> str:
+    """Push the current branch to the one remote branch push_plan() names, as one explicit refspec after `--`: a
+    remote or branch name can never be read as an option, and push.default or a remote's push refspecs cannot
+    widen it. *expect* ("remote/branch", as the confirmation showed it) must still be the target, or nothing is
+    pushed and the person confirms again."""
+    branch, remote, into, track = checked_push_plan(root, upstream, expect, expected_branch)
     # The repository's config does not choose the program run on the other side of a local or SSH remote (a
     # command-line --receive-pack wins over remote.<name>.receivepack; a -c one would not), nor an ext:: transport.
     return run(root, [*workbench.GIT, "-c", "protocol.ext.allow=never", "push", "--receive-pack=git-receive-pack",
@@ -206,14 +228,16 @@ def push(root: Path, upstream: Any = None, expect: Any = None) -> str:
                       f"refs/heads/{branch}:refs/heads/{into}"], timeout=120)
 
 
-def create_pr(root: Path, title: str = "", body: str = "", expect: Any = None) -> dict[str, Any]:
+def create_pr(root: Path, title: str = "", body: str = "", expect: Any = None, *,
+              expected_branch: Any = None) -> dict[str, Any]:
     """A pull request of the current branch into the default one: with the GitHub CLI when there is one, else the
     compare page in the browser, where the person writes it."""
     s = summary(root, pr=False)
+    check_branch(expected_branch, s["branch"])
     require(s["branch"] and s["branch"] != s["default"],
             f"Create a branch for this work first: pull requests go into {s['default'] or 'the default branch'}.")
     if not s["upstream"] or s["ahead"]:
-        push(root, expect=expect)
+        push(root, expect=expect, expected_branch=s["branch"])
     forget_pull_request(root, s["branch"])
     if s["gh"]:
         args = ["gh", "pr", "create", "--head", s["branch"]]

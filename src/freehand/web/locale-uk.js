@@ -1,4 +1,14 @@
 export default {
+  "This connection does not support side questions.": "Це підключення не підтримує побічних запитань.",
+  "Stopped after 2 minutes. The answer may be incomplete.": "Зупинено через 2 хвилини. Відповідь може бути неповною.",
+  "The answer was cut off before it finished.": "Відповідь обірвалася до завершення.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "Замість відповіді модель спробувала скористатися інструментом. Спробуйте перефразувати запитання.",
+  "No answer was returned.": "Відповідь не отримано.",
+  "Side question": "Побіжне запитання",
+  "Side questions take text only.": "Побіжне запитання може містити лише текст.",
+  "ask about the current context (separate request, tools disabled)":
+    "запитати про поточний контекст (окремий запит, інструменти вимкнено)",
   "$1 d": "$1 дн.",
   "$1 turns · $2–$3 of $4": "Ходів: $1 · $2–$3 з $4",
   "Turn $1: $2": "Хід $1: $2",
@@ -63,6 +73,7 @@ export default {
   "$1 must be a JSON object.": "$1 має бути об’єктом JSON.",
   "$1 of $2": "$1 з $2",
   "$1 of interface data · $2 terminals": "Дані інтерфейсу: $1 · терміналів: $2",
+  "$1 questions": "Запитань: $1",
   "$1 questions for you": "Запитань до вас: $1",
   "$1 removed": "$1 прибрано",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -86,6 +97,7 @@ export default {
   "(next turn)": "(наступний хід)",
   "(no title)": "(без назви)",
   "/ commands · @ files · ! your own shell": "/ команди · @ файли · ! власна командна оболонка",
+  "1 question": "1 запитання",
   "1 question for you": "До вас 1 запитання",
   "7 days": "7 днів",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -155,7 +167,9 @@ export default {
   "Add “$1”": "Додати «$1»",
   "Added": "Додано",
   "Additional folder added": "Додаткову папку додано",
+  "Additional folder added; file access is off": "Додано додаткову папку без доступу до файлів",
   "Additional folder removed": "Додаткову папку прибрано",
+  "Additional folder removed and file access revoked": "Додаткову папку видалено, доступ до файлів відкликано",
   "Additional folders": "Додаткові папки",
   "Additional folders…": "Додаткові папки…",
   "Address": "Адреса",
@@ -230,6 +244,27 @@ export default {
       + "authentication for a local server."]:
     "В автоматичному режимі для власної кінцевої точки OpenAI перевага надається ChatGPT. Для "
       + "сумісних сервісів використовуйте ключ API, а для локального сервера можна вимкнути автентифікацію.",
+  "Notify only": "Лише сповіщати",
+  "Install on quit": "Установити під час виходу",
+  "Check for updates without downloading them.": "Перевіряти оновлення без завантаження.",
+  "Freehand $1 downloaded": "Freehand $1 завантажено",
+  "Freehand $1 is available": "Доступна версія Freehand $1",
+  "Install and restart": "Установити й перезапустити",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "Автооновлення ввімкнено. Freehand може зберегти вашу роботу й перезапуститися навіть у фоновому режимі.",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "Перезапуск після збереження роботи. В активному вікні є 30 секунд, щоб відкласти його.",
+  "Only check when I ask.": "Перевіряти лише за запитом.",
+  "Freehand $1 will restart in $2 s": "Перезапуск для встановлення Freehand $1 через $2 с",
+  "Later": "Пізніше",
+  "Waiting for work to finish. Freehand will retry automatically.":
+    "Freehand повторить спробу після завершення роботи.",
+  "Close integrated terminals to update without interrupting them.":
+    "Закрийте вбудовані термінали, щоб не перервати їх оновленням.",
+  "Finish editing or save your drafts before restarting.":
+    "Завершіть редагування або збережіть чернетки перед перезапуском.",
+  "Postponed for 6 hours. You can update now.": "Відкладено на 6 годин. Можна оновити зараз.",
+  "Could not install the update. Try again later.": "Не вдалося встановити оновлення. Спробуйте пізніше.",
   "Automatic updates": "Автоматичні оновлення",
   "Available": "Доступно",
   "Available models": "Доступні моделі",
@@ -302,6 +337,8 @@ export default {
   "Close terminal…": "Закрити термінал…",
   "Close the sidebar": "Закрити бічну панель",
   "Close this terminal": "Закрити цей термінал",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Після закриття вікна Freehand згортається в трей. Вихід також зупиняє локальну службу.",
   "Codex CLI was not installed.": "Codex CLI не встановлено.",
   "Collapse queued message": "Згорнути повідомлення в черзі",
   "Comfortable": "Вільно",
@@ -376,6 +413,8 @@ export default {
   "Copy diagnostics": "Копіювати діагностичні дані",
   "Copy image": "Копіювати зображення",
   "Copy its path": "Копіювати шлях",
+  "Link copied": "Посилання скопійовано",
+  "Copy link address": "Копіювати адресу посилання",
   "Copy path": "Копіювати шлях",
   "Copy reply": "Копіювати відповідь",
   "Copy saved": "Копію збережено",
@@ -557,6 +596,9 @@ export default {
   "Feedback added to draft": "Відгук додано до чернетки",
   "Fetch": "Отримати зміни (fetch)",
   "Fewer providers": "Менше постачальників",
+  "File access allowed across this project": "Доступ до файлів дозволено для всього проєкту",
+  "File access allowed for this conversation": "Доступ до файлів дозволено для цієї розмови",
+  "File access revoked": "Доступ до файлів відкликано",
   "File path copied": "Шлях до файлу скопійовано",
   "File preview": "Перегляд файлу",
   "File preview unavailable. Your selection has not changed.":
@@ -889,6 +931,10 @@ export default {
   "Nothing to go back to yet": "Поки немає до чого повернутися",
   "Nothing to revert": "Немає змін для скасування",
   "Nothing used on this plan in this period.": "За цей період на цьому тарифному плані нічого не використано.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]:
+    "Коміт не створено: є нерозв’язані конфлікти в $1. Розв’яжіть їх, додайте файли до індексу на панелі "
+      + "Git і створіть коміт знову.",
   "Notifications": "Сповіщення",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
@@ -911,8 +957,6 @@ export default {
   "Ollama (local)": "Ollama (локально)",
   "On": "Увімкнено",
   "On $1": "На гілці $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Один цикл, один інструмент bash і журнал розмови, який модель редагує сама.",
   "Only archived sessions": "Лише архівовані сеанси",
   "Only chosen": "Лише вибрані",
   "Only the $1 turned on below. The service is not asked.":
@@ -982,6 +1026,8 @@ export default {
   "Pinned": "Закріплені",
   "Pinned to the top": "Закріплено вгорі",
   "Pinned to the top of the list": "Закріплено вгорі списку",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP не шифрується: інші люди в мережі можуть прочитати ваш ключ API і повідомлення.",
   "Plan limits": "Ліміти тарифного плану",
   "Pop stash": "Застосувати зміни й прибрати зі сховку",
   "Press keys…": "Натисніть клавіші…",
@@ -1030,6 +1076,7 @@ export default {
   "Quick switcher": "Швидкий перехід",
   "Quick switcher results": "Результати в меню швидкого перемикання",
   "Quiet": "Тихий режим",
+  "Quit Freehand completely": "Повністю вийти з Freehand",
   "Ran $1 command": "Виконано команд: $1",
   "Ran $1 commands": "Виконано команд: $1",
   "Read only · $1": "Лише для читання · $1",
@@ -1129,6 +1176,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "Переглянуті елементи зникають із цього списку, але залишаються в розділі «Усі».",
   "Rewind": "Повернутися назад",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Повернуто назад, але збережений контекст не знайдено, тому модель може пам’ятати частину "
+      + "того, що було після цього повідомлення.",
   "Rewound": "Повернуто до попереднього стану",
   "Room between lines of lists and messages": "Міжрядковий інтервал у списках і повідомленнях",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1330,6 +1380,8 @@ export default {
   "The conversation starts in a new folder on branch $1, from $2":
     "Розмова почнеться в новій папці на гілці $1, створеній від $2",
   "The conversation will go back to before this message.": "Розмова повернеться до стану перед цим повідомленням.",
+  "The current branch changed. Review the branch and try again.":
+    "Поточна гілка змінилася. Перевірте гілку й спробуйте ще раз.",
   "The diff is long; only its beginning is shown.": "Обсяг змін великий, тому показано лише початок порівняння.",
   "The editor that Open in editor uses": "Редактор для команди «Відкрити в редакторі»",
   "The file checkpoint is still being saved. Only the conversation will be undone.":
@@ -1378,6 +1430,7 @@ export default {
     "Тема, шрифт та інтервали. Тема діє в усіх вікнах.",
   "There is no session yet": "Сеансів іще немає",
   "Thinking": "Міркування",
+  "Thinking (status)": "Думає",
   "This browser cannot show notifications.": "Цей браузер не може показувати сповіщення.",
   "This connection lists no models.": "Для цього підключення немає моделей у списку.",
   "This conversation and new ones": "Ця розмова й нові розмови",
@@ -1445,6 +1498,8 @@ export default {
     "Інструменти із серверів MCP. Модель отримує до них доступ із bash за допомогою freehand mcp.",
   "Trash": "Кошик",
   "Trash is empty.": "Кошик порожній.",
+  "Retry compaction and continue": "Повторити стиснення й продовжити",
+  "Your messages are saved. Retrying may incur charges.": "Повідомлення збережено. Повторна спроба може бути платною.",
   "Try again": "Спробувати знову",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Увімкніть моделі, які потрібно відображати у списку. Доти у списку вибору будуть усі моделі, "
@@ -1484,6 +1539,8 @@ export default {
     "Використовуйте для ключа змінну з назвою у верхньому регістрі, наприклад CUSTOM_API_KEY.",
   "Use folder name": "Використати назву папки",
   "Use for new conversations": "Використовувати для нових розмов",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "Використовуйте HTTPS для вузла поза вашою мережею: через HTTP ключ API було б надіслано без шифрування.",
   "Use worktree": "Використовувати робоче дерево",
   "Use your ChatGPT plan": "Використати підписку ChatGPT",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
@@ -1555,6 +1612,7 @@ export default {
   "Wrap diff lines": "Переносити рядки в поданні відмінностей",
   "Wrap long lines": "Переносити довгі рядки",
   "Write a skill": "Написати навичку",
+  "Writing": "Пише",
   "Writing a reply": "Підготовка відповіді",
   "Yes, I trust this folder": "Так, я довіряю цій папці",
   "Yesterday": "Учора",
@@ -1572,6 +1630,10 @@ export default {
   "Your model. Your files. Room to get things done.": "Ваша модель. Ваші файли. Простір для роботи.",
   "Your resource's name, as it appears in its endpoint address.":
     "Назва вашого ресурсу в тому вигляді, як її зазначено в адресі кінцевої точки.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "Ваша оболонка запускалася надто довго, тому Freehand не зміг прочитати задані в ній ключі API. "
+      + "Збережіть ключ у налаштуваннях або приберіть повільні команди з файлів запуску оболонки.",
   "Your skills": "Ваші навички",
   "Zoom in": "Збільшити масштаб",
   "Zoom level": "Масштаб",
@@ -1692,7 +1754,11 @@ export default {
   "Not a text file": "Це не текстовий файл",
   "Could not read this file": "Не вдалося прочитати цей файл",
   "This image could not be read back": "Не вдалося повторно прочитати це зображення",
-  "take back": "відкликати",
+  "Up next": "Далі",
+  "Show less": "Згорнути",
+  "Collapse": "Згорнути",
+  "Take back": "Відкликати",
+  "$1 more": "Ще $1",
   "Back to the question, before the model reads it": "Повернутися до запитання, поки модель його не прочитала",
   "Back into the input, before the model reads it": "Повернути в поле введення, поки модель не прочитала",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -1857,6 +1923,17 @@ export default {
   "Remove worktree?": "Видалити робоче дерево?",
   "Remove skill?": "Видалити навичку?",
   "restored": "Відновлено",
+  "Ask a side question": "Поставити побічне запитання",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Запитайте про цю розмову, не перериваючи її. Модель відповідає на основі того, що вже бачила.",
+  "Temporary: not saved, and cleared when the page reloads":
+    "Тимчасово: не зберігається і зникає після перезавантаження сторінки",
+  "ask a side question without interrupting the model": "поставити побічне запитання, не перериваючи модель",
+  "Add files and more": "Додати файли та інше",
+  "Send now": "Надіслати зараз",
+  "Stop the current step and send the waiting messages now":
+    "Зупинити поточний крок і негайно надіслати повідомлення, що очікують",
+  "The model has read it already.": "Модель уже прочитала це повідомлення.",
   "Linked": "Пов’язана",
   "A linked skill is read-only here. Edit it where it lives.":
     "Пов’язана навичка тут доступна лише для читання. Редагуйте її у вихідному місці.",

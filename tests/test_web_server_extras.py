@@ -210,7 +210,7 @@ def test_sidebar_skips_unrelated_histories_and_reuses_unchanged_summaries(tmp_pa
     assert len(hub.search("words")) == 2
     assert hub.projects(None)[0]["count"] == 1
     assert not reads
-    # Usage and Activity still have to show the batch run and full metadata.
+    # Usage still needs the batch run and full metadata.
     assert {s["id"] for s in hub.listed_sessions() if "meta" in s} == {batch.name, other.name, loose.name}
     reads.clear()
 

@@ -1,4 +1,13 @@
 export default {
+  "This connection does not support side questions.": "이 연결에서는 곁가지 질문을 지원하지 않습니다.",
+  "Stopped after 2 minutes. The answer may be incomplete.": "2분이 지나 중지했습니다. 답변이 불완전할 수 있습니다.",
+  "The answer was cut off before it finished.": "답변이 끝나기 전에 잘렸습니다.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "모델이 답변하지 않고 도구를 사용하려고 했습니다. 질문을 바꿔 다시 시도하세요.",
+  "No answer was returned.": "답변이 반환되지 않았습니다.",
+  "Side question": "별도 질문",
+  "Side questions take text only.": "별도 질문에는 텍스트만 입력할 수 있습니다.",
+  "ask about the current context (separate request, tools disabled)": "현재 맥락에 관해 질문하기(별도 요청, 도구 비활성화)",
   "$1 d": "$1일",
   "$1 turns · $2–$3 of $4": "$1턴 · 전체 $4턴 중 $2–$3",
   "Turn $1: $2": "$1번째 턴: $2",
@@ -61,6 +70,7 @@ export default {
   "$1 must be a JSON object.": "$1은(는) JSON 객체여야 합니다.",
   "$1 of $2": "$2 중 $1",
   "$1 of interface data · $2 terminals": "인터페이스 데이터 $1 · 터미널 $2개",
+  "$1 questions": "질문 $1개",
   "$1 questions for you": "사용자에게 보낸 질문 $1개",
   "$1 removed": "$1 제거됨",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -83,6 +93,7 @@ export default {
   "(next turn)": "(다음 턴)",
   "(no title)": "(제목 없음)",
   "/ commands · @ files · ! your own shell": "/ 명령어 · @ 파일 · ! 내 셸",
+  "1 question": "질문 1개",
   "1 question for you": "답변이 필요한 질문 1개",
   "7 days": "7일",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -143,7 +154,9 @@ export default {
   "Add “$1”": "“$1” 추가",
   "Added": "추가됨",
   "Additional folder added": "추가 폴더 등록됨",
+  "Additional folder added; file access is off": "추가 폴더를 등록했습니다. 파일 접근은 허용되지 않았습니다",
   "Additional folder removed": "추가 폴더 제거됨",
+  "Additional folder removed and file access revoked": "추가 폴더를 제거하고 파일 접근 권한을 취소했습니다",
   "Additional folders": "추가 폴더",
   "Additional folders…": "추가 폴더…",
   "Address": "주소",
@@ -210,6 +223,24 @@ export default {
   ["Automatic prefers ChatGPT on OpenAI's own endpoint. Use API key for compatible services, or no "
       + "authentication for a local server."]:
     "자동 모드에서는 OpenAI 공식 엔드포인트에 ChatGPT 인증을 우선 사용합니다. 호환 서비스에는 API 키를 사용하고, 로컬 서버에는 인증 없음을 선택하세요.",
+  "Notify only": "알림만",
+  "Install on quit": "종료 시 설치",
+  "Check for updates without downloading them.": "업데이트를 다운로드하지 않고 확인만 합니다.",
+  "Freehand $1 downloaded": "Freehand $1 다운로드 완료",
+  "Freehand $1 is available": "Freehand $1 사용 가능",
+  "Install and restart": "설치 후 다시 시작",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "자동 업데이트가 켜져 있습니다. Freehand는 백그라운드에서도 작업을 저장하고 다시 시작할 수 있습니다.",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "작업을 저장하고 다시 시작합니다. 창이 앞에 있을 때는 30초 안에 연기할 수 있습니다.",
+  "Only check when I ask.": "요청할 때만 확인합니다.",
+  "Freehand $1 will restart in $2 s": "$2초 후 다시 시작하여 Freehand $1 설치",
+  "Later": "나중에",
+  "Waiting for work to finish. Freehand will retry automatically.": "작업이 끝나면 Freehand가 자동으로 다시 시도합니다.",
+  "Close integrated terminals to update without interrupting them.": "업데이트로 중단되지 않도록 통합 터미널을 닫으세요.",
+  "Finish editing or save your drafts before restarting.": "편집을 마치거나 초안을 저장한 다음 다시 시작하세요.",
+  "Postponed for 6 hours. You can update now.": "6시간 연기했습니다. 지금 업데이트할 수도 있습니다.",
+  "Could not install the update. Try again later.": "업데이트를 설치하지 못했습니다. 나중에 다시 시도하세요.",
   "Automatic updates": "자동 업데이트",
   "Available": "사용 가능",
   "Available models": "사용 가능한 모델",
@@ -276,6 +307,8 @@ export default {
   "Close terminal…": "터미널 닫기…",
   "Close the sidebar": "사이드바 닫기",
   "Close this terminal": "이 터미널 닫기",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "창을 닫으면 Freehand가 트레이로 숨겨집니다. 완전히 종료하면 로컬 서비스도 중지됩니다.",
   "Codex CLI was not installed.": "Codex CLI가 설치되지 않았습니다.",
   "Collapse queued message": "대기 중인 메시지 접기",
   "Comfortable": "여유롭게",
@@ -347,6 +380,8 @@ export default {
   "Copy diagnostics": "진단 정보 복사",
   "Copy image": "이미지 복사",
   "Copy its path": "경로 복사",
+  "Link copied": "링크 복사됨",
+  "Copy link address": "링크 주소 복사",
   "Copy path": "경로 복사",
   "Copy reply": "답변 복사",
   "Copy saved": "사본 저장됨",
@@ -498,6 +533,9 @@ export default {
   "Feedback added to draft": "초안에 피드백 추가됨",
   "Fetch": "페치",
   "Fewer providers": "제공업체 간략히 보기",
+  "File access allowed across this project": "이 프로젝트 전체에서 파일 접근을 허용했습니다",
+  "File access allowed for this conversation": "이 대화에서 파일 접근을 허용했습니다",
+  "File access revoked": "파일 접근 권한을 취소했습니다",
   "File path copied": "파일 경로 복사됨",
   "File preview": "파일 미리 보기",
   "File preview unavailable. Your selection has not changed.": "파일을 미리 볼 수 없습니다. 선택 항목은 변경되지 않았습니다.",
@@ -803,6 +841,8 @@ export default {
   "Nothing to go back to yet": "아직 돌아갈 이전 상태 없음",
   "Nothing to revert": "되돌릴 변경 사항 없음",
   "Nothing used on this plan in this period.": "이 기간에 이 요금제로 사용한 내역이 없습니다.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]: "커밋된 내용이 없습니다. $1에 해결되지 않은 충돌이 있습니다. 충돌을 해결하고 Git 패널에서 파일을 스테이징한 다음 다시 커밋하세요.",
   "Notifications": "알림",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
@@ -822,7 +862,6 @@ export default {
   "Ollama (local)": "Ollama(로컬)",
   "On": "켜기",
   "On $1": "$1에서 작업",
-  "One loop, one bash tool, and a transcript the model edits itself.": "루프 하나, bash 도구 하나, 그리고 모델이 직접 편집하는 대화 기록.",
   "Only archived sessions": "보관된 세션만",
   "Only chosen": "선택한 항목만",
   "Only the $1 turned on below. The service is not asked.": "아래에서 활성화한 모델 $1개만 표시합니다. 서비스에 모델 목록을 요청하지 않습니다.",
@@ -887,6 +926,8 @@ export default {
   "Pinned": "고정됨",
   "Pinned to the top": "맨 위에 고정됨",
   "Pinned to the top of the list": "목록 맨 위에 고정됨",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP 연결은 암호화되지 않습니다. 네트워크의 다른 사람이 API 키와 메시지를 읽을 수 있습니다.",
   "Plan limits": "요금제 한도",
   "Pop stash": "스태시 적용 후 삭제",
   "Press keys…": "키를 누르세요…",
@@ -934,6 +975,7 @@ export default {
   "Quick switcher": "빠른 전환",
   "Quick switcher results": "빠른 전환 검색 결과",
   "Quiet": "조용히",
+  "Quit Freehand completely": "Freehand 완전히 종료",
   "Ran $1 command": "명령 $1개 실행함",
   "Ran $1 commands": "명령어 $1개 실행함",
   "Read only · $1": "읽기 전용 · $1",
@@ -1020,6 +1062,8 @@ export default {
   "Review feedback": "리뷰 피드백",
   "Reviewed ones leave this list; All still has them.": "검토한 항목은 이 목록에서 사라지지만 ‘전체’에서는 계속 볼 수 있습니다.",
   "Rewind": "되감기",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "되감았지만 저장된 컨텍스트를 찾지 못해, 모델이 이 메시지 이후의 내용을 일부 기억하고 있을 수 있습니다.",
   "Rewound": "되감기 완료",
   "Room between lines of lists and messages": "목록과 메시지의 줄 간격",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1206,6 +1250,7 @@ export default {
     "현재 체크아웃한 파일에 영향을 주지 않고 다른 대화와 동시에 작업할 수 있도록 $1에서 새 브랜치를 만들고 이 대화에 전용 폴더를 할당합니다. 브랜치 이름을 입력하세요:",
   "The conversation starts in a new folder on branch $1, from $2": "$2에서 분기한 $1 브랜치의 새 폴더에서 대화를 시작합니다",
   "The conversation will go back to before this message.": "대화가 이 메시지 이전으로 돌아갑니다.",
+  "The current branch changed. Review the branch and try again.": "현재 브랜치가 변경되었습니다. 브랜치를 확인한 후 다시 시도하세요.",
   "The diff is long; only its beginning is shown.": "변경 사항이 길어 앞부분만 표시됩니다.",
   "The editor that Open in editor uses": "‘편집기에서 열기’에 사용할 편집기",
   "The file checkpoint is still being saved. Only the conversation will be undone.":
@@ -1245,6 +1290,7 @@ export default {
   "Theme, type and spacing. The theme follows you to every window.": "테마, 글꼴, 간격을 설정합니다. 테마는 모든 창에 적용됩니다.",
   "There is no session yet": "아직 세션이 없습니다",
   "Thinking": "생각 중",
+  "Thinking (status)": "생각 중",
   "This browser cannot show notifications.": "이 브라우저에서는 알림을 표시할 수 없습니다.",
   "This connection lists no models.": "이 연결의 모델 목록이 비어 있습니다.",
   "This conversation and new ones": "이 대화 및 새 대화",
@@ -1300,6 +1346,8 @@ export default {
     "MCP 서버에서 제공하는 도구입니다. 모델은 bash에서 freehand mcp로 이 도구에 접근합니다.",
   "Trash": "휴지통",
   "Trash is empty.": "휴지통이 비어 있습니다.",
+  "Retry compaction and continue": "압축 재시도 후 계속",
+  "Your messages are saved. Retrying may incur charges.": "메시지가 저장되었습니다. 재시도 시 비용이 발생할 수 있습니다.",
   "Try again": "다시 시도",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "목록에 표시할 모델을 켜세요. 모델을 켜기 전까지는 선택 목록에 서비스가 제공하는 모든 모델이 표시됩니다.",
@@ -1335,6 +1383,8 @@ export default {
   "Use an uppercase key variable, such as CUSTOM_API_KEY.": "CUSTOM_API_KEY와 같이 대문자로 된 키 변수를 사용하세요.",
   "Use folder name": "폴더 이름 사용",
   "Use for new conversations": "새 대화에 사용",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "내 네트워크 밖의 호스트에는 HTTPS를 사용하세요. HTTP를 사용하면 API 키가 암호화되지 않은 채 전송됩니다.",
   "Use worktree": "워크트리 사용",
   "Use your ChatGPT plan": "ChatGPT 요금제 사용",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
@@ -1403,6 +1453,7 @@ export default {
   "Wrap diff lines": "diff 자동 줄 바꿈",
   "Wrap long lines": "긴 줄 자동 줄 바꿈",
   "Write a skill": "스킬 작성",
+  "Writing": "답변 작성 중",
   "Writing a reply": "답변 작성 중",
   "Yes, I trust this folder": "예, 이 폴더를 신뢰합니다",
   "Yesterday": "어제",
@@ -1418,6 +1469,9 @@ export default {
     "직접 설정한 한도는 유지됩니다. 아래에서 모델별 한도도 설정할 수 있습니다.",
   "Your model. Your files. Room to get things done.": "내 모델과 내 파일로 마음껏 작업하세요.",
   "Your resource's name, as it appears in its endpoint address.": "엔드포인트 주소에 표시되는 리소스 이름입니다.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "셸 시작이 너무 오래 걸려 Freehand가 셸에 설정된 API 키를 읽지 못했습니다. 설정에서 키를 저장하거나 셸 시작 파일에서 느린 명령을 제거하세요.",
   "Your skills": "내 스킬",
   "Zoom in": "확대",
   "Zoom level": "확대/축소 비율",
@@ -1530,7 +1584,11 @@ export default {
   "Not a text file": "텍스트 파일이 아님",
   "Could not read this file": "이 파일을 읽을 수 없음",
   "This image could not be read back": "이 이미지를 다시 읽을 수 없음",
-  "take back": "회수",
+  "Up next": "다음",
+  "Show less": "간략히 보기",
+  "Collapse": "접기",
+  "Take back": "회수",
+  "$1 more": "외 $1개",
   "Back to the question, before the model reads it": "모델이 읽기 전에 질문으로 돌아가기",
   "Back into the input, before the model reads it": "모델이 읽기 전에 입력란으로 되돌리기",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -1676,6 +1734,15 @@ export default {
   "Remove worktree?": "작업 트리를 삭제할까요?",
   "Remove skill?": "스킬을 삭제할까요?",
   "restored": "복원됨",
+  "Ask a side question": "곁가지 질문하기",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "대화를 중단하지 않고 이 대화에 대해 질문하세요. 모델은 이미 본 내용을 바탕으로 답합니다.",
+  "Temporary: not saved, and cleared when the page reloads": "임시 대화: 저장되지 않으며 페이지를 새로고침하면 지워집니다",
+  "ask a side question without interrupting the model": "모델을 중단하지 않고 곁가지 질문하기",
+  "Add files and more": "파일 및 기타 추가",
+  "Send now": "지금 보내기",
+  "Stop the current step and send the waiting messages now": "현재 단계를 중지하고 대기 중인 메시지를 지금 보내기",
+  "The model has read it already.": "모델이 이미 메시지를 읽었습니다.",
   "Linked": "연결됨",
   "A linked skill is read-only here. Edit it where it lives.": "연결된 스킬은 여기에서 읽기 전용입니다. 원래 위치에서 수정하세요.",
 };

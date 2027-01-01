@@ -80,7 +80,9 @@
   min-width: 100%; }
 .data-table td, .data-table th { padding: 6px 10px; border: 1px solid var(--hair); text-align: left; max-width: 360px;
   overflow-wrap: anywhere; }
-.data-table th { position: sticky; top: 0; background: var(--side); font-weight: 600; }
+.data-table th { background: var(--side); font-weight: 600; }
+/* Every row is positioned, so later rows would paint over the pinned header without a z-index. */
+.data-table tr:first-child { position: sticky; top: 0; z-index: 1; }
 .wb-card { border: 1px solid var(--hair); border-radius: var(--radius-m); padding: 12px; display: flex;
   flex-direction: column; gap: 8px; }
 .workbench progress { width: 100%; accent-color: var(--ink); }
@@ -100,7 +102,7 @@
   padding: 8px 12px; border-radius: var(--radius-m); font-size: var(--text-s); margin-bottom: 8px; text-align: left; }
 .draft-storage-status[hidden] { display: none; }
 :root { --user-font-size: var(--text-l); }
-#input, #log .say, #log .user { font-size: var(--user-font-size); }
+#input, #log .say, #log .you { font-size: var(--user-font-size); }
 :root[data-font="mono"] #input, :root[data-font="mono"] #log .say { font-family: ui-monospace, monospace; }
 :root[data-font="serif"] #input, :root[data-font="serif"] #log .say { font-family: Georgia, "Songti SC", serif; }
 :root[data-density="compact"] #sessions .row { padding-top: 3px; padding-bottom: 3px; }
@@ -139,6 +141,7 @@
 .workbench .act-tabs { padding: 3px; border-radius: var(--radius-full); background: var(--fill); }
 .workbench .act-tabs .btn { height: 26px; padding: 0 12px; border-radius: var(--radius-full); font-size: var(--text-s);
   }
+.act-bar .wb-tabs.act-tabs { flex-wrap: wrap; }
 .act-tabs .count { margin-left: 6px; min-width: 16px; padding: 0 5px; border-radius: var(--radius-full);
   font-size: var(--text-xs); line-height: 16px; text-align: center; color: var(--muted); background: var(--fill-strong);
   font-variant-numeric: tabular-nums; }
@@ -160,6 +163,11 @@
    flowing, finished while you were elsewhere green, failed red */
 .act-dot { grid-area: dot; justify-self: center; width: 9px; height: 9px; margin-top: 5px; border-radius: 50%;
   background: var(--hair); }
+.act-card[data-kind="answers"] { grid-template-areas: "dot main side"; align-items: center; }
+.act-dot.answers { width: 16px; height: 16px; align-self: start; margin-top: 2px;
+  color: var(--muted); background: none; }
+.act-card[data-kind="answers"] .act-now { display: none; }
+.act-side .i { width: 14px; height: 14px; margin-left: 12px; color: var(--faint); }
 .act-dot.working { background: linear-gradient(135deg, #ffc42e, #ff8a2a, #ff4a4a, #ff4d8d, #d43dd0, #7a4dff, #3a78ff,
   #22c3f3); background-size: 200% 200%; animation: flow 2.6s ease-in-out infinite alternate; }
 .act-dot.unread { background: var(--ok); }
@@ -171,12 +179,7 @@
   white-space: nowrap; }
 .act-now { font-size: var(--text-s); color: var(--soft); min-width: 0; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; margin-top: 3px; }
-/* what it runs, as words in the line, not a box */
-.act-now.cmd { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .act-now .shimmer { color: var(--soft); }
-.act-now.cmd .i { width: 13px; height: 13px; flex: none; color: var(--faint); }
-.act-now.cmd code { font-size: var(--text-s); background: none; padding: 0; color: var(--soft); overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; }
 .act-now.bad { color: var(--red); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2;
   -webkit-box-orient: vertical; }
 .act-side { grid-area: side; display: flex; align-items: center; font-size: var(--text-s); color: var(--muted);

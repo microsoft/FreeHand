@@ -61,12 +61,16 @@ stays under that line with how it ended and the end of its output; Ctrl-O shows 
 While the model works, a line above the input names the command that is running and for how long. Below sit the
 input and a footer with the model, context use and cost.
 
+A web link in a reply is shown as its words and its address. Click either to open it in your browser; over ssh or
+without a desktop the address is copied instead. With `/mouse` off, clicks belong to the terminal.
+
 | Key | What it does |
 |---|---|
 | Enter | send; while the model works, the message is delivered at its next step |
+| Ctrl-X Ctrl-S | while the model works, stop the turn and send waiting messages and the current draft now |
 | ↑, ↓ | go through what you sent; past the newest, back to what you were typing |
 | ↑ on an empty input, while the model works | take back the last queued message before the model reads it; an answer goes back to its question |
-| F2 | answer a pending question without losing your draft; ↑/↓ choose or type, ←/→ or Tab change question, Enter next or send, F3 skips, Esc returns |
+| F2 | leave a question for your draft, and come back to it. A question opens by itself, your draft kept: Enter or its number takes a choice, ↑/↓ move, the last row is the one to type on, ←/→ or Tab change question, Esc declines them all. A click on a choice answers. [`keys.answer`](config.md#interface) changes the key |
 | Ctrl-R | search what you sent (also while the model works); the pick goes in the input |
 | Ctrl-F | find words in the conversation: Enter or `n` older, `N` newer, Esc closes |
 | Alt-↑, Alt-↓ (Ctrl-↑, Ctrl-↓) | go to your previous or next message in the conversation |
@@ -78,7 +82,7 @@ input and a footer with the model, context use and cost.
 | Ctrl-Z | suspend to the shell; `fg` brings it back |
 | Esc, Ctrl-C | stop the turn (the model call and the running command); the model keeps what it had written |
 | Esc Esc | clear the input (↑ brings it back), or rewind to before one of your messages |
-| Ctrl-V | paste an image (or drag an image file in) |
+| Ctrl-V | paste an image (or drag an image file in); Cmd+V too where the terminal sends a paste without text, as VS Code does |
 | Ctrl-O | show the commands' output in full (a running one as it comes), and fold it again |
 | PgUp, PgDn | scroll the conversation |
 | Ctrl-D | quit; the conversation stays in the terminal's scrollback (while the model works, a second Ctrl-D) |
@@ -94,12 +98,16 @@ sharing.
 | `/theme auto` | follow terminal appearance where supported; run again to recheck the background |
 | `/resume` keys | Ctrl-A every folder's sessions, Ctrl-R rename, Ctrl-D delete (to `~/.freehand/trash`) |
 | `/init`, `/review` | ask the model to write an AGENTS.md for this repository, or to review the uncommitted changes |
+| `/retry-compact` | after a failed summary, retry compaction and continue the saved request (may incur charges) |
 | `/context` | open the model's editable transcript in `$EDITOR` |
 | `/skills` | the skills this folder's sessions are told about |
 | `/add-dir` | add a folder to this project's `@` file completion (optional path argument) |
-| `/remove-dir` | remove an additional folder from this project's `@` file completion (optional path argument) |
+| `/remove-dir` | remove a folder from `@` completion and revoke its file access (optional path argument) |
+| `/allow-dir` | allow file access to a folder for this project, or just this conversation without a project |
+| `/revoke-dir` | revoke file access without removing the folder from `@` completion (optional path argument) |
 | `/diff` | what the files changed since your last message (`/diff all`: the whole session; `/diff PATH` for one) |
 | `/undo` | restore the files to before one of your messages, one turn at a time |
+| `/btw` QUESTION | ask a separate question without steering or interrupting the current turn |
 | `/copy` | copy the model's last reply as Markdown; `/copy N` the Nth from the end, `/copy code` a code block |
 | `/fork` (or `/branch`) | go on in a copy of this session; it stays as it was (`--resume ID --fork` from the shell) |
 | `/vim` | vim keys in the input, or the usual ones again (`editor_mode` in config) |
@@ -112,6 +120,24 @@ sharing.
 | `/logout` | remove the ChatGPT sign-in or a saved key; asks which when there are several |
 | `/help`, `/quit` (or `/exit`) | commands by group and the keys; leave |
 
+Try `/btw Why use a lock here?` in the terminal or an open web conversation. The answer streams as Markdown, and
+neither question nor answer enters the conversation. In the terminal it takes the input's place while the main turn
+goes on above it: `c` copies the answer, and Esc closes it, or cancels it while it is being written. In the browser it
+opens in the side panel, where you can ask follow-up questions; each is sent with up to 20 earlier ones from the panel.
+Closing the panel keeps them, and reloading the page clears them. Supported connections: Responses, Chat Completions
+and Anthropic Messages.
+
+This sends a separate, potentially billable request to the selected model with the **current model context**,
+including instructions, tool results and images still in that context. Freehand keeps the same prompt prefix,
+tool definitions and available cache keys or breakpoints, turns tool selection off and never runs a tool. For Claude
+models, where turning it off discards the cached conversation, that happens in a second request, sent only if the
+model calls a tool instead of answering. Your `request_extra` fields, such
+as a gateway's routing and data-collection limits, are sent as usual, without those that add tools or replace the
+conversation. A cache hit is not guaranteed. A full context can exceed the provider's limit; the side request never
+compacts the main session.
+
+Side usage is separate from the session totals. An answer that is stopped or cut off keeps what arrived.
+
 Additional folders are saved in your local Freehand settings for the selected project. The `@` picker inserts
 absolute paths for their files. Other projects have their own lists; the working directory and file preview and
 undo boundaries stay the same. In web and desktop, the project picker's **Additional folders…** menu also manages
@@ -120,6 +146,10 @@ these folders.
 With `auto`, supported terminals notify Freehand when their appearance changes. Other terminals are detected at
 startup; run `/theme auto` again to request a fresh background reading. Explicit `light` and `dark` selections stay
 fixed. If the terminal does not answer a fresh query, the current palette stays in use.
+
+Colours are drawn exactly where the terminal says it draws them all (`COLORTERM=truecolor` or `24bit`), and as the
+nearest of 256 otherwise. `PROMPT_TOOLKIT_COLOR_DEPTH` (`DEPTH_24_BIT`, `DEPTH_8_BIT`) overrides that, and `NO_COLOR`
+turns colour off.
 
 A word after `/` that is no command is not sent to the model: Freehand says so and offers the closest one.
 
@@ -178,6 +208,10 @@ freehand mcp call files read_file '{"path": "todo.md"}'
 
 Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
 read from the environment at each call, so a token does not have to be in the file.
+
+A `--persistent` server is kept running between calls, one per repository (or per folder outside a repository), and is
+started there. If the server configuration sets `cwd`, that directory takes precedence. Relative paths are
+resolved from the calling folder; calls sharing the same resolved directory share the server.
 
 A server that asks for OAuth (it answers `401` with a `WWW-Authenticate: Bearer resource_metadata=...` header) needs no
 header and no setup. Add it by its URL; the first call that gets the `401` opens your browser to sign in, and from then
@@ -261,7 +295,9 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   dropping to insert an editable path instead. Your own commands (below) are listed after `/`. Enter while the
   model works sends the message to its next step, or, with a GPT-6 model at OpenAI, steers the response it is
   writing (below). Cmd/Ctrl-Enter queues a separate follow-up until the turn finishes; Shift-Enter adds a new line,
-  and Esc stops the model. A queued message can be taken back ("take back") until the model reads it;
+  and Esc stops the model. "Send now" beside a message waiting for the next step stops the current reply or command
+  and sends what waits for that step at once; what the command had already done is not undone.
+  A queued message can be taken back ("take back") until the model reads it;
   an answer to the model's questions goes back to its question, open again as you answered it;
   ones a stop left unsent come back into the input. ↑ and ↓ go through what you sent, as in the terminal. What you
   type stays in the input when you pick a model, switch sessions or reload, and anything that comes back to the
@@ -298,6 +334,11 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
 
 Keys: `⌘N` / `Ctrl+N` new session, `⌘K` search sessions, `⌘B` the sidebar, `⌘/` every key, `⌘,` settings, `F2`
 rename.
+
+If a full context stops a request because the summary failed, choose **Retry compaction and continue** (terminal:
+`/retry-compact`). This retries summarization in the same conversation without adding your message again. It can
+incur additional model usage. If the summary fails again, the original history stays intact and the turn stops.
+This option is not offered when there is no older history to summarize, such as a single oversized message.
 
 Not there: editing the transcript by hand (`/context` in the terminal opens it in your editor).
 
@@ -382,6 +423,12 @@ files larger than 10 MiB and rebuildable folders (`node_modules`, `.venv`, `venv
 A file that grows past the limit stops being captured. Undo does not truncate it to an earlier, smaller version.
 Keep your own backups for these files.
 
+**Putting overwritten files back.** If you choose **Revert anyway**, Freehand keeps a copy of the files it
+replaces. **Put them back** restores those saved versions, not just the lines you lost. In the terminal, the
+next `/undo` can offer the same recovery. If you edit an affected file after the rewind, restoring that copy
+can overwrite your newer work. To keep both versions, copy your current files elsewhere or commit your edits
+before restoring, then compare the versions. Saving in your editor alone is not a backup.
+
 A turn can capture up to 100 MiB of changed regular file contents across its start and end, before compression.
 The initial scan can count the whole folder, except unchanged files borrowed from a project's Git history.
 If the limit is exceeded or disk space is low, Freehand skips the file checkpoint rather than offering a partial
@@ -410,8 +457,11 @@ when the working directory is your home directory.
 
 ## Updates
 
-At the start of an interactive terminal session, at most once a day, Freehand asks PyPI in the background for the
-latest release. **New default `install.sh` installations on macOS and Linux update automatically.** Freehand installs
+Interactive terminals check PyPI in the background at startup and during long sessions. Terminals sharing a
+Freehand home make at most one request every 24 hours, even if several are open. A check never interrupts the
+current session to announce or install a new version. The standalone web interface does not check separately.
+
+**New default `install.sh` installations on macOS and Linux update automatically.** Freehand installs
 that release's matching GitHub tag in a separate directory, checks `freehand --version`, then switches the launcher
 for future sessions. Running sessions keep their version. An installation failure leaves the current launcher in
 place. An explicit `freehand update` still installs from GitHub `main`.
@@ -435,7 +485,7 @@ one manual upgrade to gain this behavior. Shared system packages, Git and local
 source installs stay manual. If an update is still available at the next start, the terminal shows:
 
 ```
-Freehand 0.2.1 is available: freehand update
+Freehand 0.2.2 is available: freehand update
 ```
 
 `"update_check": false` or `FREEHAND_NO_UPDATE_CHECK=1` disables checking, notices and automatic installation.
@@ -483,8 +533,14 @@ then goes with the command's output, as before. `"mid_turn_steering": false` in 
 In the terminal, browser and desktop app the model can call `request_user_input` with up to three questions.
 To disable this tool, turn off **Settings → General → Proactive questions** in the browser or desktop app,
 or set [`"request_user_input": false`](config.md#questions-from-the-model).
-By default the tool returns immediately so independent work can continue. Answer above the message input, or
-press F2 in the terminal. Choose an option or type your own answer; with several questions you can move between
+By default the tool returns immediately so independent work can continue. Answer above the message input. In
+the terminal the question opens as a card in place of the input as soon as it arrives, or once you pause if you
+are typing, and your draft stays as it is. Its choices are numbered and the first is highlighted: Enter, the
+number, or one click on a choice answers, and the last row is the one to type an answer of your own on. Several
+questions have a mark each in the card's frame (click one to go to it) and end on a page that lists your answers,
+where Enter sends them; one question is sent at once.
+Esc declines the request; F2 goes back to your draft and returns to the question.
+Choose an option or type your own answer; with several questions you can move between
 them and change an answer until you send. The reply goes to the model like a steering
 message, or starts a new turn if it has already finished. With `wait: true` the tool instead waits for your answer
 or an explicit skip. A regular message never counts as an answer. No option is selected on your behalf.

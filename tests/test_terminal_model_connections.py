@@ -326,3 +326,11 @@ def test_picker_standard_prices_keep_zero_separate_from_missing(isolated_home):
     assert prices == {"atlas": ["$2", "$0", "—", "$10"]}
     assert "read $0" in ui.price_hint(prices["atlas"])
     assert "write —" in ui.price_hint(prices["atlas"])
+
+
+def test_mythos_5_2_has_the_price_and_context_window_of_fable_5_2(isolated_home):
+    """Without a synced catalog: the Anthropic API serves claude-mythos-5-2, and the tables only knew Fable."""
+    assert (ui.standard_prices(["claude-mythos-5-2"])["claude-mythos-5-2"]
+            == ui.standard_prices(["claude-fable-5-2"])["claude-fable-5-2"] == ["$8", "$0.2", "$10", "$40"])
+    assert session.context_window("claude-mythos-5-2") == session.context_window("claude-fable-5-2") == 1000000
+

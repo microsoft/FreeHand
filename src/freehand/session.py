@@ -18,7 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator
 
-from freehand import modelmetadata, safepath
+from freehand import modelmetadata, rewinds, safepath
 from freehand.runtime import auth, imagefiles, osutil, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, Agent, base_model, supports_persistent
 
@@ -123,6 +123,7 @@ CONTEXT_WINDOWS = {"gpt-6.2-astra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.1-te
                    "gpt-5.6-sol": 272000, "gpt-5.6-terra": 272000, "gpt-5.6-luna": 272000,
                    # Anthropic documented model context windows, 2026-11
                    "claude-fable-5-2": 1000000, "claude-fable-5-1": 1000000, "claude-fable-5": 1000000,
+                   "claude-mythos-5-2": 1000000,
                    "claude-opus-5-5": 1000000,
                    "claude-opus-5": 1000000, "claude-opus-4-8": 1000000, "claude-opus-4-7": 1000000,
                    "claude-opus-4-6": 1000000, "claude-sonnet-4-6": 1000000, "claude-sonnet-5-5": 1000000,
@@ -161,7 +162,7 @@ def read_settings() -> dict[str, Any]:
     that nothing goes on as if the settings were the defaults (and nothing writes over what is in the file)."""
     path = settings_path()
     try:
-        text = path.read_text(encoding="utf-8")
+        text = osutil.read_text(path)
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeDecodeError) as exc:
@@ -219,19 +220,49 @@ def gateway() -> dict[str, Any] | None:
     return gw if isinstance(gw, dict) and gw.get("api_base") else None
 
 
+def validate_model_providers(rules: Any) -> None:
+    if not isinstance(rules, dict) or not all(
+        isinstance(pattern, str) and 0 < len(pattern) <= 1000 and pattern.strip() == pattern
+        and "*" not in pattern[:-1] and provider in (providers.RESPONSES, providers.CHAT, providers.ANTHROPIC)
+        for pattern, provider in rules.items()
+    ):
+        raise SettingsError("gateway.model_providers must map model IDs or prefixes ending in * to "
+                            "openai-responses, openai-chat or anthropic.")
+
+
+# A gateway can prefix a model with a deployment name. Match whole family names, including versions like Qwen3.
+_GATEWAY_CHAT_FAMILY = re.compile(
+    r"(?:^|[-._])(?:deepseek|kimi|moonshot|qwen|qwq|glm|chatglm|minimax|grok|gpt-oss|llama|gemma|phi|"
+    r"mistral|mixtral|codestral|devstral|ministral|pixtral)(?=$|[-._:]|[0-9])", re.I)
+
+
+def gateway_provider(model: str, gw: dict[str, Any]) -> str:
+    """Match the picker ID before account pinning. JSON key order must not decide between overlapping prefixes."""
+    rules = gw.get("model_providers", {})
+    validate_model_providers(rules)
+    if model in rules:
+        return rules[model]
+    prefixes = (key for key in rules if key.endswith("*") and model.startswith(key[:-1]))
+    match = max(prefixes, key=len, default=None)
+    if match is not None:
+        return rules[match]
+    # Keep the original Claude and Gemini routes. For other families ignore the namespace and pinned account.
+    if "claude-" in model.lower():
+        return providers.ANTHROPIC
+    slug = model.split("@", 1)[0].rsplit("/", 1)[-1]
+    if "gemini-" in model.lower() or _GATEWAY_CHAT_FAMILY.search(slug):
+        return providers.CHAT
+    return providers.RESPONSES
+
+
 def gateway_route(model: str, gw: dict[str, Any]) -> dict[str, Any]:
-    """Provider settings for *model* through the gateway: Claude models (a name containing "claude-") take the
-    Messages API at the base without /v1 (the SDK adds it), or at gw["anthropic_api_base"]; Gemini models (a name
-    containing "gemini-") Chat Completions at the base, since some gateways serve them only there; the rest the
-    Responses API. gw["accounts"] (prefix -> account) goes along: the runtime pins those models to that account."""
+    """Keep the gateway key and account pins across protocols. The Anthropic SDK adds /v1 itself."""
+    provider = gateway_provider(model, gw)
     base = str(gw["api_base"]).rstrip("/")
-    route = {"api_key_env": gw.get("api_key_env"), "auth": "api_key", "accounts": gw.get("accounts")}
-    if "claude-" in model:
-        return {"provider": providers.ANTHROPIC, **route,
-                "api_base": gw.get("anthropic_api_base") or (base[:-3] if base.endswith("/v1") else base)}
-    if "gemini-" in model:
-        return {"provider": providers.CHAT, "api_base": base, **route}
-    return {"provider": providers.RESPONSES, "api_base": base, **route}
+    if provider == providers.ANTHROPIC:
+        base = gw.get("anthropic_api_base") or base.removesuffix("/v1")
+    return {"provider": provider, "api_base": base, "api_key_env": gw.get("api_key_env"),
+            "auth": "api_key", "accounts": gw.get("accounts")}
 
 
 @contextlib.contextmanager
@@ -362,6 +393,75 @@ def additional_directories(project: Path, settings: dict[str, Any] | None = None
     return list(dict.fromkeys(Path(p) for p in paths if isinstance(p, str) and Path(p).is_absolute()))
 
 
+def local_path(raw: str) -> Path:
+    """Expand only the current user's home, without looking up other accounts."""
+    if not raw.startswith("~"):
+        return Path(raw)
+    if raw != "~" and not raw.startswith(("~/", "~" + os.sep)):
+        raise ValueError("Use ~ for only your own home directory, or give an explicit path.")
+    return Path(str(Path.home()) + raw[1:])
+
+
+def additional_folder_entries(project: Path, settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Additional folders and their separate, default-off permission to open files in conversations."""
+    settings = load_settings() if settings is None else settings
+    saved = settings.get("additional_directories")
+    paths = saved.get(str(project.resolve())) if isinstance(saved, dict) else None
+    allowed = settings.get("additional_directory_file_access")
+    # Malformed configuration never becomes a grant. Other projects' bad entries do not erase this project's list.
+    allowed = allowed.get(str(project.resolve())) if isinstance(allowed, dict) else None
+    if not isinstance(paths, list) or (allowed is not None and not isinstance(allowed, dict)):
+        return []
+    entries = []
+    for raw in paths:
+        if not isinstance(raw, str) or not Path(raw).is_absolute():
+            return []
+        path = Path(raw)
+        grant = allowed.get(raw) if isinstance(allowed, dict) else None
+        # One malformed grant invalidates the list rather than being ignored beside valid-looking entries.
+        if grant is not None and type(grant) is not bool:
+            return []
+        entries.append({"path": str(path), "file_access": grant is True})
+    return entries
+
+
+def file_access_directories(project: Path) -> list[Path]:
+    """Only folders explicitly marked Allow file access; their saved paths are never resolved again."""
+    return [Path(entry["path"]) for entry in additional_folder_entries(project)
+            if entry["file_access"]]
+
+
+def set_additional_directory_access(project: Path, raw: str, enabled: bool) -> list[dict[str, Any]]:
+    """Toggle file access without adding a folder for completion or letting a model change the setting."""
+    if type(enabled) is not bool or not isinstance(raw, str):
+        raise ValueError("Choose an additional folder.")
+    with _settings_lock():
+        data = read_settings()
+        entries = additional_folder_entries(project, data)
+        matches = [entry for entry in entries if entry["path"] == raw]
+        if len(matches) != 1:
+            raise ValueError("Choose one of this project's additional folders.")
+        saved = data.get("additional_directory_file_access")
+        saved = dict(saved) if isinstance(saved, dict) else {}
+        allowed = saved.get(str(project.resolve()))
+        allowed = dict(allowed) if isinstance(allowed, dict) else {}
+        if enabled:
+            allowed[raw] = True
+        else:
+            allowed.pop(raw, None)
+        key = str(project.resolve())
+        if allowed:
+            saved[key] = allowed
+        else:
+            saved.pop(key, None)
+        if saved:
+            data["additional_directory_file_access"] = saved
+        else:
+            data.pop("additional_directory_file_access", None)
+        write_settings(data)
+    return additional_folder_entries(project)
+
+
 def set_additional_directory(project: Path, cwd: Path, raw: str, *, remove: bool = False) -> list[Path]:
     """Change the person's file picker without loading configuration from the added folder."""
     raw = raw.strip()
@@ -370,7 +470,7 @@ def set_additional_directory(project: Path, cwd: Path, raw: str, *, remove: bool
     if not raw:
         raise ValueError("Which folder?")
     try:
-        path = Path(os.path.abspath(cwd / Path(raw).expanduser()))
+        path = Path(os.path.abspath(cwd / local_path(raw)))
     except (OSError, RuntimeError, ValueError) as exc:
         raise ValueError(f"Cannot resolve {raw}: {exc}") from None
     try:
@@ -388,11 +488,13 @@ def set_additional_directory(project: Path, cwd: Path, raw: str, *, remove: bool
         saved = data.get("additional_directories")
         saved = dict(saved) if isinstance(saved, dict) else {}
         paths = additional_directories(project, data)
+        removed = None
         if remove:
             # A saved folder may now be a link to another entry. Prefer the exact saved path.
             entry = path if path in paths else target
             if entry in paths:
                 paths.remove(entry)
+                removed = str(entry)
         elif target not in paths:
             paths.append(target)
         key = str(project.resolve())
@@ -401,8 +503,89 @@ def set_additional_directory(project: Path, cwd: Path, raw: str, *, remove: bool
         else:
             saved.pop(key, None)
         data["additional_directories"] = saved
+        if removed is not None:
+            # Removing the completion entry also revokes its independent file permission.
+            grants = data.get("additional_directory_file_access")
+            grants = dict(grants) if isinstance(grants, dict) else {}
+            allowed = grants.get(key)
+            allowed = dict(allowed) if isinstance(allowed, dict) else {}
+            allowed.pop(removed, None)
+            if allowed:
+                grants[key] = allowed
+            else:
+                grants.pop(key, None)
+            if grants:
+                data["additional_directory_file_access"] = grants
+            else:
+                data.pop("additional_directory_file_access", None)
         write_settings(data)
     return paths
+
+
+def saved_session_file_access(d: Path) -> list[Path]:
+    """No project has no shared settings scope, so its person may grant folders to this session alone."""
+    try:
+        data = json.loads((d / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    roots = data.get("file_access_directories") if isinstance(data, dict) else None
+    if not isinstance(roots, list) or any(not isinstance(root, str) or not Path(root).is_absolute()
+                                         for root in roots):
+        return []
+    return [Path(root) for root in roots]
+
+
+def set_session_file_access(d: Path, raw: str, enabled: bool) -> list[Path]:
+    """Change only the human-facing No project fallback; never infer a grant from a reply link."""
+    if type(enabled) is not bool or not isinstance(raw, str) or not raw.strip() or any(ord(c) < 32 for c in raw):
+        raise ValueError("Choose a folder to allow.")
+    try:
+        path = local_path(raw)
+        if not path.is_absolute():
+            raise ValueError("Choose an absolute folder path.")
+        # Normalize without resolving on revoke, so a replaced symlink cannot hide the saved canonical path.
+        root = Path(os.path.abspath(path)) if not enabled else path.resolve()
+        if enabled and not root.is_dir():
+            raise ValueError("Choose an existing folder.")
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError("Choose an existing absolute folder.") from None
+    try:
+        data = json.loads((d / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError("This conversation's settings could not be read.") from None
+    if not isinstance(data, dict) or "project" not in data or data.get("project") is not None:
+        raise ValueError("Open a project to manage shared folder access.")
+    roots = saved_session_file_access(d)
+    if enabled and root not in roots:
+        roots.append(root)
+    elif not enabled:
+        roots = [saved for saved in roots if saved != root]
+    if roots:
+        data["file_access_directories"] = [str(path) for path in roots]
+    else:
+        data.pop("file_access_directories", None)
+    _atomic_write_json(d / "session.json", data)
+    return roots
+
+
+def file_access_directories_for_session(d: Path) -> list[Path]:
+    """Project grants come from current settings; only No project sessions use their local fallback."""
+    try:
+        data = json.loads((d / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    if "project" in data and data["project"] is None:
+        return saved_session_file_access(d)
+    # A missing project key denotes a legacy project session, not the explicit No project mode.
+    project = project_path(data)
+    if not isinstance(project, str) or not project:
+        return []
+    try:
+        return file_access_directories(Path(project))
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return []
 
 
 def file_search_roots(cwd: Path, project: Path | None) -> list[Path]:
@@ -745,9 +928,11 @@ def model_metadata(model: str, *, cache: dict[str, Any] | None = None) -> dict[s
     return modelmetadata.clean(metadata)
 
 
-def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None,
+               settings: dict[str, Any] | None = None) -> dict[str, Any]:
     """The config.json a session started in *cwd* now would get: the settings, the gateway's route, the overrides."""
-    settings = load_settings()
+    if settings is None:
+        settings = load_settings()
     gw = settings.get("gateway")
     gw = gw if isinstance(gw, dict) and gw.get("api_base") else None
     if (overrides or {}).get("provider"):
@@ -790,7 +975,8 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 
 
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
-           project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False) -> Path:
+           project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
+           config: dict[str, Any] | None = None) -> Path:
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
     d.mkdir(parents=True)
@@ -802,7 +988,10 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     prompt = PROMPT.read_text(encoding="utf-8")
     prompt += DISPLAY_NOTE if web else ""
     (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8", newline="\n")
-    config = new_config(cwd, interactive=interactive, overrides=overrides)
+    if config is None:
+        config = new_config(cwd, interactive=interactive, overrides=overrides)
+    else:
+        config = dict(config, workdir=str(cwd))  # the worktree or scratch folder now exists
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is
@@ -933,7 +1122,9 @@ class _SidebarEntry:
                  None if self.header.get("title") else _stamp(d / "transcript.json"))
         if files != self.files:
             summary = _details(d, self.header.copy())
-            summary.pop("meta")       # the sidebar needs the turn count, not the full run metadata
+            # Activity needs progress from other windows, but not the full run metadata.
+            meta = summary.pop("meta")
+            summary["progress"] = {k: meta[k] for k in ("status", "model_calls", "bash_calls") if k in meta}
             self.summary, self.files = summary, files
         return self.summary
 
@@ -1024,6 +1215,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
             shutil.copytree(d / name, new / name)
     (new / "log").mkdir(exist_ok=True)
     copy_journal(d, new)
+    rewinds.copy(d, new)
     meta = {}
     try:
         meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))

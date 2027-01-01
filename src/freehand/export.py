@@ -7,10 +7,12 @@ carried.
 from __future__ import annotations
 
 import base64
+from contextlib import suppress
 import html
 import json
 import re
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
@@ -219,7 +221,7 @@ def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, A
             yield {"kind": kind, "ts": ev.get("ts")}
         elif kind == "turn_end":
             yield {"kind": kind, "turn": ev.get("turn"), "status": ev.get("status"), "summary": ev.get("summary", ""),
-                   "ts": ev.get("ts")}
+                   "ts": ev.get("ts"), **({"retry_compaction": True} if ev.get("retry_compaction") else {})}
         elif kind == "model_call":
             yield {"kind": "step", **{k: ev.get(k) for k in ("model", "input_tokens", "cached_tokens", "output_tokens")}}
     if pending:
@@ -257,10 +259,22 @@ def stored_images(d: Path) -> list[Path]:
     return sorted(folder.iterdir()) if folder.is_dir() else []
 
 
-def store_image(d: Path, data: bytes) -> Path:
+def store_image(d: Path, data: bytes, *, temporary: bool = False) -> Path:
     folder = d / "images"
     folder.mkdir(parents=True, exist_ok=True)
     ext = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}.get(image_mime(data), ".bin")
+    if temporary:
+        # Queue copies disappear on withdrawal. A cached URL must never identify the next upload.
+        path = folder / f"{uuid.uuid4().hex}{ext}"
+        stream = path.open("xb")
+        try:
+            with stream as target:
+                target.write(data)
+        except OSError:
+            with suppress(OSError):
+                path.unlink()
+            raise
+        return path
     number = max((int(p.stem) for p in folder.iterdir() if p.stem.isdecimal()), default=0) + 1
     while True:
         path = folder / f"{number:04d}{ext}"

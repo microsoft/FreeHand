@@ -5,6 +5,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from test_server import Client
 from freehand import server, session
 
 
@@ -40,6 +41,29 @@ def test_search_reuses_unchanged_history_across_queries_and_restarts(tmp_path, m
     assert hub.search("视频摘")[0]["title"] == "Meeting"
     assert server.Hub(tmp_path).search("CORD")[0]["title"] == "Meeting"
     assert not opened
+
+
+def test_search_api_distinguishes_queries_with_the_same_200_character_prefix(tmp_path):
+    prefix = "0123456789" * 20
+    for suffix in ("A", "B"):
+        log = conversation(tmp_path, "Report " + suffix)
+        append(log, {"kind": "user", "text": prefix + suffix})
+
+    with contextlib.closing(Client(tmp_path)) as client:
+        for suffix, expected in (("", {"Report A", "Report B"}), ("A", {"Report A"}), ("Z", set())):
+            status, result = client.request("/api/search?q=" + prefix + suffix)
+            assert status == 200
+            assert {hit["title"] for hit in result["hits"]} == expected
+
+
+def test_search_preview_keeps_the_full_match_for_highlighting(tmp_path):
+    log = conversation(tmp_path, "Build notes")
+    reference = "Abc123" * 33 + "XY"
+    append(log, {"kind": "user", "text": "Ref: " + reference + " extra text"})
+    hub = server.Hub(tmp_path)
+    for length, expected in ((62, 80), (80, 80), (81, 81), (114, 114), (200, 200)):
+        hit = hub.search(reference[:length].lower())[0]
+        assert hit["line"] == "Ref: " + reference[:expected]
 
 
 def test_search_does_not_replay_tools_or_read_noninteractive_transcripts(tmp_path, monkeypatch):

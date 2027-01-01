@@ -90,9 +90,9 @@ class CDPPage:
     def _wait_ws_url(self) -> str:
         # Chrome writes DevToolsActivePort inside user-data-dir once listening.
         port_file = Path(self.user_dir) / "DevToolsActivePort"
-        deadline = time.time() + 30.0
+        deadline = time.monotonic() + 30.0
         port = 0
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             if port_file.is_file():
                 try:
                     lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -162,8 +162,8 @@ class CDPPage:
         return (res.get("result") or {}).get("value")
 
     def wait_for(self, expr: str, timeout: float = 15.0) -> Any:
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             try:
                 val = self.eval(expr)
             except RuntimeError as exc:
@@ -299,8 +299,9 @@ def test_web_e2e_settings_inline_key_and_a_command_that_runs_without_a_question(
         # The added connection is the default; point back to FakeResponses for step 3.
         assert session.load_settings().get("provider") == providers.CHAT
         assert "deepseek" in (session.load_settings().get("api_base") or "")
-        session.set_default_provider(providers.RESPONSES)
-        session.save_setting("api_base", srv.url)
+        session.set_default_provider(providers.RESPONSES, {"api_base": srv.url, "auth": "none"})
+        chrome_page.eval("loadOverview()")  # Send uses the displayed connection, not a later server default.
+        assert chrome_page.eval("pickerConnection()") == session.read_settings()["active_connection"]
 
         # 2. The defaults have nothing about a sandbox, and the composer has no permissions chip
         chrome_page.eval("""(() => {

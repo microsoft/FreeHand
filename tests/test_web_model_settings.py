@@ -12,6 +12,7 @@ from freehand import session, ui
 from freehand.runtime import auth
 import test_web_e2e as e2e
 import test_workbench as wb
+from browser_ui import review_screenshots
 from test_web_workbench import start
 
 client = wb.client
@@ -164,7 +165,7 @@ def test_invalid_json_and_failed_save_preserve_draft_and_do_not_change_settings(
     fill(chrome_page, "Extra request parameters (JSON)", '{}')
     fill(chrome_page, "Endpoint", "https://user:password@example.invalid/v1")
     save(chrome_page)
-    chrome_page.wait_for("$('notice').textContent.includes('Invalid endpoint URL')")
+    chrome_page.wait_for("$('notice').textContent.includes('without credentials')")
     assert session.read_settings() == before and not auth.Store().api_keys()
     assert chrome_page.eval("document.querySelector('[aria-label=\"Default model\"]').value") == "unsaved-model"
 
@@ -195,6 +196,40 @@ def test_invalid_connection_settings_do_not_partially_save(client, values):
     before = session.read_settings()
     status, data = wb.post(client, "advanced", values={"model": "should-not-save", **values})
     assert status == 400 and data["error"]
+    assert session.read_settings() == before
+
+
+@pytest.mark.parametrize("name, outcome", [("", "done"), ("東京 🌿 e\u0301" * 240, "done"), ("Lab", "declined"),
+                                          ("Other", "late_start")])
+def test_cancelled_signin_preserves_the_next_connection_form(client, chrome_page, monkeypatch, name, outcome):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    before = session.read_settings()
+    client.hub.signin = {"service": "chatgpt", "done": False}
+    monkeypatch.setattr(client.hub, "sign_in", lambda: client.hub.signin)
+    page.eval("void openSettings('account', 'chatgpt')")
+    page.wait_for("Boolean(document.querySelector('.models-simple button.ink'))")
+    if outcome == "late_start":
+        page.eval("""const request = window.fetch;
+            window.fetch = (url, ...args) => String(url).includes('/api/login')
+                ? new Promise(resolve => { window.resumeLogin = () => resolve(request(url, ...args)); })
+                : request(url, ...args)""")
+    page.eval("window.loginButton = document.querySelector('.models-simple button.ink'); loginButton.click()")
+    page.wait_for("!!window.resumeLogin" if outcome == "late_start" else "!!document.querySelector('.signin-notice')")
+    heading = "document.querySelector('.models-simple .section-head button')"
+    page.eval(f"{heading}.click()")  # Cancel
+    page.eval(f"{heading}.click()")  # Add connection
+    page.eval("document.querySelector('.service-tile[data-service=custom]').click()")
+    page.eval("window.nameBox = document.querySelector('.models-simple input[type=text]'); nameBox.focus()")
+    if name:
+        page.call("Input.insertText", {"text": name})
+    assert page.eval("nameBox.value") == name
+    client.hub.signin.update(error="declined" if outcome == "declined" else None, done=outcome != "declined")
+    if outcome == "late_start":
+        page.eval("resumeLogin()")
+    page.wait_for("!loginButton.disabled")
+    assert page.eval("nameBox.isConnected && nameBox.value") == name
+    assert not page.eval("Boolean(document.querySelector('.signin-notice'))")
     assert session.read_settings() == before
 
 
@@ -435,6 +470,30 @@ def test_add_edit_discover_and_switch_independent_connections(client, chrome_pag
     assert not chrome_page.exceptions
 
 
+def test_finishing_connection_keeps_edits_saved_while_form_was_open(client, chrome_page, monkeypatch):
+    import test_connections as connections
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    cfg = {"provider": "anthropic", "auth": "api_key", "model": "old", "context_window": 32000}
+    cid = connections.add(client, "Work", cfg)
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("void openSettings('account', 'anthropic')")
+    page.wait_for("Boolean(document.querySelector('.models-simple input[type=password]'))")
+    page.eval("document.querySelector('.models-simple .switch').click()")
+    # A second window saves the profile before the first window submits the Add connection form.
+    edited = dict(cfg, model="new", context_window=64000)
+    assert connections.post(client, id=cid, name="Work 東京", config=edited)[0] == 200
+    page.eval("document.querySelector('.models-simple .settings-actions button.ink').click()")
+    page.wait_for(f"document.querySelector('.model-conn.open')?.dataset.connection === {json.dumps(cid)}")
+    settings = session.read_settings()
+    saved = settings["connections"][cid]
+    assert saved["name"] == "Work 東京"
+    assert saved["config"]["model"] == "new" and saved["config"]["context_window"] == 64000
+    assert settings["active_connection"] == "current"
+    assert not page.exceptions
+
+
 def test_model_override_editor_roundtrips_and_removal_restores_connection_limits(client, chrome_page):
     start(chrome_page, client, wb.create(client))
     open_models(chrome_page)
@@ -546,6 +605,32 @@ def test_models_page_lists_each_connection_with_its_model_and_key_and_edits_the_
     assert not chrome_page.exceptions
 
 
+@pytest.mark.parametrize("same_service", [False, True])
+def test_preset_match_uses_service_not_display_name(client, chrome_page, same_service, monkeypatch):
+    import test_connections as connections
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    name = "Work 東京" if same_service else "Ollama (local)"
+    cid = connections.add(client, name, {"provider": "anthropic", "auth": "api_key", "model": "saved"})
+    before = session.read_settings()["connections"][cid]
+    page = chrome_page
+    start(page, client, wb.create(client))
+    service = "anthropic" if same_service else "ollama"
+    page.eval(f"void openSettings('account', '{service}')")
+    page.wait_for("Boolean(document.querySelector('.models-simple .switch'))")
+    page.eval("document.querySelector('.models-simple .switch').click(); "
+              "document.querySelector('.models-simple .settings-actions button.ink').click()")
+    page.wait_for("Boolean(document.querySelector('.model-conn.open'))")
+    selected = page.eval("document.querySelector('.model-conn.open').dataset.connection")
+    profiles = session.read_settings()["connections"]
+    if same_service:
+        assert selected == cid and profiles[cid]["name"] == name
+    else:
+        assert selected != cid and profiles[cid] == before
+        assert profiles[selected]["config"]["api_base"] == "http://localhost:11434/v1"
+    assert not page.exceptions
+
+
 def test_gateway_icon_is_generated_or_chosen_without_changing_the_model(client, chrome_page, monkeypatch):
     import test_connections as connections
 
@@ -593,3 +678,59 @@ def test_gateway_icon_is_generated_or_chosen_without_changing_the_model(client, 
     page.wait_for(f"{glyph}.textContent === '代理'")
     page.eval("document.querySelector('.connection-icons [aria-label=Auto]').click()")
     page.wait_for(f"{mark} === {json.dumps(generated)}")
+
+
+@pytest.mark.parametrize("place", ["new", "saved"])
+def test_plain_http_to_another_machine_is_explained(client, chrome_page, place):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.wait_for("!view.modelsLoading")
+    if place == "new":
+        page.eval("void openSettings('account', 'custom')")
+    else:
+        open_models(page)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('#dialog .plain-http')?.textContent.includes('未加密')")
+    page.eval("document.querySelector('#dialog .plain-http').closest('details')?.setAttribute('open', '')")
+    shown = """(value => {
+        const note = document.querySelector('#dialog .plain-http'), box = note.closest('.card').querySelector('input');
+        box.value = value;
+        box.dispatchEvent(new Event('input', {bubbles: true}));
+        return note.checkVisibility();
+    })"""
+    for address, warned in [("http://localhost:11434/v1", False), ("http://[::1]:8000/v1", False),
+                            ("https://192.168.1.100/v1", False), ("http:", False), ("", False),
+                            ("http://192.168.1.100:8080/v1", True)]:
+        assert page.eval(f"{shown}({json.dumps(address)})") is warned, address
+    assert page.eval("dialog.scrollWidth <= dialog.clientWidth + 1")
+    page.eval("document.querySelector('#dialog .plain-http').scrollIntoView({block: 'center'})")
+    review_screenshots(page, "plain-http-" + place)
+
+
+def test_an_error_in_settings_is_shown_over_the_window(client, chrome_page):
+    page = chrome_page
+    page.set_viewport(1280, 800)
+    start(page, client, wb.create(client))
+    page.wait_for("!view.modelsLoading")
+    page.eval("void openSettings('account', 'custom')")
+    page.wait_for("Boolean(document.querySelector('#dialog input[aria-label=Address]'))")
+    page.eval("""document.querySelector('#dialog input[aria-label=Name]').value = 'Work';
+        document.querySelector('#dialog input[aria-label=Address]').value = 'http://api.example.com/v1';
+        document.querySelector('#dialog input[type=password]').value = 'sk-fixture-only';
+        [...document.querySelectorAll('#dialog button.ink')].at(-1).click()""")
+    page.wait_for("!$('notice').hidden")
+    seen = """(text => [...document.querySelectorAll('.toast')].some(node => {
+        const box = node.getBoundingClientRect();
+        return node.textContent.includes(text)
+            && node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }))($('notice').firstChild.textContent)"""
+    page.wait_for("document.getAnimations().every(a => a.playState !== 'running' || "
+                  "!Number.isFinite(a.effect?.getComputedTiming().endTime))")
+    review_screenshots(page, "settings-error")
+    assert page.eval(seen)
+    assert page.eval("dialog.open && document.querySelector('#dialog input[aria-label=Name]').value === 'Work'")
+    page.eval("[...document.querySelectorAll('.toast button')].at(-1).click()")
+    assert page.eval("$('notice').hidden && !document.querySelector('.toast:not(.out)')")
+
+    page.eval("dialog.close(); notice('Only on the page')")
+    assert page.eval("!$('notice').hidden && !document.querySelector('.toast:not(.out)')")
