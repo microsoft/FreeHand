@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from fakes import FakeResponses, call, make_session, say, transcript
-from freehand import cli, hooks, mcp, server, session, stats
+from freehand import cli, hooks, mcp, safepath, server, session, stats
 from freehand.runtime import agent as runtime
 from freehand.runtime import osutil, shellenv, wsclient
 from freehand.snapshots import Snapshots
@@ -583,3 +583,84 @@ def test_the_pages_markdown_reads_as_the_model_writes_it(source, wanted):
           f"process.stdout.write(ctx.markdown({json.dumps(source)}));")
     out = subprocess.run([node, "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=10)
     assert wanted in out.stdout, out.stdout
+
+
+def test_gc_does_not_count_or_report_removed_when_removal_fails(tmp_path, isolated_home, capsys, monkeypatch):
+    stale = isolated_home / "trash" / "locked-entry"
+    stale.mkdir(parents=True)
+    (stale / "data.txt").write_text("x" * 2048)
+    (stale / session.TRASHED_AT).write_text("")
+    old_ts = time.time() - 45 * 86400
+    os.utime(stale / session.TRASHED_AT, (old_ts, old_ts))
+
+    real_remove = safepath.remove
+
+    def fail_remove(root, path):
+        if path == stale:
+            raise PermissionError("file in use")
+        return real_remove(root, path)
+
+    monkeypatch.setattr(safepath, "remove", fail_remove)
+    assert cli.main(["gc"]) == 0
+    out = capsys.readouterr().out
+    assert stale.is_dir()
+    assert "could not remove trash/locked-entry" in out
+    assert "removed trash/locked-entry" not in out
+    assert "Freed 0 B." in out
+
+
+def test_dir_bytes_and_gc_do_not_follow_symlinks(tmp_path, isolated_home, capsys):
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"z" * 4096)
+    isolated_home.mkdir(parents=True, exist_ok=True)
+    direct_link = isolated_home / "web.log"
+    direct_link.symlink_to(outside)
+    assert cli._dir_bytes(direct_link) == 0
+
+    stale = isolated_home / "trash" / "with-link"
+    stale.mkdir(parents=True)
+    (stale / session.TRASHED_AT).write_text("")
+    old_ts = time.time() - 45 * 86400
+    os.utime(stale / session.TRASHED_AT, (old_ts, old_ts))
+    (stale / "keep.txt").write_bytes(b"a" * 100)
+    (stale / "ext.bin").symlink_to(outside)
+
+    expected = 100 + (stale / session.TRASHED_AT).stat().st_size
+    assert cli._dir_bytes(stale) == expected
+    assert cli.main(["gc"]) == 0
+    out = capsys.readouterr().out
+    assert f"removed trash/with-link ({cli._fmt_bytes(expected)})" in out
+    assert not stale.exists() and outside.exists()
+
+
+def test_gc_skips_outputs_of_an_actively_locked_session(tmp_path, isolated_home, capsys):
+    if not osutil.can_lock():
+        pytest.skip("file locking unavailable")
+    folder = session.create(None, interactive=True)
+    out_dir = folder / "log" / "outputs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "big.txt").write_text("output\n")
+    (folder / ".state").mkdir(parents=True, exist_ok=True)
+    (folder / ".state" / "meta.json").write_text("{}")
+    old_ts = time.time() - 45 * 86400
+    os.utime(folder / ".state" / "meta.json", (old_ts, old_ts))
+    os.utime(folder, (old_ts, old_ts))
+
+    lock = session.session_lock_path(folder)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a+") as held:
+        osutil.lock(held, exclusive=True, blocking=False)
+        try:
+            assert cli.main(["gc", "--dry-run"]) == 0
+            dry_out = capsys.readouterr().out
+            assert f"sessions/{folder.name}/log/outputs" not in dry_out
+
+            assert cli.main(["gc"]) == 0
+            out = capsys.readouterr().out
+            assert (out_dir / "big.txt").is_file()
+            assert f"sessions/{folder.name}/log/outputs" not in out
+        finally:
+            osutil.unlock(held)
+
+    assert cli.main(["gc"]) == 0
+    assert not out_dir.exists()
