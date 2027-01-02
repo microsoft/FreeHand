@@ -1812,7 +1812,11 @@ class Agent:
         self.meta["bash_calls"] += 1
         self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
         shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
-        tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
+        if killed:
+            tail = (f"[killed after {timeout}s timeout]\n"
+                    f"[saved output: {outfile}; retry with a larger timeout_s or start a background job with nohup]")
+        else:
+            tail = f"[exit {rc}, {dur:.1f}s]"
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
 
     def _wait_command(self, p: subprocess.Popen, timeout: int) -> int:

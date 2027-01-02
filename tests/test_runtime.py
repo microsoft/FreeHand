@@ -659,6 +659,24 @@ def test_bash_timeout_kills_process_group(tmp_path):
     assert "[killed after 1s timeout]" in outs[0]
 
 
+def test_bash_timeout_reports_saved_output_and_recovery_options(tmp_path):
+    srv = FakeResponses([
+        [call("bash", 1, command="printf 'partial output\n'; sleep 30; echo late", timeout_s=1)],
+        [say("ok")],
+    ])
+    try:
+        h = make_session(tmp_path, srv.url)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    output = next(i["output"] for i in transcript(h) if i.get("type") == "function_call_output")
+    artifact = h / "log" / "outputs" / "t001_c1.txt"
+    assert "partial output" in output and "late" not in output
+    assert f"saved output: {artifact}" in output
+    assert "larger timeout_s" in output and "nohup" in output
+    assert artifact.read_text().endswith("partial output\n")
+
+
 def test_the_model_views_an_image_by_adding_it_to_the_transcript(tmp_path):
     """Reappending the same screenshot keeps the reasoning prefix from each tool round."""
     srv = FakeResponses([[call("bash", 1, command=IMAGE_INTO_TRANSCRIPT)],
