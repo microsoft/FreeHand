@@ -85,3 +85,50 @@ def test_windows_nonempty_input_pipe_accepts_part_of_a_full_size_paste():
     finally:
         kernel.CloseHandle(writer)
         kernel.CloseHandle(reader)
+
+
+def test_bash_startup_defers_input_but_not_terminal_reports():
+    term = input_terminal(42)
+    term._starting = bytearray()
+    term._input_lock = threading.Lock()
+    term._ready = threading.Event()
+    writes = []
+    term._write = writes.append
+    term.write("sleep 9\r")
+    term.write("\x03")
+    term.write("echo fh-$((6*7))-mark")
+    term.write("\r")
+    term.write("\x1b[1;1R")
+    assert writes == [b"\x1b[1;1R"]
+    term._ready.set()
+    term._release_input()
+    term.write("next")
+    assert writes == [b"\x1b[1;1R", b"echo fh-$((6*7))-mark\r", b"next"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs ConPTY and Git Bash")
+def test_git_bash_runs_a_script_sent_at_startup(tmp_path, monkeypatch):
+    import time
+    from freehand.runtime.osutil import find_bash
+
+    bash = find_bash()
+    if not bash:
+        pytest.skip("Git Bash is not installed")
+    monkeypatch.setenv("SHELL", bash)
+    term = terminals.Terminal(tmp_path, "owner")
+    try:
+        term.resize(40, 120)
+        term.write("echo fh-$((6*7))-mark\r")
+        deadline = time.monotonic() + 15
+        cursor = 0
+        while time.monotonic() < deadline:
+            result = term.read(cursor)
+            cursor = result["cursor"]
+            if "\x1b[6n" in result["output"]:
+                term.write("\x1b[1;1R")
+            if "fh-42-mark" in term.read()["output"]:
+                return
+            time.sleep(0.02)
+        pytest.fail("Git Bash did not evaluate the arithmetic expression")
+    finally:
+        term.close()

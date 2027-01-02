@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import codecs
 import os
+import re
 import select
 import signal
 import struct
@@ -32,6 +33,8 @@ def windows_shell() -> list[str]:
 
 
 class Terminal:
+    _starting: bytearray | None = None
+
     def __init__(self, cwd: Path, owner: str) -> None:
         if os.name not in ("posix", "nt"):
             raise ValueError("Integrated terminals require macOS, Linux or Windows.")
@@ -45,7 +48,15 @@ class Terminal:
             try:
                 # Git Bash's login profile otherwise changes directory to the user's home.
                 env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor", "CHERE_INVOKING": "1"}
-                self.process: Any = winpty.ConPty(windows_shell(), str(cwd), env, 30, 100)
+                shell = windows_shell()
+                self.process: Any = winpty.ConPty(shell, str(cwd), env, 30, 100)
+                if Path(shell[0]).stem.lower() == "bash":
+                    # MSYS can lose shifted characters before Readline starts. Never wait in a request:
+                    # Terminal reports still have to get through for Bash to finish starting.
+                    self._starting = bytearray()
+                    self._input_lock = threading.Lock()
+                    self._ready = threading.Event()
+                    threading.Thread(target=self._release_input, daemon=True, name="freehand-bash").start()
             except OSError as exc:
                 raise ValueError(str(exc)) from None
             threading.Thread(target=self._read, daemon=True, name="freehand-terminal").start()
@@ -84,7 +95,20 @@ class Terminal:
                 if not data:
                     break
                 with self.lock:
-                    self.output += decoder.decode(data)
+                    text = decoder.decode(data)
+                    if self._starting is not None and "\x1b[6n" in text and not self._ready.is_set():
+                        # A script can start before a renderer polls. Report the empty console's cursor
+                        # directly, and don't replay the request to the first panel that connects.
+                        if not re.sub(r"\x1b\[[?0-9;]*[a-zA-Z]", "", self.output + text):
+                            try:
+                                self._write(b"\x1b[1;1R")
+                            except ValueError:
+                                pass  # leave it for the renderer
+                            else:
+                                text = text.replace("\x1b[6n", "", 1)
+                    self.output += text
+                    if self._starting is not None and "\x1b[?2004h" in self.output:
+                        self._ready.set()  # Readline enables bracketed paste at the first prompt
                     cut = max(0, len(self.output) - 1_000_000)
                     self.output = self.output[cut:]
                     self.offset += cut
@@ -92,6 +116,8 @@ class Terminal:
             pass
         finally:
             self.process.wait()
+            if self._starting is not None:
+                self._ready.set()
             if self.console:
                 self.process.dispose()
             else:
@@ -109,6 +135,33 @@ class Terminal:
         data = text.encode()
         if len(data) > 65536:
             raise ValueError("Terminal input is limited to 64 KB.")
+        if self._starting is not None and not re.fullmatch(r"\x1b\[(?:\?1;2c|\d+;\d+R|0n)", text):
+            with self._input_lock:
+                if self._starting is not None:
+                    # Nothing queued here has reached Bash. A startup interrupt cancels it locally;
+                    # sending ^C in the same write as the next line makes Readline discard that line too.
+                    if data == b"\x03":
+                        self._starting.clear()
+                        return
+                    if len(self._starting) + len(data) > 65536:
+                        raise ValueError("Terminal input is limited to 64 KB while Bash starts.")
+                    self._starting.extend(data)
+                    return
+        self._write(data)
+
+    def _release_input(self) -> None:
+        self._ready.wait(5)  # custom profiles may disable bracketed paste
+        with self._input_lock:
+            try:
+                if self._starting and self.process.poll() is None:
+                    self._write(bytes(self._starting))
+            except ValueError as error:
+                with self.lock:
+                    self.output += f"\r\n{error}\r\n"
+            finally:
+                self._starting = None
+
+    def _write(self, data: bytes) -> None:
         deadline = time.monotonic() + 2
         while data:
             if time.monotonic() >= deadline:
