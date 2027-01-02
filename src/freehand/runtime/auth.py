@@ -132,9 +132,15 @@ def api_opener(*, track: Callable[[Any], Any] | None = None,
     class _HTTPSConn(http.client.HTTPSConnection):
         def connect(self) -> None:
             self._create_connection = create
-            super().connect()
+            # wrap_socket detaches the raw socket, so track the SSL socket before the handshake: otherwise a
+            # cancel() during a stalled handshake cuts a closed fd and the read stays blocked until the timeout.
+            http.client.HTTPConnection.connect(self)
+            server_hostname = self._tunnel_host or self.host
+            self.sock = self._context.wrap_socket(self.sock, server_hostname=server_hostname,
+                                                  do_handshake_on_connect=False)
             if track:
                 track(self.sock)
+            self.sock.do_handshake()
 
     class _HTTPHandler(urllib.request.HTTPHandler):
         def http_open(self, req: urllib.request.Request) -> Any:
