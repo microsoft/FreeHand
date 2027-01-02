@@ -104,12 +104,22 @@ def error_code(body: str) -> str | None:
         data = json.loads(body)
     except (ValueError, TypeError):
         return None
+    if isinstance(data, list) and data:
+        data = data[0]
     if not isinstance(data, dict):
         return None
     err = data.get("error")
     if isinstance(err, dict):
-        return err.get("code") or err.get("type")
-    return err if isinstance(err, str) else data.get("code")
+        for key in ("code", "type"):
+            value = err.get(key)
+            if isinstance(value, str) and value:
+                return value
+        raw = err.get("code")
+        return str(raw) if raw is not None and raw != "" else None
+    if isinstance(err, str) and err:
+        return err
+    raw = data.get("code")
+    return str(raw) if raw is not None and raw != "" else None
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
