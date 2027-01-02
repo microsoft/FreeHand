@@ -240,7 +240,7 @@ def test_menu_focus_is_quiet_for_pointer_and_visible_for_keyboard(client, chrome
                                 "return {outline: s.outlineStyle, color: s.outlineColor, "
                                 "background: s.backgroundColor, border: s.borderTopColor} })()")
 
-    for theme, neutral in [("light", "rgb(92, 92, 101)"), ("dark", "rgb(164, 164, 173)")]:
+    for theme, neutral in [("light", "rgb(76, 93, 115)"), ("dark", "rgb(155, 155, 164)")]:
         chrome_page.eval(f"applyTheme({json.dumps(theme)})")
         click_control(chrome_page, "#input")
         chrome_page.call("Input.insertText", {"text": "draft"})

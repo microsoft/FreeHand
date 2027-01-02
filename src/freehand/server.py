@@ -19,6 +19,7 @@ import binascii
 import csv
 import io
 import hmac
+import heapq
 import json
 import os
 import queue
@@ -78,6 +79,7 @@ TICKET_ROUTES = frozenset({"images", "queued-images", "file", "pdf", "office-med
 BODY_MAX = 64_000_000          # a message may carry a few images
 IMAGE_MAX = attachments.OUTPUT_MAX       # prepared attachments and local file previews
 FILES_MAX = 20000              # files looked through for an @ mention
+FOLDERS_MAX = 500              # filtering also searches entries beyond this limit
 # what the page may change in config.json, and the values each takes (None: back to the default)
 MAX_LISTED = 60                                   # projects in the sidebar, and sessions sent for each, at first
 QUEUED_PICTURE = re.compile(r"[0-9a-f]{32}\.(png|jpg|gif|webp)")
@@ -105,6 +107,51 @@ class ApiError(Exception):
     def __init__(self, status: int, message: str, code: str = "error", **extra: Any) -> None:
         super().__init__(message)
         self.status, self.payload = status, {"error": message, "code": code, **extra}
+
+
+def browse_folders(cwd: Path, raw: str = "", q: str = "") -> dict[str, Any]:
+    """List only one level: choosing a project must not read or upload its files."""
+    if any(ord(ch) < 32 for ch in raw):
+        raise ApiError(400, "That is not a folder path.")
+    try:
+        path = Path(raw).expanduser() if raw else cwd
+        path = (path if path.is_absolute() else cwd / path).resolve()
+        needle = q.casefold()
+        with os.scandir(path) as entries:
+            def folders():
+                for entry in entries:
+                    try:
+                        if needle in entry.name.casefold() and entry.is_dir():
+                            yield {"name": entry.name, "path": str(path / entry.name)}
+                    except OSError:
+                        continue  # One unreadable or broken link must not hide the other folders.
+            listed = heapq.nsmallest(FOLDERS_MAX + 1, folders(),
+                                    key=lambda item: (item["name"].casefold(), item["name"]))
+    except (OSError, ValueError, RuntimeError):
+        raise ApiError(400, "This folder cannot be opened. "
+                       "Check that it exists and you have permission to read it.") from None
+    roots = [Path(path.anchor)]
+    if os.name == "nt":
+        roots = [Path(f"{letter}:/") for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if Path(f"{letter}:/").is_dir()]
+    return {"path": str(path), "parent": str(path.parent) if path.parent != path else None,
+            "home": str(Path.home()), "roots": [str(root) for root in roots],
+            "breadcrumbs": [{"name": part.name or part.anchor, "path": str(part)}
+                            for part in [*reversed(path.parents), path]],
+            "folders": listed[:FOLDERS_MAX], "truncated": len(listed) > FOLDERS_MAX}
+
+
+def create_project_folder(parent: Path, name: Any) -> dict[str, str]:
+    if (not isinstance(name, str) or not name.strip() or name.strip() in (".", "..")
+            or any(ord(ch) < 32 or ch in '/\\:*?"<>|' for ch in name)):
+        raise ApiError(400, "Enter a folder name, not a path. Avoid special characters such as / or \\.")
+    path = parent / name.strip()
+    try:
+        path.mkdir()
+    except FileExistsError:
+        raise ApiError(409, "A file or folder with this name already exists. Choose another name.") from None
+    except (OSError, ValueError):
+        raise ApiError(400, "This folder could not be created. Check the name and your permissions.") from None
+    return {"path": str(path)}
 
 
 # A reply may point at a document, not launch a program. Unknown types can still be revealed or downloaded.
@@ -1347,6 +1394,8 @@ class Handler(BaseHTTPRequestHandler):
 
             snapshot = hub.search_index.lookup(q.strip().lower(), cancelled=disconnected) if q.strip() else ([], {})
             self.json(hub.search_results(q, hub.location(query), snapshot))
+        elif parts == ["api", "folders"]:
+            self.json(browse_folders(hub.cwd, query.get("path", ""), query.get("q", "")))
         elif parts == ["api", "files"]:
             cwd, project = hub.file_search_location(query)
             self.json({"files": hub.files(cwd, query.get("q", ""), project) if cwd else []})
@@ -1643,6 +1692,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if parts == ["api", "sessions"]:
             return {"id": hub.create(hub.location(data), data.get("worktree"), data.get("picker")).dir.name}
+        if parts == ["api", "folders"]:
+            return create_project_folder(hub.folder(data.get("path")), data.get("name"))
         if parts == ["api", "projects", "rename"]:
             hub.rename_project(data.get("path"), data.get("name"))
             return {"ok": True}

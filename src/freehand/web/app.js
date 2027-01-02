@@ -10,6 +10,9 @@ const el = (tag, cls, text) => {
   return node;
 };
 const ICONS = {
+  info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8v.2",
+  layers: "M12 3l10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5",
+  keyboard: "M3 5h18v14H3zM6 9h.2M10 9h.2M14 9h.2M18 9h.2M6 12h.2M10 12h.2M14 12h.2M18 12h.2M8 15h8",
   filter: "M3 6h18M6 12h12M9 18h6",
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
@@ -793,6 +796,233 @@ function askText(title, text, value = "", { secret = false, action = "OK" } = {}
   });
 }
 
+function pickProjectFolder() {
+  return openDialog((box, done) => {
+    box.setAttribute("aria-label", "Open folder");
+    const header = el("header", "folder-heading"), mark = el("span", "folder-mark");
+    mark.append(icon("folderOpen"));
+    const heading = el("div");
+    heading.append(el("span", "folder-eyebrow", "PROJECT WORKSPACE"), el("h2", "", "Open folder"),
+      el("p", "", "Choose where to work. Your files stay on the machine running Freehand."));
+    const close = el("button", "icon folder-close");
+    close.type = "button";
+    close.setAttribute("aria-label", "Close folder picker");
+    close.append(icon("close"));
+    close.addEventListener("click", () => done(null));
+    header.append(mark, heading, close);
+    const body = el("div", "folder-body"), places = el("aside", "folder-places");
+    places.setAttribute("aria-label", "Project shortcuts");
+    places.append(el("h3", "", "Quick access"));
+    const shortcuts = el("div", "folder-shortcuts");
+    const breadcrumbs = el("nav", "folder-breadcrumbs");
+    breadcrumbs.setAttribute("aria-label", "Folder breadcrumbs");
+    const browser = el("div", "folder-browser");
+    const form = el("form", "folder-path");
+    const path = el("input"), go = el("button", "btn", "Go");
+    path.type = "text";
+    path.setAttribute("aria-label", "Folder path");
+    path.required = true;
+    path.autocomplete = "off";
+    path.spellcheck = false;
+    form.append(path, go);
+    const tools = el("div", "folder-tools"), search = el("label", "folder-search");
+    const filter = el("input");
+    filter.type = "search";
+    filter.placeholder = "Filter folders";
+    filter.setAttribute("aria-label", "Filter folders");
+    search.append(icon("search"), filter);
+    const newFolder = el("button", "btn folder-new", "New folder");
+    newFolder.prepend(icon("plus"));
+    newFolder.type = "button";
+    tools.append(search, newFolder);
+    const createForm = el("form", "folder-create");
+    createForm.hidden = true;
+    createForm.id = "folder-create";
+    newFolder.setAttribute("aria-controls", createForm.id);
+    const name = el("input"), create = el("button", "btn", "Create"), dismiss = el("button", "icon");
+    name.type = "text";
+    name.placeholder = "New folder name";
+    name.setAttribute("aria-label", "New folder name");
+    name.autocomplete = "off";
+    name.maxLength = 255;
+    create.type = "submit";
+    dismiss.type = "button";
+    dismiss.setAttribute("aria-label", "Cancel new folder");
+    dismiss.append(icon("close"));
+    const createError = el("p", "folder-create-error");
+    createError.setAttribute("role", "alert");
+    createForm.append(name, create, dismiss, createError);
+    const status = el("p", "folder-status"), list = el("div", "folder-list");
+    status.setAttribute("role", "status");
+    list.setAttribute("aria-label", "Folders");
+    list.tabIndex = 0;
+    const hint = el("p", "folder-keyboard", "↑ ↓ Move · Enter Open");
+    const actions = el("footer", "row folder-actions"), selected = el("div", "folder-selected");
+    selected.append(icon("folder"), el("span"));
+    const cancel = el("button", "btn", "Cancel"), select = el("button", "btn ink", "Select folder");
+    cancel.type = select.type = "button";
+    actions.append(selected, cancel, select);
+    browser.append(shortcuts, breadcrumbs, form, tools, createForm, status, list, hint);
+    body.append(places, browser);
+    box.append(header, body, actions);
+    let current = "", load = 0, timer, creating = false;
+    const active = () => box.open && box.contains(list);
+    const updateActions = () => {
+      filter.disabled = !current || creating;
+      newFolder.disabled = filter.disabled || list.hasAttribute("aria-busy");
+      select.disabled = newFolder.disabled || !createForm.hidden;
+    };
+    const showCreate = (show) => {
+      createForm.hidden = !show;
+      newFolder.setAttribute("aria-expanded", String(show));
+      createError.textContent = "";
+      updateActions();
+      if (show) { name.value = ""; name.focus(); }
+    };
+    const setLocation = (folder) => {
+      current = folder;
+      selected.title = folder;
+      selected.lastChild.textContent = folder || "Choose a folder to continue";
+    };
+    // Editing the path invalidates the previous choice, including requests already in flight.
+    const reset = (filtering = false) => {
+      clearTimeout(timer);
+      ++load;
+      list.replaceChildren();
+      list.removeAttribute("aria-busy");
+      status.classList.remove("error");
+      if (!filtering) {
+        setLocation("");
+        filter.value = "";
+        showCreate(false);
+      }
+    };
+    const navigate = async (target, filtering = false) => {
+      const focusList = list.contains(document.activeElement);
+      reset(filtering);
+      const request = load;
+      status.textContent = "Loading folders…";
+      list.setAttribute("aria-busy", "true");
+      updateActions();
+      try {
+        const query = new URLSearchParams({ path: target || "", q: filter.value });
+        const data = await api(`/api/folders?${query}`);
+        if (request !== load || !active()) return;
+        setLocation(data.path);
+        path.value = current;
+        shortcuts.replaceChildren();
+        const shortcut = (label, target, disabled = false) => {
+          const button = el("button", "btn", label);
+          button.type = "button";
+          button.disabled = disabled;
+          button.addEventListener("click", () => navigate(target));
+          shortcuts.append(button);
+        };
+        shortcut("Up", data.parent, !data.parent);
+        shortcut("Home", data.home);
+        for (const root of data.roots) shortcut(root, root);
+        breadcrumbs.replaceChildren();
+        for (const part of data.breadcrumbs || []) {
+          const button = el("button", "", part.name);
+          button.type = "button";
+          button.title = part.path;
+          if (part.path === current) button.setAttribute("aria-current", "location");
+          button.addEventListener("click", () => navigate(part.path));
+          if (breadcrumbs.childElementCount) breadcrumbs.append(icon("chev"));
+          breadcrumbs.append(button);
+        }
+        for (const folder of data.folders) {
+          const button = el("button", "folder-entry");
+          button.type = "button";
+          button.title = folder.path;
+          button.append(icon("folder"), el("span", "", folder.name), icon("chev"));
+          button.addEventListener("click", () => navigate(folder.path));
+          list.append(button);
+        }
+        status.textContent = data.truncated ? "Showing the first 500 folders. Use the filter to find more."
+          : data.folders.length ? `${plural(data.folders.length, "folder")} · Select this folder or open one below`
+          : filter.value ? "No matching folders." : "No subfolders. You can select this folder.";
+        if (!data.folders.length) {
+          const empty = el("div", "folder-empty");
+          empty.append(icon(filter.value ? "search" : "folderOpen"),
+            el("strong", "", filter.value ? "No folders found" : "A fresh start"),
+            el("span", "", filter.value ? "Try a different folder name." : "Select this folder or create a new one."));
+          list.append(empty);
+        }
+        list.scrollTop = 0;
+        if (focusList) list.focus();
+        if (breadcrumbs.lastElementChild) breadcrumbs.lastElementChild.scrollIntoView({ block: "nearest" });
+      } catch (err) {
+        if (request === load && active()) {
+          setLocation("");
+          status.textContent = err.message;
+          status.classList.add("error");
+        }
+      } finally {
+        if (request === load) {
+          list.removeAttribute("aria-busy");
+          updateActions();
+        }
+      }
+    };
+    for (const project of (view.overview?.projects || []).filter(p => !p.missing).slice(0, 6)) {
+      const button = el("button", "folder-place");
+      button.type = "button";
+      button.title = project.path;
+      const text = el("span");
+      text.append(el("b", "", project.name), el("small", "", short(project.path)));
+      button.append(icon("folder"), text);
+      button.addEventListener("click", () => navigate(project.path));
+      places.append(button);
+    }
+    places.append(el("p", "folder-private", "Local folders only. Selecting a project does not upload its files."));
+    newFolder.addEventListener("click", () => showCreate(createForm.hidden));
+    dismiss.addEventListener("click", () => { showCreate(false); newFolder.focus(); });
+    createForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (createForm.hidden || newFolder.disabled) return;
+      const request = load;
+      creating = true;
+      create.disabled = name.disabled = dismiss.disabled = true;
+      updateActions();
+      createError.textContent = "";
+      try {
+        const made = await api("/api/folders", { path: current, name: name.value });
+        if (request === load && active()) await navigate(made.path);
+      } catch (err) {
+        if (request === load && active()) createError.textContent = err.message;
+      } finally {
+        creating = false;
+        create.disabled = name.disabled = dismiss.disabled = false;
+        updateActions();
+      }
+    });
+    list.addEventListener("keydown", (event) => {
+      const buttons = [...list.querySelectorAll(".folder-entry")];
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || !buttons.length) return;
+      event.preventDefault();
+      const at = buttons.indexOf(document.activeElement);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+        : event.key === "ArrowDown" ? Math.min(at + 1, buttons.length - 1) : Math.max(at - 1, 0);
+      buttons[next].focus();
+    });
+    path.addEventListener("input", () => {
+      reset();
+      status.textContent = "Press Enter or Go to open this path.";
+    });
+    form.addEventListener("submit", (event) => { event.preventDefault(); navigate(path.value); });
+    filter.addEventListener("input", () => {
+      reset(true);
+      list.setAttribute("aria-busy", "true");
+      updateActions();
+      timer = setTimeout(() => { if (active()) navigate(current, true); }, 150);
+    });
+    cancel.addEventListener("click", () => done(null));
+    select.addEventListener("click", () => { if (!select.disabled) done(current); });
+    void navigate(view.cwd || "");
+  }, "folder-picker");
+}
+
 function confirmDialog(title, text, action, { danger = false, extra = null } = {}) {
   return openDialog((box, done) => {
     box.append(el("h2", "", title), el("p", "", text));
@@ -1567,6 +1797,9 @@ function sentFileList(files, remove) {
 const IMAGE_ONLY_TEXT = "(see the image)";
 function userNode(ev, sent) {
   const node = el("div", "you" + (ev.queued ? " queued" : ""));
+  node.dataset.speaker = "You";
+  node.setAttribute("role", "group");
+  node.setAttribute("aria-label", "Your message");
   if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
   const message = splitMessageFiles(ev.text);
   const hasImages = ev.pics?.length || ev.pictures?.length || ev.images;
@@ -2031,10 +2264,16 @@ function fillSay(node, text) {
   node.prepend(button);
   return node;
 }
-function sayNode(text, cls = "say", turn) {
+function responseNode(cls = "say", turn) {
   const node = el("div", cls);
   node.replyTurn = turn;
-  return fillSay(node, text);
+  node.dataset.speaker = "Freehand · AI";
+  node.setAttribute("role", "group");
+  node.setAttribute("aria-label", "Freehand response");
+  return node;
+}
+function sayNode(text, cls = "say", turn) {
+  return fillSay(responseNode(cls, turn), text);
 }
 
 function clockTime(ms) {
@@ -2237,8 +2476,7 @@ function showEvent(ev) {
     case "text":
       if (!view.text) {
         endGroup();
-        const node = add(el("div", "say"));
-        node.replyTurn = view.replyTurn;
+        const node = add(responseNode("say", view.replyTurn));
         view.text = paced(node, (raw) => renderMarkdown(node, raw), () => fillSay(node, node.dataset.raw));
         view.callNodes?.add(node);
         if (!view.replaying && !ev.buffered) freshly(node);
@@ -3253,6 +3491,7 @@ function commandPalette() {
 }
 
 function initPanelResize() {
+  const main = document.querySelector("main");
   for (const [id, prop, min, max, direction] of [
     ["side", "--sidebar-width", 210, 420, 1], ["drawer", "--drawer-width", 340, 900, -1],
   ]) {
@@ -3261,24 +3500,29 @@ function initPanelResize() {
     handle.setAttribute("role", "separator");
     handle.setAttribute("aria-label", `Resize ${id === "side" ? "sessions sidebar" : "details panel"}`);
     handle.setAttribute("aria-orientation", "vertical");
+    handle.setAttribute("aria-valuemin", String(min));
+    const limit = () => {
+      if (id !== "drawer" || !handle.offsetWidth) return max;
+      const chatMin = parseFloat(getComputedStyle(main).getPropertyValue("--chat-min-width"));
+      return Math.max(min, Math.min(max, panel.offsetWidth + main.offsetWidth - chatMin));
+    };
+    // The grid can constrain a saved size without a drag, for example when reopening the sidebar.
+    const sizes = new ResizeObserver(() => {
+      if (!handle.offsetWidth) return;
+      handle.setAttribute("aria-valuemax", String(Math.max(panel.offsetWidth, limit())));
+      handle.setAttribute("aria-valuenow", String(panel.offsetWidth));
+    });
+    sizes.observe(panel);
+    if (id === "drawer") sizes.observe(main);
     const set = (size, save = true) => {
       const reading = readingPosition();
-      const limit = id === "drawer" ? Math.min(max, innerWidth - 350) : max;
-      size = Math.round(Math.max(min, Math.min(limit, size)));
+      size = Math.round(Math.max(min, Math.min(limit(), size)));
       $("app").style.setProperty(prop, `${size}px`);
-      handle.setAttribute("aria-valuemin", String(min));
-      handle.setAttribute("aria-valuemax", String(Math.max(min, limit)));
-      handle.setAttribute("aria-valuenow", String(size));
       if (save) keep(`freehand.${id}Width`, size);
       restoreReading(reading);
     };
     const stored = recall(`freehand.${id}Width`, null);
     if (typeof stored === "number") set(stored, false);
-    else {
-      handle.setAttribute("aria-valuemin", String(min));
-      handle.setAttribute("aria-valuemax", String(max));
-      handle.setAttribute("aria-valuenow", String(id === "side" ? 264 : 500));
-    }
     handle.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
       event.preventDefault();
@@ -3304,7 +3548,6 @@ function initPanelResize() {
       const reading = readingPosition();
       $("app").style.removeProperty(prop);
       keep(`freehand.${id}Width`, null);
-      handle.setAttribute("aria-valuenow", String(Math.round(panel.getBoundingClientRect().width)));
       restoreReading(reading);
     });
     panel.append(handle);
@@ -3978,6 +4221,10 @@ function hasDraft(id) {
   return Boolean((drafts[id] || "").trim() || draftImages[id]?.length || draftFiles[id]?.length);
 }
 
+function visibleSessionRows() {
+  return [...$("sessions").querySelectorAll(".row")].filter((row) => row.checkVisibility());
+}
+
 function sessionRow(s, meta = sessionTime(s), project = false) {
   if (!(s.id in seen) || readingSession(s.id)) markSeen(s.id, s.updated);
   const busy = rowBusy(s), unread = unreadRow(s);
@@ -4051,7 +4298,7 @@ function sessionRow(s, meta = sessionTime(s), project = false) {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
     if (!view.sidebar && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
-      const rows = [...$("sessions").querySelectorAll(".row")];
+      const rows = visibleSessionRows();
       const next = rows[rows.indexOf(row) + (event.key === "ArrowDown" ? 1 : -1)];
       if (next) next.focus(); else if (event.key === "ArrowUp" && !find.parentNode.hidden) find.focus();
     }
@@ -4111,10 +4358,12 @@ function renameProject(p) {
   field.select();
 }
 
+const projectConversationsId = (path) => `project-conversations-${encodeURIComponent(path)}`;
+
 function projectHead(p, open, browse = false) {
   const head = el("div", "proj-head");
-  head.setAttribute("role", "button");
-  head.tabIndex = 0;
+  head.setAttribute("role", browse ? "button" : "group");
+  head.tabIndex = browse ? 0 : -1;
   head.title = short(p.path) + (p.missing ? " (this folder is gone)" : "");
   const tools = el("span", "tools");
   const tool = (name, label, action) => {
@@ -4140,7 +4389,20 @@ function projectHead(p, open, browse = false) {
   // a closed folder for a folded project, an open one for a project whose conversations show
   const mark = icon(open ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
-  head.append(mark, el("span", "name raw", p.name), tools);
+  head.append(mark, el("span", "name raw", p.name));
+  let dropdown;
+  if (!browse) {
+    dropdown = el("button", "sidebar-dropdown project-toggle");
+    dropdown.type = "button";
+    dropdown.dataset.project = p.path;
+    dropdown.title = `${open ? "Collapse" : "Expand"} conversations in ${p.name}`;
+    dropdown.setAttribute("aria-label", dropdown.title);
+    dropdown.setAttribute("aria-expanded", String(open));
+    dropdown.setAttribute("aria-controls", projectConversationsId(p.path));
+    dropdown.append(icon("chev"));
+    head.append(dropdown);
+  }
+  head.append(tools);
   if (browse) {
     head.classList.add("row", "folder");
     head.classList.toggle("current", open);
@@ -4152,6 +4414,16 @@ function projectHead(p, open, browse = false) {
     keep("folded", [...view.folded]);
     drawSessions();
   };
+  if (dropdown) {
+    dropdown.addEventListener("click", (event) => { event.stopPropagation(); fold(); });
+    dropdown.addEventListener("keydown", (event) => {
+      if (event.key === "F2" && !p.missing) { event.preventDefault(); renameProject(p); return; }
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if ((event.key === "ArrowLeft") === open) fold();
+    });
+  }
   head.addEventListener("click", fold);
   head.addEventListener("contextmenu", (event) => {
     event.preventDefault();
@@ -4305,9 +4577,17 @@ function drawSessions() {
   if (active?.matches(".proj-head input")) return;  // polling must not discard a name being edited
   const focused = root.contains(active) ? active.closest?.(".row, .proj-head") : null;
   const menu = focused?.querySelector("[data-menu]")?.dataset.menu;
+  const section = focused?.closest("#sessions > *");
+  const project = active?.matches(".project-toggle") ? active.dataset.project : null;
   drawSessionLists();
-  if (menu && menu !== view.menuFrom?.dataset.menu) {
-    const button = [...root.querySelectorAll("[data-menu]")].find((b) => b.dataset.menu === menu);
+  if (project !== null) {
+    const button = [...root.querySelectorAll(".project-toggle")].find((b) => b.dataset.project === project);
+    button?.focus({ preventScroll: true });
+    root.scrollTop = scroll;
+  } else if (menu && menu !== view.menuFrom?.dataset.menu) {
+    const matches = [...root.querySelectorAll("[data-menu]")].filter((button) => button.dataset.menu === menu
+      && button.closest(".row, .proj-head")?.checkVisibility());
+    const button = matches.find((node) => section?.contains(node)) || matches[0];
     const target = active.tagName === "BUTTON" ? button : button?.closest(".row, .proj-head");
     target?.focus({ preventScroll: true });
     root.scrollTop = scroll;
@@ -4374,8 +4654,11 @@ function drawSessionLists() {
   for (const p of shown) {
     const open = !view.folded.has(p.path);
     const box = el("section", "proj" + (open ? " open" : "") + (p.path === place() ? " here" : ""));
-    box.append(projectHead(p, open));
-    if (open) appendSessions(box, p);
+    const conversations = el("div", "project-conversations");
+    conversations.id = projectConversationsId(p.path);
+    conversations.hidden = !open;
+    box.append(projectHead(p, open), conversations);
+    if (open) appendSessions(conversations, p);
     list.append(box);
   }
   if (!projects.length) list.append(el("div", "none", "No projects yet"));
@@ -4417,8 +4700,10 @@ function markStuck() {
 function setupSection(id) {
   const box = $(id), head = box.querySelector(".side-head"), root = $("sessions");
   head.before(el("div", "side-mark"));
-  head.querySelector("h2").after(icon("chev"));    // after the name, as a hint: the name keeps its place
   const toggle = head.querySelector("h2 button");
+  toggle.classList.add("section-toggle");
+  toggle.append(icon("chev"));
+  toggle.setAttribute("aria-controls", box.querySelector(":scope > div[id]").id);
   const fold = (on) => {
     box.classList.toggle("folded", on);
     toggle.setAttribute("aria-expanded", String(!on));
@@ -4436,6 +4721,12 @@ function setupSection(id) {
     } else fold(!box.classList.contains("folded"));
     markStuck();
   };
+  toggle.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    fold(event.key === "ArrowLeft");
+    markStuck();
+  });
   head.addEventListener("click", (event) => { if (!event.target.closest(".side-tools")) act(); });
   box.classList.toggle("folded", view.sectionsFolded.has(id));
   toggle.setAttribute("aria-expanded", String(!view.sectionsFolded.has(id)));
@@ -4607,7 +4898,13 @@ function welcome(still = false) {
     // chosen, and its sessions and state still on their way: the name is already its own, and shows it is coming
     if (view.going) { where.classList.add("loading"); where.setAttribute("aria-busy", "true"); }
     where.addEventListener("click", () => pickProject(where));
-    box.append(where);
+    const workspace = el("div", "welcome-workspace");
+    const open = el("button", "btn welcome-open", "Open folder");
+    open.type = "button";
+    open.prepend(icon("folderOpen"));
+    open.addEventListener("click", () => addProject());
+    workspace.append(where, open);
+    box.append(workspace, el("p", "welcome-workspace-note", "Choose a project folder, or just start a conversation."));
   }
   return box;
 }
@@ -7542,9 +7839,12 @@ const showContext = guard(async () => {
 });
 
 // ---- settings -----------------------------------------------------------------------------------------------------
-const TABS = [["defaults", "General"], ["appearance", "Appearance"], ["shortcuts", "Shortcuts"],
-              ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"],
-              ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
+const TABS = [
+  ["defaults", "General", "gear"], ["appearance", "Appearance", "sun"], ["shortcuts", "Shortcuts", "keyboard"],
+  ["account", "Models", "layers"], ["context", "Context", "overview"], ["mcp", "MCP servers", "terminal"],
+  ["skills", "Skills", "star"], ["usage", "Usage", "activity"], ["workspaces", "Workspaces", "folder"],
+  ["trash", "Trash", "trash"], ["about", "About", "info"],
+];
 const SETTINGS_GROUPS = { mcp: "Tools", usage: "Data", about: "Freehand" };
 // what each page is for, under its title: one line, in the person's terms
 const SETTINGS_HEADS = {
@@ -7996,10 +8296,11 @@ async function openSettings(tab = null, adding = null) {
         window.freehandWorkbench.render(extra, more);
       }
     };
-    for (const [id, label] of TABS) {
+    for (const [id, label, glyph] of TABS) {
       if (SETTINGS_GROUPS[id]) nav.append(el("h3", "settings-group", SETTINGS_GROUPS[id]));
       const button = el("button", "", label);
       button.type = "button";
+      button.prepend(icon(glyph));
       button.dataset.tab = id;
       button.addEventListener("click", () => { tab = id; confirming = null; page.scrollTop = 0; draw(); });
       nav.append(button);
@@ -8041,7 +8342,7 @@ $("menu").append(icon("menu"));
 $("more").append(icon("moreVertical"));
 $("attach").append(icon("plus"));
 $("new").prepend(icon("plus"));
-$("add-project").append(icon("plus"));
+$("add-project").append(icon("folder"), el("span", "", "Open folder"));
 $("new-conversation").append(icon("plus"));
 for (const id of SECTIONS) setupSection(id);
 $("sessions").addEventListener("scroll", markStuck, { passive: true });
@@ -8346,8 +8647,8 @@ find.addEventListener("input", () => {
 });
 find.addEventListener("keydown", (event) => {
   if (event.key === "Escape") { event.stopPropagation(); search(false); $("input").focus(); }
-  if (event.key === "Enter") { event.preventDefault(); $("sessions").querySelector(".row")?.click(); }
-  if (event.key === "ArrowDown") { event.preventDefault(); $("sessions").querySelector(".row")?.focus(); }
+  if (event.key === "Enter") { event.preventDefault(); visibleSessionRows()[0]?.click(); }
+  if (event.key === "ArrowDown") { event.preventDefault(); visibleSessionRows()[0]?.focus(); }
 });
 find.addEventListener("blur", () => { if (!find.value) search(false); });
 for (const node of [log, $("drawer-body")]) {
@@ -8496,8 +8797,7 @@ const newConversation = () => {
 };
 const addProject = guard(async (folder) => {
   const picked = folder || (desktop ? await desktop.pickFolder()
-    : await askText("Add a project", "A folder on this machine to work in, as a path.", view.cwd || "",
-                    { action: "Add" }));
+    : await pickProjectFolder());
   if (!picked) return;
   await openFolder((await api("/api/projects", { path: picked })).path);
 });

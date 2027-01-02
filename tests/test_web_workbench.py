@@ -519,7 +519,7 @@ def test_history_opened_during_a_commit_shows_the_new_commit(client, chrome_page
     page.eval("releaseCommit()")
     page.wait_for("document.querySelectorAll('.commit-row').length === 2")
     assert page.eval("document.querySelector('.git-tabs .on').dataset.name") == "History"
-    assert page.eval("document.querySelector('.commit-row').textContent").endswith("second")
+    assert page.eval("document.querySelector('.commit-row .commit-subject').textContent") == "second"
     page.eval("document.querySelector('.git-tabs [data-name=Changes]').click()")
     assert page.eval("document.querySelector('.git-files').textContent.includes('Nothing to commit')")
 
@@ -662,7 +662,7 @@ def test_late_git_patches_do_not_replace_the_last_file_or_commit(client, chrome_
     page.wait_for("document.querySelector('.git-patch')?.textContent.includes('edited a.txt')")
     if history:
         page.eval("document.querySelector('.git-tabs [data-name=History]').click()")
-        first, second = ".commit-row:nth-child(2)", ".commit-row:first-child"
+        first, second = ".git-history-item:nth-child(2) .commit-row", ".git-history-item:first-child .commit-row"
     else:
         first, second = '[data-path="a.txt"] .file-name', '[data-path="b.txt"] .file-name'
     page.eval("window.realApi = api; api = async (path, body) => { "

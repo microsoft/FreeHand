@@ -1119,7 +1119,7 @@ def test_web_e2e_the_opening_animation_is_on_the_chosen_theme(tmp_path, isolated
         chrome_page.wait_for("!window.__beforeReload && Boolean(document.querySelector('#splash svg .word path'))")
         assert chrome_page.eval("document.documentElement.dataset.theme") == "dark"
         splash = "getComputedStyle(document.getElementById('splash')).backgroundColor"
-        assert chrome_page.eval(splash) == "rgb(15, 15, 17)"
+        assert chrome_page.eval(splash) == "rgb(36, 41, 51)"
         word = "document.querySelector('#splash .word path').getAttribute('fill')"
         assert chrome_page.eval(word) == "rgb(245,245,242)"
         chrome_page.wait_for("!document.getElementById('splash')", timeout=10)
@@ -1131,7 +1131,7 @@ def test_web_e2e_the_opening_animation_is_on_the_chosen_theme(tmp_path, isolated
         chrome_page.wait_for(f"typeof view !== 'undefined' && view.overview && {word} === 'rgb(11,11,12)'")
         chrome_page.eval("applyTheme('dark')")                 # as the settings, read once the page is up, say
         chrome_page.wait_for(f"{word} === 'rgb(245,245,242)'")
-        assert chrome_page.eval(splash) == "rgb(15, 15, 17)"
+        assert chrome_page.eval(splash) == "rgb(36, 41, 51)"
         chrome_page.wait_for("!document.getElementById('splash')", timeout=10)
         assert not chrome_page.exceptions
     finally:

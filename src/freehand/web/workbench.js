@@ -50,6 +50,7 @@
     else commitDrafts.delete(root);
     saveCommitDrafts();
   }
+  const historyQueries = new Map();                        // keep a Git refresh from discarding a typed filter
   const filesAt = new Map();                          // the Files list's folder and options, per conversation
   // pages of the settings window (the workbench draws them there) and the settings tab each is on
   const settingsTab = { workspaces: "workspaces", usage: "usage", trash: "trash",
@@ -299,7 +300,7 @@
         button(tr("Try again"), () => render(key, host, options)));
     }
   }
-  async function open(key = selected) {
+  async function open(key = selected, options = {}) {
     await ready;
     if (key === "terminal") { window.freehandPanels?.terminal.show(); return; }
     if (settingsTab[key]) {
@@ -332,12 +333,12 @@
     }
     const body = el("div", "workbench");
     body.dataset.section = key;
-    openDrawer("workbench", section[1], [iconButton("refresh", "Refresh", () => open(key), "refresh")],
-      [body]);
+    const refresh = () => open(key, key === "git" ? { tab: body.querySelector(".git-tabs .on")?.dataset.name } : {});
+    openDrawer("workbench", section[1], [iconButton("refresh", "Refresh", refresh, "refresh")], [body]);
     if (["files", "git", "preview"].includes(key) && !sid) { explainFolder(body); return; }
     body.append(text(tr("Loading…")));
     try {
-      await panels[key](body, sid);
+      await panels[key](body, sid, options);
     } catch (error) {
       if (active(body)) body.replaceChildren(text(error.message, "wb-error"),
         button(tr("Try again"), () => open(key)));
@@ -704,7 +705,7 @@
       body.replaceChildren(bar, search, tree);
       await load();
     },
-    async git(body, sid, { keepTab = false } = {}) {
+    async git(body, sid, { keepTab = false, tab = null } = {}) {
       const data = await request("git", {}, sid);
       if (!active(body)) return;
       if (data.repo === false) {                      // nothing went wrong and nothing would change on a second try
@@ -760,7 +761,7 @@
       more.setAttribute("aria-haspopup", "menu");
       const heading = row(summary, more);
       heading.classList.add("git-heading");
-      const shown = keepTab && body.querySelector(".git-tabs .on")?.dataset.name || "Changes";
+      const shown = tab || keepTab && body.querySelector(".git-tabs .on")?.dataset.name || "Changes";
       body.replaceChildren(heading, tabs, content);
       let patchRequest = 0;
       const views = {
@@ -870,17 +871,121 @@
           if (data.files.length) show(data.files[0]).catch(() => {});
         },
         History() {
-          content.replaceChildren();
-          const detail = el("pre", "git-patch");
-          for (const line of data.log.split("\n").filter(Boolean)) {
-            content.append(button(line, async () => {
+          const lines = data.log.split("\n").filter(Boolean);
+          const list = el("ol", "git-history-list"), search = el("input", "wb-filter git-history-search");
+          list.setAttribute("aria-label", "Commit history");
+          search.type = "search";
+          search.placeholder = "Search commits";
+          search.setAttribute("aria-label", "Search commits");
+          search.title = "Filter by message, author or commit ID";
+          search.disabled = !lines.length;
+          search.value = historyQueries.get(data.root) || "";
+          const count = el("span", "git-history-count"), empty = text("", "git-history-empty");
+          count.setAttribute("role", "status");
+          const detail = el("section", "git-history-detail"), patch = el("pre", "git-patch");
+          detail.id = `git-history-detail-${sid || "project"}`;
+          detail.hidden = true;
+          patch.tabIndex = 0;
+          const message = el("p", "git-commit-subject raw"), status = text("", "git-history-status");
+          status.setAttribute("role", "status");
+          const detailsHead = el("div", "git-history-detail-head"), detailsName = el("strong");
+          const entries = [];
+          const clear = () => {
+            ++patchRequest;
+            detail.hidden = true;
+            detail.removeAttribute("aria-busy");
+            for (const { open } of entries) {
+              open.setAttribute("aria-pressed", "false");
+              open.setAttribute("aria-expanded", "false");
+            }
+          };
+          const close = iconButton("close", "Close commit preview", () => {
+            const selected = list.querySelector('[aria-pressed="true"]');
+            clear();
+            selected?.focus();
+          });
+          detailsHead.append(detailsName, close);
+          detail.append(detailsHead, message, status, patch);
+          for (const [index, line] of lines.entries()) {
+            const [sha, author, age, ...subject] = line.split("\t");
+            const title = subject.join("\t");
+            const item = el("li", "git-history-item"), meta = el("span", "commit-meta");
+            const open = el("button", "btn commit-row");
+            open.type = "button";
+            open.addEventListener("click", guard(async () => {
               const id = ++patchRequest;
-              const found = await request("git-commit", { commit: line.split("\t")[0] }, sid);
-              if (id !== patchRequest || !active(detail)) return;
-              detail.textContent = found.patch + (found.cut ? "\n[Truncated]" : "");
-            }, "commit-row"));
+              for (const entry of entries) {
+                entry.open.setAttribute("aria-pressed", String(entry.open === open));
+                entry.open.setAttribute("aria-expanded", String(entry.open === open));
+              }
+              detail.hidden = false;
+              detail.setAttribute("aria-busy", "true");
+              detailsName.textContent = `Commit ${sha}`;
+              message.textContent = title;
+              status.classList.remove("wb-error");
+              status.textContent = "Loading changes…";
+              patch.textContent = "";
+              try {
+                const found = await request("git-commit", { commit: sha }, sid);
+                if (id !== patchRequest || !active(detail)) return;
+                patch.textContent = found.patch || "No textual difference.";
+                status.textContent = found.cut ? "Diff truncated" : "";
+                detail.scrollIntoView({ block: "nearest" });
+              } catch (error) {
+                if (id === patchRequest && active(detail)) {
+                  status.textContent = error.message;
+                  status.classList.add("wb-error");
+                }
+              } finally {
+                if (id === patchRequest) detail.removeAttribute("aria-busy");
+              }
+            }));
+            open.title = title;
+            open.dataset.commit = sha;
+            open.setAttribute("aria-pressed", "false");
+            open.setAttribute("aria-expanded", "false");
+            open.setAttribute("aria-controls", detail.id);
+            meta.append(el("code", "commit-id", sha));
+            if (!index) meta.append(el("span", "commit-head", "HEAD"));
+            const who = el("span", "commit-author", author);
+            who.title = author;
+            meta.append(who, el("span", "commit-age", age));
+            open.append(el("span", "commit-subject", title), meta);
+            const copyHash = iconButton("copy", "Copy commit ID", () => copy(sha, "commit ID copied", copyHash),
+              "commit-copy");
+            item.append(open, copyHash);
+            list.append(item);
+            entries.push({ item, open, key: line.toLocaleLowerCase() });
           }
-          content.append(detail, el("h3", "", "Stashes"), el("pre", "", data.stashes.join("\n") || "No stashes"));
+          const filter = () => {
+            const query = search.value.trim().toLocaleLowerCase();
+            if (search.value) historyQueries.set(data.root, search.value); else historyQueries.delete(data.root);
+            let shown = 0;
+            for (const entry of entries) {
+              entry.item.hidden = !entry.key.includes(query);
+              if (!entry.item.hidden) ++shown;
+              else if (entry.open.getAttribute("aria-pressed") === "true") clear();
+            }
+            count.textContent = query ? tr("$1 of $2 commits", shown, lines.length) : plural(lines.length, "commit");
+            empty.hidden = Boolean(shown);
+            empty.textContent = lines.length ? "No matching commits." : "No commits yet.";
+          };
+          search.addEventListener("input", filter);
+          list.addEventListener("keydown", (event) => {
+            if (!event.target.matches(".commit-row")) return;
+            const buttons = entries.filter((entry) => !entry.item.hidden).map((entry) => entry.open);
+            const index = buttons.indexOf(event.target);
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const at = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+              : Math.max(0, Math.min(buttons.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)));
+            buttons[at]?.focus();
+          });
+          const caption = el("div", "git-history-caption");
+          caption.append(el("strong", "", "Recent commits"), count);
+          content.replaceChildren(caption, search, list, empty, detail, el("h3", "", "Stashes"),
+            el("pre", "git-stashes", data.stashes.join("\n") || "No stashes"));
+          filter();
         },
         Branches() {
           content.replaceChildren();

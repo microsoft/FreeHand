@@ -63,14 +63,13 @@ def test_what_the_person_sent_is_a_bubble_on_the_right_as_wide_as_its_words(page
         page.wait_for("document.querySelectorAll('#log > .you > .text').length === 2")
         assert page.eval("""(() => {
           const box = n => n.getBoundingClientRect();
-          const [short, long] = [...document.querySelectorAll('#log > .you')].map(n => [box(n), box(n.firstChild)]);
+          const [short, long] = [...document.querySelectorAll('#log > .you')].map(box);
           const say = box(document.querySelector('#log > .say')), field = box(document.querySelector('#composer'));
-          const style = getComputedStyle(document.querySelector('#log > .you > .text'));
-          return short[1].width < short[0].width / 2 && short[1].height < 48        // a few words stay a few words
-            && Math.abs(short[1].right - short[0].right) < 1 && Math.abs(long[1].right - long[0].right) < 1
-            && Math.abs(short[0].left - say.left) < 1 && Math.abs(short[0].right - say.right) < 1
-            && long[1].left - long[0].left >= 16 && long[1].height > 60            // a long one wraps short of the row
-            && short[1].width < field.width / 2                                    // and is not a second composer
+          const text = box(document.querySelector('#log > .you > .text'));
+          const style = getComputedStyle(document.querySelector('#log > .you'));
+          return short.width < field.width / 2 && text.height < 48              // a few words stay a few words
+            && Math.abs(short.right - long.right) < 1 && Math.abs(short.right - say.right) < 1
+            && short.left > say.left && long.left - say.left >= 16 && long.height > 60
             && style.borderTopColor === 'rgba(0, 0, 0, 0)' && document.documentElement.scrollWidth <= innerWidth;
         })()""")
     page.set_viewport(1440, 900)
