@@ -294,6 +294,26 @@ async def status(client: Any) -> dict:
     return {"authenticated": info.is_authenticated, "login": info.login or ""}
 
 
+async def policy_preflight(client: Any, sdk: Any) -> dict:
+    # Omit the working directory so the SDK won't run an organization's policy helper.
+    try:
+        result = await client.rpc.managed_settings.resolve(sdk.ManagedSettingsResolveRequest())
+    except Exception:
+        # Service errors may contain account or policy details.
+        raise CopilotError("Signed in with GitHub Copilot. The SDK could not retrieve policy. "
+                           "Check your connection and SDK installation.") from None
+    # A device-only result or a failed refresh served from cache cannot confirm the account's current policy.
+    data = result.resolved.to_dict() if result.resolved else {}
+    if (not result.account or result.diagnostics or data.get("failClosed", True)
+            or data.get("policyHelperFailure") or data.get("sandboxEnabledByUndeterminedPolicy")):
+        return {"policy": "unresolved"}
+    try:
+        check_policy(data)
+    except CopilotError:
+        return {"policy": "unsupported"}
+    return {"policy": "clear"}
+
+
 def storage_decision(request: dict) -> bool:
     # Only an explicit true is consent to a credential file; anything else leaves the sign-in unsaved.
     return request.get("allow_plaintext") is True
@@ -381,7 +401,9 @@ async def serve(emit: Callable[[dict], Any]) -> None:
                     info = await status(client)
                     if not info["authenticated"]:
                         raise CopilotError("Not signed in with GitHub Copilot. Run `freehand login copilot`.", 401)
-                    if operation == "models":
+                    if operation == "policy":
+                        result = await policy_preflight(client, sdk)
+                    elif operation == "models":
                         result = {"status": info, "models": [{"slug": m.id, "name": m.name}
                                                              for m in await client.list_models()]}
                     elif operation == "call":

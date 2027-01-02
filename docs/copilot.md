@@ -61,6 +61,28 @@ because that Python runs isolated (`-I`). For that, on Windows, or for an instal
 For a separate adapter environment, `FREEHAND_COPILOT_PYTHON` can name its Python executable. That environment must
 contain both this version of Freehand and the pinned Copilot SDK.
 
+## Check policy before the first prompt
+
+Signing in can succeed even when your organization requires controls that Freehand cannot enforce.
+Run this optional check before starting a session.
+
+```bash
+freehand check --provider copilot --policy-only
+```
+
+The SDK checks sign-in and resolves account and device policy. It may use its cache or contact Copilot.
+Freehand does not open a session, list models, send a prompt, run tools or print policy details.
+
+- Exit 0 means the preliminary check found no incompatible controls. Session checks still apply, including any
+  policy specific to the working directory. This check does not test model access.
+- On exit 1, the message tells you whether you need to sign in, the SDK request failed, Freehand could not
+  confirm policy or the controls are incompatible. For uncertain or incompatible policy, use an approved
+  Copilot client.
+- Exit 2 means the selected connection or options are incompatible with this check. Use the official Copilot
+  connection without a custom endpoint, authentication method or API key variable.
+
+Omitting `--policy-only` runs the live check and consumes Copilot usage.
+
 ## Credentials and usage
 
 - The official runtime performs OAuth and manages credentials. Its state directory is `$FREEHAND_HOME/copilot-sdk`

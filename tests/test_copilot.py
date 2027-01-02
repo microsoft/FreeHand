@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -688,6 +689,148 @@ def test_tui_copilot_login_is_offered_without_changing_other_choices(monkeypatch
 def test_organization_controls_fail_closed(snapshot):
     with pytest.raises(copilot.CopilotError, match="managed settings"):
         copilot_bridge.check_policy(snapshot)
+
+
+@pytest.mark.parametrize("case, expected", [
+    ("signed-out", "freehand login copilot"),
+    ("service-error", "could not retrieve policy"),
+    ("device-only", "unresolved"),
+    ("warning", "unresolved"),
+    (None, "unresolved"),
+    ({}, "unresolved"),
+    ({"failClosed": True, "managedKeys": ["private"]}, "unresolved"),
+    ({"failClosed": False, "policyHelperFailure": {"details": "private"}}, "unresolved"),
+    ({"failClosed": False, "sandboxEnabledByUndeterminedPolicy": True}, "unresolved"),
+    ({"failClosed": False, "managedKeys": ["private"]}, "unsupported"),
+    ({"failClosed": False, "bypassPermissionsDisabled": True}, "unsupported"),
+    ({"failClosed": False, "managedKeys": []}, "clear"),
+])
+def test_policy_preflight_uses_only_server_rpc_and_returns_no_policy_data(monkeypatch, case, expected):
+    calls, replies = [], []
+
+    async def status():
+        calls.append("status")
+        return NS(is_authenticated=case != "signed-out", login="private")
+
+    async def resolve(request):
+        calls.append(("resolve", vars(request)))
+        if case == "service-error":
+            raise RuntimeError("HTTP 403: private")
+        data = {"failClosed": False} if isinstance(case, str) else case
+        return NS(account=None if case == "device-only" else "private",
+                  diagnostics=["private"] if case == "warning" else [],
+                  resolved=NS(to_dict=lambda: data) if data is not None else None)
+
+    async def stop():
+        calls.append("stop")
+
+    client = NS(get_auth_status=status, rpc=NS(managed_settings=NS(resolve=resolve)), stop=stop)
+    sdk = NS(ManagedSettingsResolveRequest=Wire)
+    module = NS(CopilotClient=lambda **kw: client, RuntimeConnection=NS(for_inprocess=Wire), rpc=sdk)
+    monkeypatch.setitem(sys.modules, "copilot", module)
+    monkeypatch.setitem(sys.modules, "copilot.rpc", sdk)
+    monkeypatch.setitem(sys.modules, "copilot._generated.rpc", NS(_InternalServerRpc=None))
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"operation": "policy"}\n'))
+    asyncio.run(copilot_bridge.serve(replies.append))
+    assert calls == (["status", "stop"] if case == "signed-out" else ["status", ("resolve", {}), "stop"])
+    assert "private" not in str(replies)
+    if isinstance(case, str) and case in ("signed-out", "service-error"):
+        assert expected in replies[0]["error"]
+    else:
+        assert replies == [{"result": {"policy": expected}}]
+
+
+@pytest.mark.parametrize("policy, code, message", [
+    ("clear", 0, "session checks still apply"),
+    ("unsupported", 1, "cannot enforce"),
+    ("unresolved", 1, "could not confirm"),
+])
+def test_policy_only_skips_live_check_even_without_bash(monkeypatch, capsys, isolated_home, policy, code, message):
+    calls = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(cli.osutil, "find_bash", lambda: None)
+    monkeypatch.setattr(cli.runtime, "Agent", lambda *args: pytest.fail("started a live check"))
+
+    def request(self, operation, data, **kwargs):
+        calls.append((operation, data))
+        return {"policy": policy}
+
+    monkeypatch.setattr(copilot.Bridge, "request", request)
+    assert cli.main(["check", "--provider", "copilot", "--policy-only"]) == code
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert "Signed in" in output and message in output
+    assert ("approved Copilot client" in output) == (code == 1)
+    assert calls == [("policy", None)]
+    assert not (isolated_home / "copilot-status.json").exists()
+    assert cli.main(["check", "--provider", "copilot"]) == 2
+    assert "Git for Windows" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("options", [
+    ["--provider", "anthropic"],
+    ["--provider", "openai-responses", "--model", "gpt-6.3-astra"],
+    ["openai", "--model", "gpt-6.3-astra"],
+    ["gemini", "--provider", "copilot"],
+    ["--provider", "copilot", "--api-base", "https://example.org"],
+    ["--provider", "copilot", "--api-key-env", "CUSTOM_KEY"],
+])
+def test_policy_only_rejects_other_routes_before_any_live_check(monkeypatch, capsys, options):
+    monkeypatch.setattr(auth, "Store", lambda: pytest.fail("looked for live check credentials"))
+    monkeypatch.setattr(copilot, "invoke", lambda *a, **kw: pytest.fail("started the SDK"))
+    assert cli.main(["check", *options, "--policy-only"]) == 2
+    assert "--provider copilot" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("settings", [
+    {"provider": "openai-responses", "model": "gpt-6.3-astra"},
+    {"provider": "copilot", "gateway": {"api_base": "https://example.org"}},
+])
+def test_policy_only_rejects_non_copilot_defaults_before_model_setup(monkeypatch, settings):
+    session.write_settings(settings)
+    monkeypatch.setattr(session, "new_config", lambda *a, **kw: pytest.fail("configured another provider"))
+    assert cli.main(["check", "--policy-only"]) == 2
+
+
+@pytest.mark.parametrize("options", [[], ["--provider", "copilot"]])
+@pytest.mark.parametrize("settings", [
+    {"api_base": "https://example.org"},
+    {"api_key_env": "CUSTOM_KEY"},
+    {"auth": "api_key"},
+    {"auth": "none"},
+    {"request_extra": {"model": "other"}},
+    {"max_output_tokens": 100},
+    {"model_options": {"auto": {"max_output_tokens": 100}}},
+    {"model_options": ["invalid"]},
+    {"model_options": {"auto": ["invalid"]}},
+    {"api_base": "https://[bad.address"},
+])
+def test_policy_only_checks_effective_copilot_settings_before_sdk(monkeypatch, settings, options):
+    session.write_settings({"provider": "copilot", **settings})
+    monkeypatch.setattr(copilot, "invoke", lambda *a, **kw: pytest.fail("started the SDK"))
+    assert cli.main(["check", *options, "--policy-only"]) == 2
+
+
+def test_policy_only_explicit_copilot_ignores_another_providers_gateway(monkeypatch):
+    session.write_settings({"provider": "openai-responses", "auth": "api_key", "api_key_env": "CUSTOM_KEY",
+                            "gateway": {"api_base": "https://example.org"}})
+    monkeypatch.setattr(copilot, "invoke", lambda operation: {"policy": "clear"})
+    assert cli.main(["--provider", "copilot", "check", "--policy-only"]) == 0
+
+
+@pytest.mark.parametrize("reply", [None, {}, {"policy": "private"}])
+def test_policy_only_rejects_invalid_replies_without_claiming_sign_in(monkeypatch, capsys, reply):
+    monkeypatch.setattr(copilot, "invoke", lambda operation: reply)
+    assert cli.main(["check", "--provider", "copilot", "--policy-only"]) == 1
+    out = capsys.readouterr()
+    assert not out.out and "adapter" in out.err and "private" not in out.err and "Signed in" not in out.err
+
+
+def test_policy_only_reports_missing_sdk_for_default_copilot_connection(monkeypatch, capsys):
+    session.save_setting("provider", "copilot")
+    monkeypatch.setattr(copilot, "available", lambda: False)
+    assert cli.main(["check", "--policy-only"]) == 1
+    assert "Install Copilot support" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("limit_first", [False, True])
