@@ -224,6 +224,10 @@ are respected without shortening a long delay. After HTTP retries, only server a
 5xx requests. Typed rate limits and interrupted streams use the stream retry count; quota, authentication and
 invalid-request errors stop. An expired ChatGPT access token is refreshed once.
 
+On Responses streams, 4,096 consecutive whitespace characters outside a JSON string in one tool call's
+arguments stop the attempt, even if data keeps arriving. Freehand discards the partial response and retries
+at most once within `stream_max_retries` and `retry_budget_s`. This applies to both SSE and WebSockets.
+
 When a remote connection cannot be established, the default is to keep the turn alive: after request retries,
 wait 5, 10, 20, 40, then 60 seconds between new batches. Stop interrupts the wait immediately. Set
 `unbounded_connection_retries` to `false` for bounded unattended runs. A refused local endpoint stops after

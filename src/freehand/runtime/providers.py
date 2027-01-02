@@ -80,6 +80,10 @@ class StreamInterrupted(Exception):
     """The stream ended before its final event; the request did not succeed."""
 
 
+class ArgumentWhitespaceLoop(StreamInterrupted):
+    """The model is streaming JSON padding, not a transport failure."""
+
+
 class StreamStalled(TimeoutError):
     """The connection stayed alive on keep-alives, but no part of the reply came within the idle limit."""
 
@@ -144,17 +148,64 @@ def iter_sse(lines: Any) -> Iterator[tuple[str | None, str]]:
         yield event, "\n".join(data)
 
 
+class _ArgumentStream:
+    """Count consecutive JSON whitespace outside strings without buffering the arguments."""
+
+    def __init__(self) -> None:
+        self.quoted = self.escaped = False
+        self.padding = 0
+
+    def feed(self, chunk: str) -> None:
+        for char in chunk:
+            if self.quoted:
+                if self.escaped:
+                    self.escaped = False
+                elif char == "\\":
+                    self.escaped = True
+                elif char == '"':
+                    self.quoted = False
+            elif char in " \t\r\n":
+                self.padding += 1
+                if self.padding >= 4096:
+                    raise ArgumentWhitespaceLoop("the model streamed 4096 whitespace characters between JSON tokens "
+                                                 "in a tool call")
+            else:
+                self.padding = 0
+                self.quoted = char == '"'
+
+
 class _ResponseItems:
     """A replayed done event replaces the item at that index, within one response only."""
 
     def __init__(self) -> None:
         self.items: dict[tuple[int, bool], dict[str, Any]] = {}
+        self.arguments: dict[int | str | None, _ArgumentStream] = {}
 
-    def add(self, event: dict[str, Any]) -> None:
+    def feed(self, kind: str, event: dict[str, Any]) -> None:
         index = event.get("output_index")
+        item = event.get("item")
+        if kind == "response.function_call_arguments.delta":
+            self._arguments(index if index is not None else event.get("item_id"), event.get("delta"))
+            return
+        if not isinstance(item, dict):
+            return
+        key = index if index is not None else item.get("id")
+        if kind == "response.output_item.added" and item.get("type") == "function_call":
+            self._arguments(key, item.get("arguments"))
+        if kind != "response.output_item.done":
+            return
+        if key is None or isinstance(key, (int, str)):
+            self.arguments.pop(key, None)
         # A missing index gives arrival order, not an identity that can replace an indexed item.
         position = len(self.items) if index is None else int(index)
-        self.items[position, index is not None] = event["item"]
+        self.items[position, index is not None] = item
+
+    def _arguments(self, key: Any, chunk: Any) -> None:
+        if not isinstance(chunk, str) or not chunk or (key is not None and not isinstance(key, (int, str))):
+            return
+        if key not in self.arguments:
+            self.arguments[key] = _ArgumentStream()
+        self.arguments[key].feed(chunk)
 
     def finish(self, event: dict[str, Any]) -> dict[str, Any]:
         response = event.get("response") or {}
@@ -197,9 +248,8 @@ def _read_responses(lines: Any, listener: Callable[[str, dict[str, Any]], Any] |
         kind = d.get("type") or event or ""
         if listener:
             listener(kind, d)
-        if kind == "response.output_item.done" and isinstance(d.get("item"), dict):
-            items.add(d)
-        elif kind in ("response.completed", "response.incomplete"):
+        items.feed(kind, d)
+        if kind in ("response.completed", "response.incomplete"):
             return items.finish(d)
         elif kind == "response.failed":
             err = _error_dict(as_dict(d.get("response")).get("error"))
@@ -577,9 +627,8 @@ class Responses:
                                     send_steer(text)
                             items, streaming = _ResponseItems(), True
                         agent._on_stream(kind, d)
-                        if kind == "response.output_item.done" and isinstance(d.get("item"), dict):
-                            items.add(d)
-                        elif kind in ("response.completed", "response.incomplete"):
+                        items.feed(kind, d)
+                        if kind in ("response.completed", "response.incomplete"):
                             final = items.finish(d)
                             output.extend(final.get("output") or [])
                             if last is not None:

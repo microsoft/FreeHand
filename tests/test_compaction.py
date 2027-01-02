@@ -587,6 +587,35 @@ def test_summary_request_isolated_from_live_context_but_cancel_reaches_transport
     assert a._summary_request is None
 
 
+@pytest.mark.parametrize("recent", [True, False])
+def test_resumed_invalid_call_is_bounded_in_both_parts_of_compaction(tmp_path, recent):
+    srv = FakeResponses([[say("checkpoint")], [say("finished")]])
+    try:
+        a, mod = agent(tmp_path, srv.url)
+        raw = '{"command":"unfinished' + "q" * 200000
+        bad = {**call("bash", 1), "arguments": raw}
+        error = a.provider.tool_result(bad["call_id"], "bash: arguments are not valid JSON")
+        a.items.extend([bad, error])
+        if not recent:
+            a.items.append(user("new task" + "y" * 1200))
+        a.save_transcript()
+        a.save_meta()
+        assert mod.Agent(a.h).run() == 0
+    finally:
+        srv.close()
+    summary, replay = srv.requests
+    assert not summary["tools"] and replay["tools"]
+    prompt = c.text(summary["input"][0]["content"])
+    calls = [i for i in replay["input"] if i.get("type") == "function_call"]
+    if recent:
+        assert "unfinished" not in prompt
+        assert len(calls) == 1 and len(calls[0]["arguments"]) < 4000
+        assert calls[0]["call_id"] == error["call_id"] and error in replay["input"]
+    else:
+        assert "unfinished" in prompt and "q" * 4000 not in prompt
+        assert not calls and error not in replay["input"]
+
+
 @pytest.mark.parametrize("provider", [providers.RESPONSES, providers.CHAT, providers.ANTHROPIC])
 def test_parallel_tool_calls_cannot_be_cut_between_results(provider):
     native = providers.convert([user("old user " + "x" * 12000), say("old answer"), user("new task"),

@@ -60,6 +60,78 @@ def test_replayed_done_executes_the_tool_once(tmp_path, monkeypatch, websocket):
     assert (tmp_path / "work" / "runs").read_text().splitlines() == ["ran"]
 
 
+@pytest.mark.parametrize("websocket", [False, True])
+@pytest.mark.parametrize("limit, recover", [(5, True), (5, False), (0, False)])
+def test_argument_loop_retries_once_without_fallback(tmp_path, monkeypatch, websocket, limit, recover):
+    def events(response):
+        if response["output"][-1] != partial:
+            yield from stream_events(response)
+            return
+        yield {"type": "response.created", "response": {"id": response["id"]}}
+        yield {"type": "response.output_item.done", "output_index": 0, "item": partial}
+        for chunk in ('{"command":"true"', "   \r" * 1023, "\n\t  "):
+            yield {"type": "response.function_call_arguments.delta", "output_index": 1, "delta": chunk}
+        yield {"type": "response.completed", "response": response}
+
+    monkeypatch.setattr(fake_ws if websocket else fakes, "stream_events", events)
+    partial = fakes.call("bash", 1, command="true")
+    server = fake_ws.FakeResponsesWS if websocket else FakeResponses
+    srv = server([[partial], [say("recovered") if recover else partial]])
+    try:
+        h = make_session(tmp_path, srv.url, mid_turn_steering=websocket, stream_max_retries=limit)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        agent.steerable = websocket
+        agent.tool_bash = lambda *args: pytest.fail("ran a call from an interrupted stream")
+        agent._sleep = lambda seconds: None
+        retries = []
+        agent.observer = lambda kind, data: retries.append(data) if kind == "retry" else None
+        status, reply = agent.submit("go")
+    finally:
+        srv.close()
+    requests = srv.creates if websocket else srv.requests
+    assert len(requests) == (2 if limit else 1)
+    assert not websocket or not srv.http
+    assert [(r["layer"], r["max_retries"]) for r in retries] == ([("stream", 1)] if limit else [])
+    assert all(r["input"] == requests[0]["input"] for r in requests)
+    assert partial not in fakes.transcript(h)
+    if recover:
+        assert (status, reply) == ("replied", "recovered")
+    else:
+        assert status == "error" and "whitespace" in reply
+
+
+def test_argument_whitespace_is_per_call_and_ignores_json_strings():
+    def delta(index, chunk):
+        return {"type": "response.function_call_arguments.delta", "output_index": index, "delta": chunk}
+
+    events = [{"type": "response.output_item.added", "output_index": 2,
+               "item": {"type": "function_call", "arguments": '{"command":"'}},
+              delta(2, ' ' * 5000 + '"}'),
+              delta(0, '{"command":"a\\'), delta(0, '"' + ' ' * 10000), delta(0, '"' + ' ' * 4095),
+              delta(1, ' ' * 4095), delta(0, ', '), delta(0, ' ' * 4094),
+              {"type": "response.output_text.delta", "delta": ' ' * 5000},
+              {"type": "response.output_item.done", "output_index": 1, "item": say("ok")},
+              delta(1, ' '), {"type": "response.completed"}]
+    lines = io.BytesIO("".join(f"data: {json.dumps(e)}\n\n" for e in events).encode())
+    assert providers.read_stream(lines)["output"] == [say("ok")]
+
+
+def test_argument_loop_interrupts_before_reading_the_final_event():
+    def lines():
+        for chunk in ('{"x":', ' ' * 4095, '\r}'):
+            event = {"type": "response.function_call_arguments.delta", "item_id": "fc1", "delta": chunk}
+            yield f"data: {json.dumps(event)}\n".encode()
+            yield b"\n"
+            other = {**event, "item_id": "fc2", "delta": "{}"}
+            yield f"data: {json.dumps(other)}\n".encode()
+            yield b"\n"
+        pytest.fail("read past the whitespace limit")
+
+    with pytest.raises(providers.StreamInterrupted, match="whitespace"):
+        providers.read_stream(lines())
+
+
 def test_stream_replaces_indexed_items_but_preserves_unindexed_items():
     def done(text, **fields):
         return {"type": "response.output_item.done", "item": say(text), **fields}

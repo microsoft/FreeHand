@@ -379,6 +379,29 @@ def test_rejected_edit_keeps_the_new_message_and_attachment(tmp_path, resume):
     assert orphan not in requests[-1] and orphan not in transcript(h)
 
 
+def test_rejected_edit_does_not_restore_oversized_invalid_arguments(tmp_path):
+    h = make_session(tmp_path, "http://127.0.0.1:1")
+    mod = load_runtime(h)
+    agent = mod.Agent(h)
+    agent.start()
+    bad = {**call("bash", 1), "arguments": "{" + " " * 10000}
+    error = agent.provider.tool_result(bad["call_id"], "bash: arguments are not valid JSON")
+    agent.items = [bad, error]
+    agent.save_transcript()
+    (h / "transcript.json").write_text('{"items": []}')
+
+    def respond():
+        if agent.edited_pending:
+            raise mod.ModelError(400, "invalid edit")
+        return {"status": "completed", "output": [say("recovered")]}
+
+    agent.call_model = respond
+    assert agent.submit("continue") == ("replied", "recovered")
+    restored, result = transcript(h)[:2]
+    assert len(restored["arguments"]) < 4000 and restored["call_id"] == bad["call_id"]
+    assert result == error
+
+
 def test_rejected_edit_does_not_bring_back_a_rewound_message(tmp_path):
     requests = []
 
@@ -850,6 +873,57 @@ def test_a_completed_tool_result_is_on_disk_before_the_next_step(tmp_path):
     results = {i["call_id"]: i["output"] for i in sent if i.get("type") == "function_call_output"}
     assert "[exit 0" in results["call_bash_1"] and "[harness]" not in results["call_bash_1"]
     assert results["call_bash_2"].startswith("[harness] this tool call has no result")
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_oversized_invalid_arguments_are_shortened_before_the_first_tool_runs(tmp_path, stream):
+    good = call("bash", 1, command="x" * 80000)
+    # A streamed whitespace run is interrupted earlier. Other malformed calls can still reach the checkpoint.
+    raw = '{"command":"' + "x" * 208468 + '"' if stream else '{"command":"true"' + "   \r" * 52116
+    bad = {**call("bash", 2), "arguments": raw}
+    srv = FakeResponses([[good, bad], [say("finished")]])
+    try:
+        h = make_session(tmp_path, srv.url, stream=stream)
+        agent = load_runtime(h).Agent(h)
+        ran = []
+
+        def bash(args, k):
+            ran.append((args, transcript(h)))
+            return "ok"
+
+        agent.tool_bash = bash
+        assert agent.run() == 0
+    finally:
+        srv.close()
+    (args, checkpoint), = ran
+    assert args == json.loads(good["arguments"])
+    assert good in checkpoint
+    saved = next(i for i in checkpoint if i.get("call_id") == bad["call_id"])
+    assert len(saved["arguments"]) < 4000
+    assert json.loads(saved["arguments"])["_invalid_json_preview"] == raw[:256].rstrip()
+    assert saved in transcript(h)
+    assert bad in calltrace.Reader(calltrace.trace_dir(h)).output(1)
+    replay = srv.requests[1]["input"]
+    assert [i["arguments"] for i in replay if i.get("type") == "function_call"] == [
+        good["arguments"], saved["arguments"]]
+    result = next(i for i in replay if i.get("type") == "function_call_output" and i["call_id"] == bad["call_id"])
+    assert "arguments are not valid JSON" in result["output"] and f"char {len(raw)}" in result["output"]
+
+
+def test_incomplete_call_preview_is_bounded_even_after_json_escaping(tmp_path):
+    h = make_session(tmp_path, "http://127.0.0.1:1")
+    agent = load_runtime(h).Agent(h)
+    agent.start()
+    raw = "\U0001f600" * 4000
+    small = {**call("bash", 1), "arguments": raw}
+    large = {**call("bash", 2), "arguments": raw + "!"}
+    replies = iter([{"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+                     "output": [small, large]}, {"status": "completed", "output": [say("finished")]}])
+    agent.call_model = lambda: next(replies)
+    assert agent.submit("go") == ("replied", "finished")
+    first, second = [i for i in agent.items if i.get("type") == "function_call"]
+    assert first["arguments"] == raw and len(second["arguments"]) < 4000
+    assert json.loads(second["arguments"])["_original_chars"] == 4001
 
 
 def test_tool_calls_reach_the_transcript_before_any_of_them_runs(tmp_path):
