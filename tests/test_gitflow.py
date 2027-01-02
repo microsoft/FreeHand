@@ -48,6 +48,21 @@ def many_branches(cwd: Path, count: int = 205) -> list[str]:
     return [*branches, "main"]
 
 
+def test_summary_keeps_slashes_in_the_remote_and_default_branch(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    repo(project, tmp_path / "bare")
+    git(project, "remote", "rename", "origin", "team/fork")
+    git(project, "switch", "-c", "release/stable")
+    git(project, "push", "-u", "team/fork", "release/stable")
+    git(project, "remote", "set-head", "team/fork", "release/stable")
+
+    summary = gitflow.summary(project, pr=False)
+    assert summary["remote"] == "team/fork"
+    assert summary["default"] == "release/stable"
+    assert summary["quick"]["action"] is None
+
+
 def test_summary_lists_every_local_branch_even_beyond_two_hundred(client):
     branches = many_branches(client.hub.cwd)
     status, summary = get(client, "git-summary", folder=str(client.hub.cwd), pr="0")
