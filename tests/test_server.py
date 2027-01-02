@@ -80,6 +80,51 @@ def client(tmp_path):
     c.close()
 
 
+def test_concurrent_events_reach_every_listener_in_replay_order(client):
+    sid = client.request("/api/sessions", {"project": None})[1]["id"]
+    c = client.hub.controller(sid)
+    started, release = threading.Event(), threading.Event()
+    seen = []
+
+    def pause_first(event):
+        if event["seq"] == 1:
+            started.set()
+            release.wait(5)
+
+    c.listeners.extend([pause_first, lambda event: seen.append(event["seq"])])
+    first = threading.Thread(target=c.emit, args=({"type": "flags"},))
+    first.start()
+    try:
+        assert started.wait(2)
+        second = threading.Thread(target=c.emit, args=({"type": "flags"},))
+        second.start()
+        second.join(2)
+        assert not second.is_alive(), "a listener must not block other emitters"
+    finally:
+        release.set()
+        first.join(2)
+    assert seen == [event["seq"] for event in c.replay_after(0)] == [1, 2]
+
+
+def test_cancelled_listener_does_not_strand_nested_or_later_events(client):
+    from asyncio import CancelledError
+
+    sid = client.request("/api/sessions", {"project": None})[1]["id"]
+    c = client.hub.controller(sid)
+    seen = []
+
+    def cancel(event):
+        if event["seq"] == 1:
+            c.emit({"type": "flags"})
+            raise CancelledError
+
+    c.listeners.extend([cancel, lambda event: seen.append(event["seq"])])
+    with pytest.raises(CancelledError):
+        c.emit({"type": "flags"})
+    c.emit({"type": "flags"})
+    assert seen == [1, 2, 3]
+
+
 def test_desktop_quit_checks_terminals_again_at_shutdown(client, monkeypatch):
     stopped = []
     client.hub.on_shutdown = lambda: stopped.append(True)
