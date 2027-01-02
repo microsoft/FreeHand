@@ -1018,14 +1018,20 @@ const langOf = (path) => {
 function diffHtml(patch, split = false) {
   const files = [];
   let current = null;
+  let inHunk = false;
   for (const line of String(patch).split("\n")) {
     if (line.startsWith("diff --git ")) {
       const name = line.match(/ b\/(.*)$/);
       current = { path: name ? name[1] : line.slice(11), rows: [] };
       files.push(current);
-    } else if (current && !/^(index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity)/.test(line)) {
-      current.rows.push(line);
+      inHunk = false;
+      continue;
     }
+    if (!current) continue;
+    // Inside a hunk, "--- " and "+++ " can be deleted or added text, including SQL comments.
+    if (line.startsWith("@@ ")) inHunk = true;
+    if (!inHunk && /^(index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity)/.test(line)) continue;
+    current.rows.push(line);
   }
   // each line with its number (the new file's, or the old one's for a removed line): a click on the number
   // comments on that line
