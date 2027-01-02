@@ -394,6 +394,21 @@ UNPAIRED = re.compile(r"`tool_use` ids were found without `tool_result` blocks|N
                       r"not the same number of function calls and responses", re.I)
 
 
+def bound_rejected_arguments(items: list[dict[str, Any]]) -> None:
+    """Keep a preview in Responses history, never in the original call used for validation or tracing."""
+    for item in items:
+        raw = item.get("arguments")
+        if item.get("type") != "function_call" or not isinstance(raw, str) or len(raw) <= 4096:
+            continue
+        try:
+            json.loads(raw)
+        except json.JSONDecodeError:
+            item["arguments"] = json.dumps({"invalid_json_prefix": raw[:256].rstrip(), "original_length": len(raw)})
+        except (RecursionError, ValueError):
+            # Parser limits on depth or integer length are not proof of malformed JSON.
+            continue
+
+
 def invalid_arguments(name: str | None, args: Any) -> str | None:
     """Why a tool call cannot run as given, or None. Streamed tool inputs can arrive truncated or mistyped."""
     if not isinstance(args, dict):
@@ -1188,6 +1203,7 @@ class Agent:
         items = data["items"] if isinstance(data, dict) else data
         if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
             raise ValueError("expected {\"items\": [ {...}, ... ]}")
+        bound_rejected_arguments(items)
         return items
 
     def _recover_turn(self) -> int:
@@ -1219,6 +1235,7 @@ class Agent:
             self.meta["turn"] = self._recover_turn()
         self.edited_pending = bool(self.meta.get("transcript_edit_pending"))
         self._edit_tail = list(meta.get("transcript_edit_tail", ())) if self.edited_pending else []
+        bound_rejected_arguments(self._edit_tail)
         p = self.h / "transcript.json"
         if not p.exists():
             return bool(meta)
@@ -2183,7 +2200,7 @@ class Agent:
                 # Only a manual edit should revert immediately. A compacted tail may just need the same
                 # image, tool-pair or reasoning repair as an ordinary request, without paying for a new summary.
                 if rollback is None and self.edited_pending and exc.rejects_transcript_edit() and last_good.is_file():
-                    self.items = json.loads(_osutil.read_text(last_good))["items"] + self._edit_tail
+                    self.items = self._transcript_items(_osutil.read_bytes(last_good)) + self._edit_tail
                     self._edit_tail = []
                     reason = f"HTTP {exc.status}" if exc.status in (400, 422) else "stream validation"
                     self.append_note(f"[harness] the API rejected your edited transcript ({reason}); "
@@ -2311,6 +2328,8 @@ class Agent:
             if progress is not None:
                 progress.observe(reply)
             response_start = len(self.items)
+            if calls:
+                bound_rejected_arguments(new_items)
             self.items.extend(new_items)
             if resp.get("status") == "incomplete":
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")
