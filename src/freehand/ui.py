@@ -1877,6 +1877,7 @@ class Interactive:
         return token + " " if token else None
 
     def on_paste(self, data: str) -> str:
+        data = osutil.join_surrogates(data)
         if not data:
             # The terminal's own paste key (Cmd+V) sends the clipboard's text, and a copied screenshot has none.
             return self.paste_image(pasted=True) or ""
