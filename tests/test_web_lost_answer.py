@@ -2,14 +2,18 @@
 from __future__ import annotations
 
 import json
+import shutil
 import socket
 import threading
+import urllib.request
+from pathlib import Path
 
 import pytest
 
 import browser_ui as ui
 from fakes import FakeResponses, say
 from freehand import session
+from freehand.runtime import wsclient
 from repl_driver import wait_until
 import test_server as api
 import test_web_e2e as e2e
@@ -86,12 +90,39 @@ class Chat:
     def composer(self):
         return self.page.eval("[input.value, view.images.length]")
 
+    def lose_answer_and_line(self, text, arrived, **how):
+        """The message arrives, then everything is down before the page can ask what became of it."""
+        self.line.lose = "/message"
+        self.page.eval("window.realApi = api; api = async (path, body, ...rest) => { "
+                       "if (path.endsWith('/fate')) await window.outage; return realApi(path, body, ...rest); }; "
+                       "window.outage = new Promise(done => { window.startOutage = done; }); true")
+        self.send(text, **how)
+        wait_until(arrived, what="the message")
+        self.line.drop()
+        self.page.eval("startOutage(); true")
+        self.page.wait_for("!view.sending")
+        self.line.lose = ""
+
     def settled(self):
         self.page.wait_for("!view.sending && !Object.keys(unsure).length && view.stream?.readyState === 1")
 
     def back(self):
         self.line.down = False
         self.page.wait_for("view.stream?.readyState === 1 && !view.reconnecting", timeout=30)
+
+
+class Tab(e2e.CDPPage):
+    """A second tab in the browser of *other*, so both share one storage."""
+
+    def __init__(self, other):
+        port = (Path(other.user_dir) / "DevToolsActivePort").read_text().split()[0]
+        new = urllib.request.Request(f"http://127.0.0.1:{port}/json/new?about:blank", method="PUT")
+        with urllib.request.urlopen(new, timeout=5) as answer:
+            self.ws = wsclient.WebSocket(json.loads(answer.read())["webSocketDebuggerUrl"], {}, timeout=45.0)
+        self.seq, self.actions, self.exceptions, self.console_errors = 0, [], [], []
+        self.proc, self.timed_out, self.user_dir = other.proc, False, other.user_dir
+        self.call("Runtime.enable")
+        self.call("Page.enable")
 
 
 @pytest.fixture()
@@ -165,16 +196,9 @@ def test_a_long_outage_right_after_the_message_arrived(chat, meanwhile):
         page.wait_for("view.state && !view.state.busy && !view.sending && log.querySelector('.say')")
         other = page.eval("view.session")
         page.eval(f"openSession('{sid}')")
-    chat.line.lose = "/message"
-    page.eval("window.realApi = api; api = async (path, body, ...rest) => { "
-              "if (path.endsWith('/fate')) await window.outage; return realApi(path, body, ...rest); }; "
-              "window.outage = new Promise(done => { window.startOutage = done; }); true")
-    chat.send("Pay the invoice", picture=True)
     hub = chat.httpd.RequestHandlerClass.hub
-    wait_until(lambda: len(chat.srv.requests) == (3 if meanwhile == "other chat" else 2), what="the message")
-    chat.line.drop()
-    page.eval("startOutage(); true")
-    page.wait_for("!view.sending")
+    chat.lose_answer_and_line("Pay the invoice", picture=True, arrived=lambda: (
+        len(chat.srv.requests) == (3 if meanwhile == "other chat" else 2)))
     assert chat.composer() == ["Pay the invoice", 1]  # nobody can say yet, so nothing typed is at risk
     rest = ["", 0]
     if meanwhile == "enter":
@@ -185,7 +209,6 @@ def test_a_long_outage_right_after_the_message_arrived(chat, meanwhile):
         text = "Pay the invoice\n\nand file it" if meanwhile == "types on" else "Pay the other invoice"
         page.eval(f"setInput({json.dumps(text)}); grow()")
         rest = ["and file it", 0] if meanwhile == "types on" else [text, 1]
-    chat.line.lose = ""
     if meanwhile == "other chat":
         page.eval(f"void openSession('{other}').catch(() => {{}})")
         chat.line.down = False
@@ -203,6 +226,72 @@ def test_a_long_outage_right_after_the_message_arrived(chat, meanwhile):
     assert chat.composer() == rest and chat.sent("Pay the invoice") == 1
     assert sum("Pay the invoice" in json.dumps(r["input"]) for r in chat.srv.requests) == 1
     assert hub.controller(sid).asked_count() == 2
+
+
+def test_a_newer_draft_from_another_tab_stays(chat):
+    page, sid = chat.page, chat.page.eval("view.session")
+    other = Tab(page)
+    other.navigate(page.eval("location.href"))
+    connected = f"typeof view !== 'undefined' && view.session === '{sid}' && view.stream?.readyState === 1"
+    other.wait_for(connected)
+    chat.lose_answer_and_line("Pay the invoice", arrived=lambda: len(chat.srv.requests) == 2)
+    saved = f"(JSON.parse(localStorage.getItem('freehand.drafts') || '{{}}')['{sid}'] || '')"
+    page.wait_for(f"{saved} === 'Pay the invoice'")
+    other.call("Page.bringToFront")
+    other.eval("setInput('A letter to the bank'); grow(); saveDrafts(); true")
+    page.wait_for(f"draftsToRefresh.has('{sid}')")
+    chat.back()
+    chat.settled()
+    page.eval("saveDrafts(); true")
+    other.wait_for(connected, timeout=30)
+    other.eval("clearSession(); true")
+    other.eval(f"openSession('{sid}')")
+    assert other.eval("input.value") == "A letter to the bank"
+
+
+def test_the_page_asks_until_it_knows_so_the_same_words_later_are_a_new_message(chat):
+    chat.page.eval("window.realApi = api; api = async (path, ...rest) => { if (path.endsWith('/fate') && !window.asked) "
+                   "{ window.asked = true; throw Object.assign(new Error('Too slow'), { code: 'gone' }); } "
+                   "return realApi(path, ...rest); }; true")
+    chat.line.lose = "/message"
+    chat.send("continue")
+    chat.page.wait_for("window.asked")
+    chat.settled()
+    chat.line.lose = ""
+    assert chat.composer() == ["", 0] and chat.sent("continue") == 1
+    chat.page.wait_for("!view.state.busy")
+    chat.send("continue")
+    chat.page.wait_for("!view.state.busy && !view.sending && log.querySelectorAll('.you').length === 3")
+    assert chat.composer() == ["", 0] and chat.sent("continue") == 2
+
+
+def test_a_waiting_message_that_is_given_back_keeps_its_file(chat, tmp_path):
+    page, c = chat.page, chat.httpd.RequestHandlerClass.hub.controller(chat.page.eval("view.session"))
+    (tmp_path / "notes.txt").write_text("x")
+    chat.replies.clear()
+    chat.send("Work")
+    page.wait_for("view.state.busy && !view.sending")
+    page.eval(f"addDraftFile(view.files, {{name: 'notes.txt', path: {json.dumps(str(tmp_path / 'notes.txt'))}}}); "
+              "drawThumbs(); grow(); true")
+    chat.lose_answer_and_line("Read this", modifiers=2, arrived=lambda: c.waiting)
+    c.interrupt()
+    chat.replies.set()
+    wait_until(lambda: not c.busy, what="the stop")
+    chat.back()
+    chat.settled()
+    page.wait_for("input.value === 'Read this'")
+    assert page.eval("view.files.map(f => f.name)") == ["notes.txt"] and not chat.sent("Read this")
+
+
+def test_a_shell_command_that_cannot_start_comes_back_with_the_reason(chat, tmp_path):
+    gone = tmp_path / "worktree"
+    gone.mkdir()
+    session.set_trust(gone, True)
+    sid = chat.page.eval(f"api('/api/sessions', {{cwd: {json.dumps(str(gone))}}}).then(r => r.id)")
+    chat.page.eval(f"openSession('{sid}')")
+    shutil.rmtree(gone)
+    chat.send("!git status")
+    chat.page.wait_for("!view.sending && input.value === '!git status' && $('notice').innerText.trim()")
 
 
 def test_a_shell_command_whose_answer_is_lost_runs_once(chat, tmp_path):

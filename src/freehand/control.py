@@ -1361,6 +1361,10 @@ class Controller:
             self.emit({"type": "shell_start", "command": command})
             rc, output = inputs.run_shell(command, self.cwd, int(self.agent.cfg.get("tool_output_max_chars") or 40000),
                                           started=started)
+        except BaseException:
+            with self.lock:
+                self._receipt(key, "")                    # it failed: the page shows why and gives it back
+            raise
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None

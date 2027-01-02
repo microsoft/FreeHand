@@ -4864,8 +4864,10 @@ async function resolveUnsure(sid) {
   const rest = !lost.text ? text : text === lost.text ? ""
     : text.startsWith(`${lost.text}\n\n`) ? text.slice(lost.text.length + 2) : null;
   if (rest === null) return false;                   // edited since: it is another message now
+  // A waiting message that the service gave back stands in the input a second time, with the same files.
+  const back = lost.text && (rest === lost.text || rest.startsWith(`${lost.text}\n\n`));
   for (const [list, marks] of [[open ? view.images : draftImages[sid], lost.images],
-                               [open ? view.files : draftFiles[sid], lost.files]]) {
+                               [open ? view.files : draftFiles[sid], back ? [] : lost.files]]) {
     for (const mark of marks) {
       const i = (list || []).findIndex((item) => attachmentMark(item) === mark);
       if (i !== -1) list.splice(i, 1);
@@ -4873,12 +4875,23 @@ async function resolveUnsure(sid) {
   }
   if (recalled) backlog.draft = rest;
   else if (open && input.value !== rest) input.value = rest;
-  if (open) { drawThumbs(); grow(); return true; }
+  if (open) {
+    drawThumbs();
+    grow();
+    if (draftsToRefresh.has(sid)) draftsTouched.delete(sid);   // another tab wrote a newer draft: that one stays
+    saveDrafts({ accepted: { key: sid } });
+    return true;
+  }
   if (rest) drafts[sid] = rest; else delete drafts[sid];
   draftsTouched.add(sid);
   saveDrafts();
   if (view.overview) drawSessions();
   return true;
+}
+// While the page is connected it asks until it knows, or the same words sent later would count as this message.
+function askUntilKnown(sid, lost = unsure[sid]) {
+  if (!lost || unsure[sid] !== lost || view.session !== sid || view.stream?.readyState !== 1) return;
+  resolveUnsure(sid).catch(() => setTimeout(askUntilKnown, 2000, sid, lost));
 }
 // The message has arrived: its recovery copy goes, or a reload would offer it to be sent again.
 function settleSend() {
@@ -5237,7 +5250,7 @@ async function openSession(id, { carry = false, onOpen, activityPanel } = {}) {
         }
         greeted = true;
         bufferedThrough = ev.seq;                    // missed events follow hello, before any live ones
-        if (unsure[id] && pendingSendDraft?.key !== id) resolveUnsure(id).catch(() => {});   // asked again next time
+        if (pendingSendDraft?.key !== id) askUntilKnown(id);
       } else if (ev.type === "text" && ev.seq <= bufferedThrough) ev.buffered = true;
       show(ev);
       ready();
@@ -6160,6 +6173,7 @@ async function send(mode = "steer") {
     view.sentPics = null;
     giveBack();
     setUnsure(key, err.unsure ? lost : null);
+    askUntilKnown(key);
     notice(err.message);
     if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
@@ -6211,6 +6225,7 @@ const runShell = async (text) => {
       return;
     }
     if (canRestore && !input.value.trim()) putInInput(text);
+    if (sentSession) askUntilKnown(sentSession);
     notice(err.message);
   }
 };
