@@ -1,0 +1,14 @@
+{
+  "name": "freehand-venice",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.3.14",
+  "dependencies": {
+    "@nearai/inference-sdk": "0.4.0"
+  },
+  "scripts": {
+    "runtime": "bun -e \"console.log(process.execPath)\"",
+    "check": "bun check.mjs",
+    "probe": "bun probe.mjs"
+  }
+}

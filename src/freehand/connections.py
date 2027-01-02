@@ -1,3 +1,4 @@
+# not Bend: integrate with Freehand’s existing Python provider interface.
 """Named, human-managed model connections. Flat settings remain the active connection for CLI compatibility."""
 from __future__ import annotations
 
@@ -28,6 +29,8 @@ def config_of(settings: dict) -> dict:
 
 
 def label(config: dict) -> str:
+    if config.get("provider") == providers.VENICE:
+        return providers.Venice.label
     if config.get("provider") == providers.COPILOT:
         return "GitHub Copilot"
     if config.get("gateway"):
@@ -149,6 +152,8 @@ def overview() -> dict:
               "models": p.get("models") if isinstance(p.get("models"), list) else None}
              for cid, p in data["connections"].items()]
     presets[:0] = [
+        {"id": providers.VENICE, "name": providers.Venice.label, "config": {"provider": providers.VENICE,
+         "api_base": providers.Venice.api_base, "api_key_env": providers.Venice.api_key_env, "auth": "api_key"}},
         {"id": "custom", "name": "Custom compatible service", "config": {"provider": providers.CHAT,
          "auth": "api_key"}},
         {"id": "copilot", "name": "GitHub Copilot", "config": {"provider": providers.COPILOT, "auth": "auto"}},
@@ -171,6 +176,9 @@ def validate(config: Any) -> dict:
     config.setdefault("provider", providers.RESPONSES)
     require(config.get("auth") != "none" or config["provider"] != providers.ANTHROPIC,
             "Anthropic Messages currently requires an API key; use an API-key connection.")
+    if config["provider"] == providers.VENICE:
+        problem = providers.Venice.check_route(config)
+        require(not problem, problem or "Invalid Venice route.")
     if config["provider"] == providers.COPILOT:
         require(config.get("auth") in (None, "auto") and not config.get("gateway")
                 and not config.get("request_extra") and not config.get("max_output_tokens")

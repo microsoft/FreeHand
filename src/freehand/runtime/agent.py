@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# not Bend: integrate with Freehand’s existing Python provider interface.
 """Freehand runtime: one ReAct loop; the model decides everything else, including what stays in its context.
 
 A run lives in a session directory, $FREEHAND_SESSION (default /freehand). Only transcript edits are adopted at run
@@ -1741,6 +1742,8 @@ class Agent:
         Path(cwd).mkdir(parents=True, exist_ok=True)
         outfile = self.out_path(k)
         env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
+        if self.cfg.get("provider") == _providers.VENICE:
+            env.pop("VENICE_API_KEY", None)
         env["FREEHAND_SESSION"] = str(self.h)
         if self.pre_bash_hook:
             blocked = self.pre_bash_hook(cmd)

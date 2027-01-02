@@ -1,3 +1,4 @@
+# not Bend: integrate with Freehand’s existing Python provider interface.
 """Command line entry point: the interactive session, headless runs and the subcommands."""
 from __future__ import annotations
 
@@ -380,6 +381,14 @@ def cmd_models(args: argparse.Namespace) -> int:
         return 0
     settings, gw = session.load_settings(), None if args.provider else session.gateway()
     name = args.provider or settings.get("provider") or providers.RESPONSES
+    if name == providers.VENICE:
+        try:
+            for model in providers.Venice.models():
+                print(model)
+            return 0
+        except RuntimeError as exc:
+            print(exc, file=sys.stderr)
+            return 1
     if name == providers.COPILOT:
         from freehand.runtime import copilot
         try:
@@ -504,7 +513,9 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"Freehand {__version__} check: {prov_name} at {base}")
         slugs = []
         try:
-            if prov_name == providers.COPILOT:
+            if prov_name == providers.VENICE:
+                listed = [{"slug": name} for name in providers.Venice.models()]
+            elif prov_name == providers.COPILOT:
                 from freehand.runtime import copilot
                 result = copilot.invoke("models")
                 copilot.remember(result["status"])

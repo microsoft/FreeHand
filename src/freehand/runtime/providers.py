@@ -1,3 +1,4 @@
+# not Bend: integrate with Freehand’s existing Python provider interface.
 """Model providers: how the transcript is sent to an API and how the reply is added back to it.
 
 Each provider keeps the transcript in its own API's native format, so what the model edits in transcript.json is what
@@ -48,6 +49,7 @@ except ImportError:                    # run as a script (container mode)
     import osutil as _osutil  # noqa: E402
     from calltrace import mark_cache_points  # noqa: E402
 
+VENICE = "venice-e2ee"
 COPILOT = "copilot"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
@@ -1981,11 +1983,73 @@ class Copilot(Chat):
             agent._resp = None
 
 
-PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot}
+class Venice(Chat):
+    """Sealed chat only. Deliberately absent from both transcript conversion maps."""
+    name = VENICE
+    api_base = "https://venice-e2ee.invalid"
+    api_key_env = "VENICE_API_KEY"
+    label = "Venice E2EE (near-v4)"
+
+    @classmethod
+    def check_route(cls, cfg):
+        if ((cfg.get("api_base") or cls.api_base).rstrip("/") != cls.api_base
+                or cfg.get("api_key_env") not in (None, "", cls.api_key_env)
+                or cfg.get("auth") not in (None, "auto", "api_key") or cfg.get("gateway")
+                or cfg.get("request_extra") or cfg.get("accounts")):
+            return "Venice E2EE requires the fixed near-v4 route and VENICE_API_KEY, without overrides."
+        return None
+
+    @staticmethod
+    def invoke(payload, agent=None):
+        import subprocess
+        import sys
+        root = Path(sys.prefix) / "share" / "freehand" / "venice"
+        try:
+            with subprocess.Popen([str(root / "bun"), "--no-env-file", "main.mjs"], cwd=root,
+                                  env={"PATH": "/usr/bin:/bin"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL) as proc:
+                if agent:
+                    agent._set_abort(proc.kill)
+                try:
+                    output, _ = proc.communicate(json.dumps(payload).encode(), timeout=620 if agent else 30)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                    if agent:
+                        agent._set_abort(None)
+                        agent._check_cancel()
+        except (OSError, subprocess.TimeoutExpired):
+            raise RuntimeError("Venice E2EE helper unavailable or timed out; see docs/venice-e2ee.md.") from None
+        if proc.returncode or not output:
+            raise RuntimeError({21: "Venice E2EE requires a listed near-v4 tool model.",
+                                22: "Venice rejected VENICE_API_KEY."}.get(proc.returncode,
+                               "Venice E2EE transport or verification failed; no response released."))
+        return output
+
+    @classmethod
+    def models(cls):
+        return json.loads(cls.invoke({"list": True}))
+
+    def send(self, agent, token, kind):
+        import io
+        problem = self.check_route(agent.cfg)
+        if problem or not token or kind != "api_key":
+            raise HTTPStatusError(400, problem or "Venice E2EE requires VENICE_API_KEY.")
+        body = self.body(agent)
+        body.update(stream=True, stream_options={"include_usage": True})
+        # The sidecar emits nothing until the complete response has a verified worker receipt.
+        try:
+            verified = self.invoke({"body": body, "token": token}, agent)
+        except RuntimeError as exc:
+            raise HTTPStatusError(400, str(exc)) from None
+        return self.read_stream(io.BytesIO(verified), agent)
+
+
+PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot, VENICE: Venice}
 
 
 # ---- switching APIs mid-session (/model across Responses, Anthropic Messages and Chat Completions) ----------------- #
-FORMAT_NAMES = {RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages", CHAT: "Chat Completions"}
+FORMAT_NAMES = {VENICE: Venice.label, RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages", CHAT: "Chat Completions"}
 _OTHER_URL_IMAGE = "[harness] an image that was not inline data was left out when the transcript changed format"
 _ANTHROPIC_TOOL_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 

@@ -1,3 +1,4 @@
+# not Bend: integrate with Freehand’s existing Python provider interface.
 """Interactive terminal session and the activity display shared with headless runs.
 
 The display is an observer on the runtime: it never changes what the model sees. What happened scrolls up as items:
@@ -250,6 +251,8 @@ def service_text(cfg: dict[str, Any], kind: str = "") -> str:
         own = str(getattr(providers.get(provider), "api_base", "") or "").rstrip("/")
     except Exception:  # noqa: BLE001  a provider this version does not know
         own = ""
+    if provider == providers.VENICE:
+        return providers.Venice.label
     if provider == providers.COPILOT:
         return "GitHub Copilot"
     if base and own and base != own:
@@ -285,6 +288,8 @@ def plan_text(agent: Agent) -> str:
         key = key_text(env)
         return (f"Anthropic API{via} · {key}" if key else f"Anthropic API · {unnamed}" if unnamed
                 else "Anthropic API · no key: freehand login anthropic")
+    if provider == providers.VENICE:
+        return providers.Venice.label + " · " + (key_text(providers.Venice.api_key_env) or "no key")
     if provider == providers.COPILOT:
         return "Using GitHub Copilot subscription (official SDK)"
     if provider == "openai-chat":
@@ -3910,6 +3915,8 @@ def warm_models(cfg: dict[str, Any]) -> None:
 
 def _fetch_models(cfg: dict[str, Any]) -> list[str]:
     provider = str(cfg.get("provider") or "openai-responses")
+    if provider == providers.VENICE:
+        return providers.Venice.models()
     if provider == providers.COPILOT:
         from freehand.runtime import copilot
         result = copilot.invoke("models")
