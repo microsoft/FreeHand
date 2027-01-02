@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import threading
 
 from prompt_toolkit.output import DummyOutput
 from rich.console import Console
@@ -125,7 +126,8 @@ def test_esc_overrules_a_send_now_that_has_not_stopped_the_turn_yet(tmp_path, mo
 
 def test_ctrl_x_ctrl_s_sends_a_message_now_during_a_streamed_reply(tmp_path):
     long_reply = "a long streaming reply " * 30
-    srv = FakeResponses([[say(long_reply)], [say("Now.")]], stream_delay=0.1)
+    hold = threading.Event()                  # the turn is still running however slow the machine is
+    srv = FakeResponses([[say(long_reply)], [say("Now.")]], hold=hold)
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -137,11 +139,13 @@ def test_ctrl_x_ctrl_s_sends_a_message_now_during_a_streamed_reply(tmp_path):
         assert_sent_now(drv, srv, "answer now")
         drv.quit()
     finally:
+        hold.set()
         srv.close()
 
 
 def test_a_send_now_cancel_landing_after_a_finished_turn_does_not_kill_the_followup(tmp_path):
-    srv = FakeResponses([[say("First.")], [say("Now.")]], stream_delay=0.2)
+    hold = threading.Event()
+    srv = FakeResponses([[say("First.")], [say("Now.")]], hold=hold)
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -162,6 +166,7 @@ def test_a_send_now_cancel_landing_after_a_finished_turn_does_not_kill_the_follo
         wait_until(lambda: "First." in drv.out, what="the first reply to stream")
         app.handle("answer now")
         wait_until(lambda: app.queued == ["answer now"], what="the message to queue")
+        hold.set()
         drv.wait_idle()
         assert len(srv.requests) == 2 and user_texts(srv.requests[1])[-1] == "answer now"
         assert "Interrupted" not in drv.out and "Now." in drv.out
@@ -169,6 +174,7 @@ def test_a_send_now_cancel_landing_after_a_finished_turn_does_not_kill_the_follo
         drv.quit()
         assert followup_stopping == [False]
     finally:
+        hold.set()
         srv.close()
 
 
