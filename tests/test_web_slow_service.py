@@ -249,7 +249,7 @@ def test_starting_with_a_shell_command_keeps_text_typed_while_waiting(page, tmp_
     page.wait_for("held.length === 1")
     page.eval("setInput('replacement'); grow(); saveDrafts()")
     page.eval("release(); sent.then(() => true)")
-    assert page.eval("commands") == [{"command": "echo marker", "share": prefix == "!"}]
+    assert page.eval("commands.map(({ id, ...sent }) => sent)") == [{"command": "echo marker", "share": prefix == "!"}]
     assert page.eval("input.value") == "replacement"
     page.eval("saveDrafts()")
     assert page.eval("JSON.parse(localStorage.getItem('freehand.drafts'))[view.session]") == "replacement"
@@ -359,7 +359,7 @@ def test_a_second_enter_does_not_start_another_session_for_a_shell_command(page,
     assert starts == 1
     assert not page.eval("view.sending")  # The command itself can run for a long time.
     page.eval("finishShell(); both.then(() => true)")
-    assert page.eval("commands") == [{"command": "echo local", "share": prefix == "!"}]
+    assert page.eval("commands.map(({ id, ...sent }) => sent)") == [{"command": "echo local", "share": prefix == "!"}]
     assert page.eval("input.value") == ""
 
 

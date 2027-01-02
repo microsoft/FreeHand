@@ -4819,11 +4819,73 @@ function saveDrafts({ accepted } = {}) {
     return true;
   } catch { return false; }
 }
+// A message whose answer was lost may have arrived all the same. Until the service says, its id stays with the
+// conversation it was sent in, for this tab only and across a reload.
+const UNSURE = "freehand.unsure";
+const unsure = (() => { try { return JSON.parse(sessionStorage.getItem(UNSURE)) || {}; } catch { return {}; } })();
+// A picture is known by its length and its end: the whole of it is too much to keep twice.
+const attachmentMark = (a) => JSON.stringify(
+  a.data ? [a.name, a.data.length, a.data.slice(-64)] : [a.name, a.path || a.text]);
+function setUnsure(sid, lost) {
+  if (lost) unsure[sid] = lost; else if (sid in unsure) delete unsure[sid]; else return;
+  try { sessionStorage.setItem(UNSURE, JSON.stringify(unsure)); } catch { /* this page still knows */ }
+}
+const answerLost = (err) => err.code === "gone" || err.httpStatus >= 500;
+// Throws when the service cannot say. Its "no" is final: it refuses a copy that is still on its way.
+async function messageFate(sid, id) {
+  const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const { result } = await api(`/api/sessions/${sid}/fate`, { id }, controller.signal);
+    if (typeof result !== "string") throw Object.assign(new Error(GONE), { code: "gone" });
+    return result;
+  } finally { clearTimeout(timeout); }
+}
+async function deliver(sid, action, body) {
+  try { return await api(`/api/sessions/${sid}/${action}`, body); } catch (err) {
+    if (!answerLost(err)) throw err;
+    let result;
+    try { result = await messageFate(sid, body.id); } catch { err.unsure = true; }
+    if (!result) throw err;
+    return { result };
+  }
+}
+// Whether the message that came back to this conversation's input had arrived. It then leaves the input again.
+async function resolveUnsure(sid) {
+  const lost = unsure[sid];
+  let result = "";
+  try { result = await messageFate(sid, lost.id); } catch (err) {
+    if (answerLost(err)) throw err;                  // else an older service, which has no ids: as it was before
+  }
+  if (unsure[sid] !== lost) return false;
+  setUnsure(sid, null);
+  if (!result) return false;
+  const open = draftKey() === sid, recalled = open && backlog.at >= 0 && input.value === backlog.preview;
+  const text = recalled ? backlog.draft : open ? input.value : drafts[sid] || "";
+  const rest = !lost.text ? text : text === lost.text ? ""
+    : text.startsWith(`${lost.text}\n\n`) ? text.slice(lost.text.length + 2) : null;
+  if (rest === null) return false;                   // edited since: it is another message now
+  for (const [list, marks] of [[open ? view.images : draftImages[sid], lost.images],
+                               [open ? view.files : draftFiles[sid], lost.files]]) {
+    for (const mark of marks) {
+      const i = (list || []).findIndex((item) => attachmentMark(item) === mark);
+      if (i !== -1) list.splice(i, 1);
+    }
+  }
+  if (recalled) backlog.draft = rest;
+  else if (open && input.value !== rest) input.value = rest;
+  if (open) { drawThumbs(); grow(); return true; }
+  if (rest) drafts[sid] = rest; else delete drafts[sid];
+  draftsTouched.add(sid);
+  saveDrafts();
+  if (view.overview) drawSessions();
+  return true;
+}
 // The message has arrived: its recovery copy goes, or a reload would offer it to be sent again.
 function settleSend() {
   const accepted = pendingSendDraft;
   if (!accepted) return;
   pendingSendDraft = null;
+  setUnsure(accepted.key, null);
   // Only clear our own recovery text, not a newer draft from another tab.
   if (accepted.savedKey === accepted.key && recall("freehand.drafts", {})[accepted.key] === accepted.savedText) {
     draftsTouched.add(accepted.key);
@@ -5175,6 +5237,7 @@ async function openSession(id, { carry = false, onOpen, activityPanel } = {}) {
         }
         greeted = true;
         bufferedThrough = ev.seq;                    // missed events follow hello, before any live ones
+        if (unsure[id] && pendingSendDraft?.key !== id) resolveUnsure(id).catch(() => {});   // asked again next time
       } else if (ev.type === "text" && ev.seq <= bufferedThrough) ev.buffered = true;
       show(ev);
       ready();
@@ -5935,7 +5998,13 @@ async function send(mode = "steer") {
     return;
   }
   // A leading space can make a slash command literal. Keep the original input for retries.
-  const submitted = input.value, text = submitted.trim();
+  const submitted = input.value, text = submitted.trim(), here = draftKey();
+  if (unsure[here]) {                                  // the last message may be there already
+    view.sending = true;
+    try {
+      if (await resolveUnsure(here) || draftKey() !== here || input.value !== submitted) return;
+    } catch (err) { notice(err.message); return; } finally { view.sending = false; }
+  }
   if (!text && !view.images.length && !view.files.length) return;
   if (/^\/btw(?:\s|$)/.test(submitted)) {
     if (!view.session) { notice("No conversation yet"); return; }
@@ -5999,6 +6068,8 @@ async function send(mode = "steer") {
   window.freehandSuggestions?.cancel();  // Clearing the sent draft must not revive the previous turn's hint.
   const images = view.images, files = view.files;
   let key = draftKey();
+  const lost = { id: crypto.randomUUID(), text: text && submitted, images: images.map(attachmentMark),
+                 files: files.map(attachmentMark) };
   const message = withFiles(text, files), pics = images.length ? images.map((i) => i.url) : null;
   // Show the first message immediately, but leave history, actions and turn numbers to the service's echo.
   const first = view.session ? null : userNode({ text: message, pics });
@@ -6056,10 +6127,11 @@ async function send(mode = "steer") {
     if (!made) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = pics;
-    const body = { mode, text: message, images: images.map(({ name, data }) => ({ name, data })) };
+    const body = { id: lost.id, mode, text: message, images: images.map(({ name, data }) => ({ name, data })) };
     const sentSession = view.session, sentState = view.state;
     const previews = sentImageURLs;
-    const { result } = await api(at("message"), body);
+    setUnsure(sentSession, lost);                    // a reload can lose the answer too
+    const { result } = await deliver(sentSession, "message", body);
     // Wait for acceptance: giveBack() needs the original URLs on failure. Navigation can beat the reply.
     for (const url of pics || []) {
       if (!url.startsWith("blob:")) continue;
@@ -6087,6 +6159,7 @@ async function send(mode = "steer") {
   } catch (err) {
     view.sentPics = null;
     giveBack();
+    setUnsure(key, err.unsure ? lost : null);
     notice(err.message);
     if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
@@ -6101,6 +6174,7 @@ const runShell = async (text) => {
   const submitted = input.value;
   const share = !text.startsWith("!!");
   const command = text.slice(share ? 1 : 2).trim();
+  const id = crypto.randomUUID();
   let sentSession;
   if (!command) {
     notice("Write a command after ! to run it in your shell (!! keeps its output from the model).");
@@ -6120,11 +6194,12 @@ const runShell = async (text) => {
   try {
     log.querySelector(".welcome")?.remove();
     sentSession = view.session;
-    await api(at("shell"), { command, share });
+    await deliver(sentSession, "shell", { id, command, share });
   } catch (err) {
     // Before dispatch the command is still in the composer. Never mix a shell command with a newer draft.
     // A file can still be reading and not yet appear in the draft's attachments.
     const canRestore = sentSession && !hasDraft(sentSession) && !attachmentReads.some((r) => r.key === sentSession);
+    if (canRestore && err.unsure) setUnsure(sentSession, { id, text, images: [], files: [] });
     if (sentSession && sentSession !== view.session) {
       if (canRestore && !drafts[sentSession]) {
         drafts[sentSession] = text;
