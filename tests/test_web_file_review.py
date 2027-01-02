@@ -402,8 +402,8 @@ def test_office_files_look_like_their_documents_and_stay_read_only(review):
     assert page.eval(f"[...{panel}.querySelectorAll('.of-tab')].map(tab => tab.textContent)") == ['Sales',
                                                                                                     'Summary & chart']
     click(page, '.file-preview:not([hidden]) .of-tab:nth-child(2)')
-    page.wait_for(f"Boolean({panel}.querySelector('svg.of-chart'))")
-    assert page.eval(f"{cell(0, 0)}.textContent") == 'Summary total'
+    # the charts arrive with the sheet and its cells are laid out a frame later, so wait for both
+    page.wait_for(f"Boolean({panel}.querySelector('svg.of-chart')) && {cell(0, 0)}?.textContent === 'Summary total'")
     chart = page.eval(f"(svg => [svg.querySelectorAll('rect').length >= 2, svg.textContent.includes('East coast'), "
                       f"svg.textContent.includes('250,000')])({panel}.querySelector('svg.of-chart'))")
     assert chart == [True, True, True]
@@ -438,7 +438,7 @@ def test_office_files_look_like_their_documents_and_stay_read_only(review):
     page.wait_for(f"!activeFile.loading && {panel}.querySelector('.of-tab[aria-selected=true]')?.textContent "
                   "=== 'Summary & chart'")
     click(page, '.file-tabs .file-tab:nth-child(3) .tab-name')
-    assert text('.of-count') == '2 / 4'
+    page.wait_for(f"{panel}.querySelector('.of-count')?.textContent === '2 / 4'")
     page.eval("freehandLanguage('zh')")
     page.wait_for(f"{panel}.querySelector('.of-notes-toggle').textContent === '备注'")
     assert page.eval(f"{panel}.querySelector('.of-step').getAttribute('aria-label')") == '上一张幻灯片'
