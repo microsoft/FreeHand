@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from freehand import session
+from freehand import cli, session
 
 
 def saved_session(cwd, content):
@@ -78,3 +78,56 @@ def test_edge_case_title_keeps_other_projects_listed_and_forks_without_changing_
     assert session.info(branch)["title"] == f"{expected or 'Untitled'} (branch)"
     assert json.loads((branch / "transcript.json").read_text(encoding="utf-8")) == json.loads(before)
     assert (saved / "transcript.json").read_bytes() == before
+
+
+def test_folder_picker_skips_history_for_sessions_it_cannot_show(tmp_path, monkeypatch):
+    here = saved_session(tmp_path, "local title")
+    current = saved_session(tmp_path, "current")
+    other = saved_session(tmp_path / "other", "other project")
+    batch = session.create(tmp_path, interactive=False)
+    (batch / "messages.json").write_text('[{"time": 2}]', encoding="utf-8")
+    details = session._details
+
+    def check(d, data):
+        assert d == here
+        return details(d, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session, "_details", check)
+        rows = session.for_cwd(tmp_path, exclude=current)
+        assert [(row["path"], row["title"]) for row in rows] == [(here, "local title")]
+    assert [r["path"] for r in session.for_cwd(tmp_path, False, exclude=current)] == [batch, here]
+    assert {r["path"] for r in session.all_sessions(exclude=current)} == {here, other, batch}
+
+
+def test_startup_picker_and_continue_skip_other_folders(tmp_path, monkeypatch):
+    first = saved_session(tmp_path, "older")
+    latest = saved_session(tmp_path, "newer")
+    (latest / "messages.json").write_text('[{"time": 2}]')
+    other = saved_session(tmp_path / "other", "not here")
+    read = session.osutil.read_text
+
+    def check(path):
+        if other in path.parents:
+            assert path == other / "session.json"
+        return read(path)
+
+    def pick(title, rows, **kwargs):
+        assert [row[0] for row in rows] == ["newer", "older"]
+        return 1
+
+    monkeypatch.setattr(session.osutil, "read_text", check)
+    monkeypatch.setattr(cli, "startup_select", pick)
+    assert cli.pick_session(tmp_path, None, latest=True) == latest
+    assert cli.pick_session(tmp_path, None, latest=False) == first
+
+
+def test_empty_folder_checks_for_other_sessions_without_reading_titles(tmp_path, monkeypatch):
+    current = saved_session(tmp_path, "current")
+    other = session.create(tmp_path / "other", interactive=True)
+    monkeypatch.setattr(session, "first_user_text", lambda _: pytest.fail("not displaying titles"))
+    for contents in ("invalid", "[]"):
+        (other / "messages.json").write_text(contents, encoding="utf-8")
+        assert not session.has_other_sessions(current)
+    (other / "messages.json").write_text('[{"time": 1}]', encoding="utf-8")
+    assert session.has_other_sessions(current)

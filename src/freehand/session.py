@@ -1028,6 +1028,12 @@ def info(d: Path, *, include: Callable[[dict[str, Any]], bool] | None = None) ->
 
 
 def _details(d: Path, data: dict[str, Any]) -> dict[str, Any]:
+    _activity(d, data)
+    data["title"] = data.get("title") or first_user_text(d)
+    return data
+
+
+def _activity(d: Path, data: dict[str, Any]) -> None:
     try:
         meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
     except (FileNotFoundError, ValueError):
@@ -1044,10 +1050,8 @@ def _details(d: Path, data: dict[str, Any]) -> dict[str, Any]:
     except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
         data["asked"], data["has_messages"] = 0.0, False
     data["asked"] = data["asked"] or data["updated"]
-    data["title"] = data.get("title") or first_user_text(d)
     data["path"] = d
     data["meta"] = meta
-    return data
 
 
 def _transcript_items(d: Path) -> list[dict[str, Any]]:
@@ -1090,13 +1094,29 @@ def clip_title(line: str, limit: int = 80) -> str:
     return cut.rstrip(" ,;:-") + "…"
 
 
-def all_sessions() -> list[dict[str, Any]]:
-    """Every session the person has sent a message in, or that has run a model call; the one they wrote to last
-    first."""
+def _session_dirs(exclude: Path | None) -> Iterator[Path]:
     root = sessions_dir()
-    if not root.is_dir():
-        return []
-    found = [info(d) for d in root.iterdir() if d.is_dir() and (d / "session.json").exists()]
+    if root.is_dir():
+        for d in root.iterdir():
+            if d != exclude and d.is_dir():
+                yield d
+
+
+def has_other_sessions(current: Path) -> bool:
+    """Should an empty folder offer Ctrl+A? No need to sort or open transcripts to find out."""
+    for d in _session_dirs(current):
+        data = _header(d)
+        if data:
+            _activity(d, data)
+            if data["turns"] or data["has_messages"]:
+                return True
+    return False
+
+
+def all_sessions(*, exclude: Path | None = None,
+                 include: Callable[[dict[str, Any]], bool] | None = None) -> list[dict[str, Any]]:
+    """Every matching session with a message or model call, most recently written to first."""
+    found = (info(d, include=include) for d in _session_dirs(exclude))
     return sorted((s for s in found if s.get("turns") or s.get("has_messages")), key=lambda s: s["asked"],
                   reverse=True)
 
@@ -1446,14 +1466,14 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     return "\n".join(out)
 
 
-def for_cwd(cwd: Path, interactive_only: bool = True) -> list[dict[str, Any]]:
+def for_cwd(cwd: Path, interactive_only: bool = True, *, exclude: Path | None = None) -> list[dict[str, Any]]:
     """Sessions started in *cwd* (the interactive ones, unless told otherwise), most recently used first."""
-    root = sessions_dir()
-    if not root.is_dir():
-        return []
-    found = [info(d) for d in root.iterdir() if d.is_dir()]
-    return sorted((s for s in found if s.get("cwd") == str(cwd) and (s.get("turns") or s.get("has_messages"))
-                   and (s.get("interactive") or not interactive_only)), key=lambda s: s["asked"], reverse=True)
+    folder = str(cwd)
+
+    def here(header: dict[str, Any]) -> bool:
+        return header.get("cwd") == folder and (not interactive_only or bool(header.get("interactive")))
+
+    return all_sessions(exclude=exclude, include=here)
 
 
 # ---- context for the first message ------------------------------------------------------------------------------- #

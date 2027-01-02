@@ -564,8 +564,8 @@ def test_resume_across_folders_pairs_hooks_with_each_directory(tmp_path: Path) -
     second = session.create(other, interactive=True)
     with patch.object(ui.hooks, "run_event", autospec=True) as events:
         app = ui.Interactive(first, tmp_path, console=Console(file=io.StringIO()))
-        with patch.object(session, "all_sessions", return_value=[session.info(second)]), \
-                patch.object(app, "select", side_effect=[("all", None), 0]):
+        (second / "messages.json").write_text('[{"time": 1}]')
+        with patch.object(app, "select", side_effect=[("all", None), 0]):
             app.resume()
         app.end_session()
     assert [(call.args[0], call.args[1], call.kwargs["cwd"]) for call in events.call_args_list] == [
