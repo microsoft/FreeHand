@@ -932,7 +932,7 @@ class Workbench:
                         raise WorkbenchError(f"The local commit was created. {exc}", 409, code=exc.code) from None
                     raise
                 if operation == "merge-back":
-                    return gitflow.merge_back(root)
+                    return gitflow.merge_back(root, expected_branch=branch)
                 return {"output": out}
             elif operation == "commit":
                 message = data.get("message")

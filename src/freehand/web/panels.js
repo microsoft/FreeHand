@@ -208,7 +208,7 @@
       if (!await sure(tr("Merge into the main folder?"),
         tr("The commits of $1 are merged into the branch checked out in $2. A merge that conflicts is "
             + "undone.", s.branch, short(main)), tr("Merge"))) return;
-      result = await post("git", { action: "merge-back", confirm: true });
+      result = await post("git", { action: "merge-back", confirm: true, branch: s.branch });
       toast(tr("Merged into $1", result.into));
     }
     await refresh();

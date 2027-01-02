@@ -249,7 +249,13 @@ def test_a_conversation_in_a_new_worktree_is_listed_under_its_project_and_merges
     status, refused = post(client, "git", sid, action="merge-back", confirm=True)
     assert status == 409 and "Commit the worktree" in refused["error"]
     git(work, "commit", "-am", "work")
-    status, merged = post(client, "git", sid, action="merge-back", confirm=True)
+    before = git(cwd, "rev-parse", "HEAD")
+    git(work, "switch", "-c", "experiment")
+    status, refused = post(client, "git", sid, action="merge-back", confirm=True, branch=s["branch"])
+    assert status == 409 and "branch changed" in refused["error"]
+    assert git(cwd, "rev-parse", "HEAD") == before
+    git(work, "switch", "fh/task")
+    status, merged = post(client, "git", sid, action="merge-back", confirm=True, branch=s["branch"])
     assert status == 200 and merged["into"] == "main", merged
     assert (cwd / "a.txt").read_text() == "from the worktree\n"
     listed = {**session.info(session.sessions_dir() / sid), "has_messages": True}
