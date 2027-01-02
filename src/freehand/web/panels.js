@@ -659,6 +659,7 @@
     function show() {
       dock.hidden = false;
       layout();
+      if (current && owner === view.session && !dialog.open) keys.focus();
       if (loading?.version === revision) return loading.promise;
       const version = revision;
       status.textContent = tr("Loading…");
