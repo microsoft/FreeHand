@@ -1958,4 +1958,5 @@ export default {
   "Shape": "Forma",
   "This document could not be previewed. Download it or open it with an app instead.":
     "No se pudo generar la vista previa de este documento. Descárgalo o ábrelo con una aplicación.",
+  "Linked": "Enlazado",
 };

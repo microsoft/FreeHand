@@ -1657,6 +1657,7 @@
     "Scale (scale)": "规模化 (scale)",
     "Override service_tier": "覆盖 service_tier",
     "Skill files are limited to 1 MB.": "技能文件大小上限为 1 MB。",
+    "Linked": "已链接",
     "Replace skill?": "替换技能？",
     "New conversations can discover these instructions.": "新对话可以发现这些指令。",
     "Reset invalid configuration?": "重置无效配置？",

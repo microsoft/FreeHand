@@ -1755,4 +1755,5 @@ export default {
   "Shape": "도형",
   "This document could not be previewed. Download it or open it with an app instead.":
     "이 문서를 미리 볼 수 없습니다. 다운로드하거나 앱에서 여세요.",
+  "Linked": "연결됨",
 };

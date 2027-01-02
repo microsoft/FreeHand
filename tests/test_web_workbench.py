@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from freehand import server, session
+from freehand.runtime import osutil
 from test_server import Client
 import test_web_e2e as e2e
 import test_workbench as wb
@@ -618,6 +619,68 @@ def test_skill_settings_keep_shared_skills_read_only_and_separate_from_project(d
     # The workbench fetches managed skills separately after Settings renders the other groups.
     chrome_page.wait_for("document.querySelector('.pane .settings-more')?.innerText.includes('managed-notes')")
     assert chrome_page.eval("document.body.innerText.split('managed-notes').length === 2")
+
+
+def test_linked_skill_settings_survive_removing_the_only_ordinary_skill(
+        default_profile, client, chrome_page):
+    root = default_profile / "skills"
+    ordinary = root / "release-notes"
+    ordinary.mkdir(parents=True)
+    (ordinary / "SKILL.md").write_text(
+        "---\nname: release-notes\ndescription: Write release notes\n---\n", encoding="utf-8")
+    shared = default_profile.parent / "skill-library" / "library-source"
+    shared.mkdir(parents=True)
+    linked_text = "---\nname: example-skill\ndescription: A linked skill from a shared library.\n---\n"
+    (shared / "SKILL.md").write_text(linked_text, encoding="utf-8")
+    linked = root / "local-alias"
+    linked.symlink_to(shared, target_is_directory=True)
+
+    sid = create(client)
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandLanguage('en')")
+    chrome_page.eval("void openSettings('skills')")
+    rows = """[...document.querySelectorAll('.workbench[data-section=skills] > .card')].map(row => ({
+        name: row.querySelector('b')?.textContent || '',
+        detail: row.querySelector('.what span')?.textContent || '',
+        badge: row.querySelector('.pill')?.textContent || '',
+        buttons: [...row.querySelectorAll('button')].map(button => button.textContent),
+    }))"""
+    chrome_page.wait_for("Boolean(document.querySelector('.workbench[data-section=skills]'))")
+    chrome_page.wait_for(f"{rows}.some(row => row.name === 'example-skill')")
+    by_name = {row["name"]: row for row in chrome_page.eval(rows)}
+    assert by_name["example-skill"] == {
+        "name": "example-skill", "detail": "A linked skill from a shared library.",
+        "badge": "Linked", "buttons": [],
+    }
+    assert by_name["release-notes"]["badge"] == ""
+    assert by_name["release-notes"]["buttons"] == ["Edit", "Remove…"]
+
+    chrome_page.eval(
+        """[...document.querySelectorAll('.workbench[data-section=skills] > .card')]
+          .find(row => row.querySelector('b')?.textContent === 'release-notes')
+          .querySelectorAll('button')[1].click()""")
+    chrome_page.wait_for("document.querySelector('dialog.stacked[open] h2')?.textContent === 'Remove skill?'")
+    chrome_page.eval(
+        """[...document.querySelectorAll('dialog.stacked[open] button')]
+          .find(button => button.textContent === 'Remove').click()""")
+    chrome_page.wait_for(f"{rows}.length === 1 && {rows}[0].name === 'example-skill'")
+    assert not (root / "release-notes" / "SKILL.md").exists()
+    assert osutil.is_link(linked) and (shared / "SKILL.md").read_text(encoding="utf-8") == linked_text
+    assert chrome_page.eval("""Boolean(document.querySelector(
+        '.workbench[data-section=skills] > .card.empty'))""") is False
+
+    chrome_page.eval("document.querySelector('.settings-close').click()")
+    chrome_page.wait_for("!$('dialog').open")
+    chrome_page.eval("void openSettings('skills')")
+    chrome_page.wait_for(f"{rows}.length === 1 && {rows}[0].badge === 'Linked'")
+    assert chrome_page.eval(rows) == [{
+        "name": "example-skill", "detail": "A linked skill from a shared library.",
+        "badge": "Linked", "buttons": [],
+    }]
+    assert chrome_page.eval("""Boolean(document.querySelector(
+        '.workbench[data-section=skills] > .card.empty'))""") is False
+    assert client.hub.controller(sid).agent.meta["model_calls"] == 0
+    assert not chrome_page.exceptions
 
 
 def test_context_settings_are_opt_in_and_save_current_or_new_defaults(client, chrome_page):

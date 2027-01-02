@@ -10,8 +10,8 @@ from urllib.parse import quote
 
 import pytest
 
-from freehand import session, workbench, workbench_state
-from freehand.runtime import auth
+from freehand import session, usercommands, workbench, workbench_state
+from freehand.runtime import auth, osutil
 from freehand.snapshots import SnapshotError
 from repl_driver import wait_until
 from test_server import Client
@@ -157,6 +157,69 @@ def test_mcp_quotes_advanced_settings_and_skill_management(client):
     assert post(client, "skill", name="../escape", text="bad")[0] == 400
     assert post(client, "skill", name="writer", remove=True, confirm=True)[0] == 200
     assert not get(client, "skills")[1]["items"]
+
+
+def test_linked_skills_are_listed_read_only_and_invalid_entries_are_skipped(client, tmp_path):
+    root = auth.home() / "skills"
+    ordinary = root / "release-notes"
+    ordinary.mkdir(parents=True)
+    ordinary_text = "---\nname: release-notes\ndescription: Write release notes\n---\n"
+    (ordinary / "SKILL.md").write_text(ordinary_text, encoding="utf-8")
+
+    library = tmp_path / "skill-library"
+    shared_folder = library / "library-source"
+    shared_folder.mkdir(parents=True)
+    linked_folder_text = "---\nname: example-skill\ndescription: Shared library skill\n---\n"
+    shared_folder_skill = shared_folder / "SKILL.md"
+    shared_folder_skill.write_text(linked_folder_text, encoding="utf-8")
+    folder_link = root / "local-alias"
+    folder_link.symlink_to(shared_folder, target_is_directory=True)
+
+    shared_file = library / "shared.md"
+    linked_file_text = "---\nname: linked-file\ndescription: Linked skill file\n---\n"
+    shared_file.write_text(linked_file_text, encoding="utf-8")
+    linked_file = root / "linked-file"
+    linked_file.mkdir()
+    file_link = linked_file / "SKILL.md"
+    file_link.symlink_to(shared_file)
+
+    (root / "broken-folder").symlink_to(tmp_path / "missing-folder", target_is_directory=True)
+    broken_file = root / "broken-file"
+    broken_file.mkdir()
+    (broken_file / "SKILL.md").symlink_to(tmp_path / "missing.md")
+    too_large = root / "too-large"
+    too_large.mkdir()
+    (too_large / "SKILL.md").write_bytes(b"x" * 1_000_001)
+    invalid_text = root / "invalid-text"
+    invalid_text.mkdir()
+    (invalid_text / "SKILL.md").write_bytes(b"\xff\xfe")
+    (root / "not-a-file" / "SKILL.md").mkdir(parents=True)
+
+    status, data = get(client, "skills")
+    assert status == 200
+    items = {item["name"]: item for item in data["items"]}
+    assert list(items) == ["linked-file", "local-alias", "release-notes"]
+    assert items["local-alias"] == {
+        "name": "local-alias", "display_name": "example-skill", "text": linked_folder_text,
+        "path": str(folder_link / "SKILL.md"), "linked": True,
+    }
+    assert items["linked-file"] == {
+        "name": "linked-file", "display_name": "linked-file", "text": linked_file_text,
+        "path": str(file_link), "linked": True,
+    }
+    assert items["release-notes"] == {
+        "name": "release-notes", "display_name": "release-notes", "text": ordinary_text,
+        "path": str(ordinary / "SKILL.md"), "linked": False,
+    }
+    slash = {item["name"]: item for item in usercommands.available(auth.home(), project=False)}
+    assert slash["example-skill"]["path"] == items["local-alias"]["path"]
+
+    for name in ("local-alias", "linked-file"):
+        assert post(client, "skill", name=name, text="replacement", replace=True)[0] == 400
+        assert post(client, "skill", name=name, remove=True, confirm=True)[0] == 400
+    assert shared_folder_skill.read_text(encoding="utf-8") == linked_folder_text
+    assert shared_file.read_text(encoding="utf-8") == linked_file_text
+    assert osutil.is_link(folder_link) and osutil.is_link(file_link)
 
 
 def test_git_operations_and_isolated_worktree(client):

@@ -1942,4 +1942,5 @@ export default {
   "Shape": "Фигура",
   "This document could not be previewed. Download it or open it with an app instead.":
     "Не удалось показать предпросмотр этого документа. Скачайте документ или откройте его в приложении.",
+  "Linked": "Связано",
 };

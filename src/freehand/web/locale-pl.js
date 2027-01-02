@@ -1949,4 +1949,5 @@ export default {
   "Shape": "Kształt",
   "This document could not be previewed. Download it or open it with an app instead.":
     "Nie udało się wyświetlić podglądu tego dokumentu. Pobierz dokument lub otwórz go w aplikacji.",
+  "Linked": "Powiązany",
 };

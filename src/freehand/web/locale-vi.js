@@ -1924,4 +1924,5 @@ export default {
   "Shape": "Hình dạng",
   "This document could not be previewed. Download it or open it with an app instead.":
     "Không thể xem trước tài liệu này. Hãy tải xuống hoặc mở bằng ứng dụng khác.",
+  "Linked": "Đã liên kết",
 };

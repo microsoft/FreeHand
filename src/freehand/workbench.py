@@ -580,10 +580,21 @@ class Workbench:
         if action == "skills":
             root = auth.home() / "skills"
             rows = []
-            for path in sorted(root.glob("*/SKILL.md")):
-                if path.is_symlink() or path.parent.is_symlink() or path.stat().st_size > 1_000_000:
+            try:
+                entries = sorted(root.iterdir(), key=lambda entry: entry.name)
+            except OSError:
+                entries = []
+            for entry in entries:
+                path = entry / "SKILL.md"
+                try:
+                    if not path.is_file() or path.stat().st_size > 1_000_000:
+                        continue
+                    text = path.read_text(encoding="utf-8-sig")
+                except (OSError, UnicodeError):
                     continue
-                rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
+                display_name = session.front_matter(text).get("name") or entry.name
+                rows.append({"name": entry.name, "display_name": display_name, "text": text, "path": str(path),
+                             "linked": osutil.is_link(entry) or osutil.is_link(path)})
             return {"items": rows}
         if action in ("git-summary", "scripts"):
             _, cwd, project = self.place(data)
@@ -770,10 +781,11 @@ class Workbench:
             require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}", name),
                     "Use letters, numbers, dots, underscores or dashes for the skill name.")
             root = auth.home() / "skills"
+            require(not osutil.is_link(root / name), "A linked skill cannot be edited here.")
             path = inside(root, name, exists=False)
-            require(path.parent == root.resolve() and not path.is_symlink(), "Invalid skill folder.")
+            require(path.parent == root.resolve(), "Invalid skill folder.")
             target = path / "SKILL.md"
-            require(not target.is_symlink(), "A linked skill cannot be edited here.")
+            require(not osutil.is_link(target), "A linked skill cannot be edited here.")
             if data.get("remove"):
                 require(data.get("confirm") is True, "Confirm removal.")
                 target.unlink()

@@ -2001,4 +2001,5 @@ export default {
   "Shape": "Forme",
   "This document could not be previewed. Download it or open it with an app instead.":
     "Impossible d’afficher un aperçu de ce document. Téléchargez-le ou ouvrez-le avec une application.",
+  "Linked": "Lié",
 };

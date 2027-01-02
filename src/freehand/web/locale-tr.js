@@ -1933,4 +1933,5 @@ export default {
   "Shape": "Şekil",
   "This document could not be previewed. Download it or open it with an app instead.":
     "Bu belgenin önizlemesi gösterilemedi. Belgeyi indirin veya bir uygulamayla açın.",
+  "Linked": "Bağlantılı",
 };
