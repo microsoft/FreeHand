@@ -325,7 +325,7 @@ class Server:
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", sid):
                 raise RpcError(-32602, "Invalid sessionId.")
             directory = session.sessions_dir() / sid
-            if directory.is_symlink() or not (directory / "config.json").is_file():
+            if osutil.is_link(directory) or not (directory / "config.json").is_file():
                 raise RpcError(-32602, "Session not found.")
             config = json.loads(osutil.read_text((directory / "config.json")))
             if Path(config["workdir"]).resolve() != cwd:
@@ -396,6 +396,9 @@ class Stdio:
 
     def write(self) -> None:
         fd = sys.stdout.fileno()
+        if osutil.WINDOWS:
+            self._write_windows(fd)
+            return
         os.set_blocking(fd, False)
         try:
             while not self.stopped.is_set():
@@ -420,6 +423,94 @@ class Stdio:
         finally:
             self.stopped.set()                 # however the writer ends, no sender is left waiting for room
 
+    def _write_windows(self, fd: int) -> None:
+        # Windows pipes do not support non-blocking mode or select(); bound a stalled writer with CancelSynchronousIo.
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        k32.GetCurrentThreadId.restype = wintypes.DWORD
+        k32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.OpenThread.restype = wintypes.HANDLE
+        k32.CancelSynchronousIo.argtypes = [wintypes.HANDLE]
+        k32.CancelSynchronousIo.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+
+        thread_handle = k32.OpenThread(0x0001, False, k32.GetCurrentThreadId())  # THREAD_TERMINATE
+        try:
+            while not self.stopped.is_set():
+                try:
+                    data = memoryview(self.queue.get(timeout=.1))
+                except queue.Empty:
+                    if self.done.is_set():
+                        return
+                    continue
+                done_write = threading.Event()
+
+                def _on_stall() -> None:
+                    self.stopped.set()
+                    while thread_handle and not done_write.is_set():
+                        k32.CancelSynchronousIo(thread_handle)
+                        done_write.wait(.02)
+
+                timer = threading.Timer(self.STALL_S, _on_stall)
+                timer.daemon = True
+                timer.start()
+                try:
+                    while data and not self.stopped.is_set():
+                        written = os.write(fd, data)
+                        if written <= 0:
+                            self.stopped.set()
+                            break
+                        data = data[written:]
+                finally:
+                    done_write.set()
+                    timer.cancel()
+        except OSError:
+            pass
+        finally:
+            if thread_handle:
+                k32.CloseHandle(thread_handle)
+            self.stopped.set()
+
+
+def _read_stdin_windows(fd: int, stopped: threading.Event) -> bytes:
+    """Read from Windows stdin without leaving a thread blocked in ReadFile, which would hold the synchronous pipe
+    lock and deadlock child processes (such as git) that inherit STD_INPUT_HANDLE."""
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    k32.GetFileType.argtypes = [wintypes.HANDLE]
+    k32.GetFileType.restype = wintypes.DWORD
+    k32.PeekNamedPipe.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+                                  ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
+                                  ctypes.POINTER(wintypes.DWORD)]
+    k32.PeekNamedPipe.restype = wintypes.BOOL
+
+    handle = msvcrt.get_osfhandle(fd)  # type: ignore[attr-defined]
+    if k32.GetFileType(handle) != 3:   # FILE_TYPE_PIPE
+        return os.read(fd, 65536)
+    avail = wintypes.DWORD(0)
+    while not stopped.is_set():
+        if k32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(avail), None):
+            if avail.value > 0:
+                try:
+                    return os.read(fd, min(avail.value, 65536))
+                except OSError as exc:
+                    if getattr(exc, "winerror", None) in (109, 232, 233):
+                        return b""
+                    raise
+            stopped.wait(.01)
+            continue
+        err = ctypes.get_last_error()  # type: ignore[attr-defined]
+        if err in (109, 232, 233):     # ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED
+            return b""
+        raise OSError(None, ctypes.FormatError(err).strip(), None, err)  # type: ignore[attr-defined]
+    return b""
+
 
 def run(overrides: dict[str, Any] | None = None) -> int:
     wire = Stdio()
@@ -434,9 +525,12 @@ def run(overrides: dict[str, Any] | None = None) -> int:
     try:
         fd = sys.stdin.fileno()
         while not wire.stopped.is_set():
-            if not select.select([fd], [], [], .1)[0]:
-                continue
-            chunk = os.read(fd, 65536)
+            if osutil.WINDOWS:
+                chunk = _read_stdin_windows(fd, wire.stopped)
+            else:
+                if not select.select([fd], [], [], .1)[0]:
+                    continue
+                chunk = os.read(fd, 65536)
             if not chunk:
                 break
             buffer += chunk

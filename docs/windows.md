@@ -95,7 +95,8 @@ To install from a checkout instead, run `.\install.ps1` in its root.
 - **The terminal in the web interface and the desktop app** opens PowerShell (or `%ComSpec%`); set `SHELL` to a
   program's path to open something else, Git Bash included.
 - **Hooks** run in Git Bash, so a hook written for macOS or Linux works unchanged.
-- **Editor integration over ACP** (`freehand acp`) is not available natively yet; use WSL2 for it.
+- **Editor integration over ACP** (`freehand acp`) works natively using an authenticated loopback TCP socket for
+  session MCP connections.
 - **Persistent MCP servers** are started for each call instead of being kept running between calls.
 - **CLI updates:** Starting with 0.2.1, [eligible installations](usage.md#updates) update automatically after
   interactive sessions exit. For a manual upgrade, run `freehand update` for the PowerShell command, then close
