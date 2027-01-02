@@ -351,7 +351,8 @@ def save_scripts(project: str, items: Any) -> list[dict]:
 ADVANCED = {"provider", "model", "api_base", "api_key_env", "auth", "reasoning_effort", "gateway",
             "request_extra", "bash_timeout_s", "retry_budget_s", "shell_environment_policy", "request_max_retries",
             "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction",
-            "context_window", "max_output_tokens", "image_max_bytes", "model_options", "service_tier"}
+            "context_window", "max_output_tokens", "image_max_bytes", "model_options", "service_tier",
+            "tool_output_max_chars"}
 
 
 def validate_advanced(values: dict) -> None:
@@ -419,6 +420,8 @@ def validate_advanced(values: dict) -> None:
             require(type(value) is int and 1 <= value <= 86400000, f"{key} must be 1–86400000 milliseconds.")
         elif key == "unbounded_connection_retries":
             require(type(value) is bool, f"{key} must be true or false.")
+        elif key == "tool_output_max_chars":
+            require(type(value) is int and 1 <= value <= 1_000_000, f"{key} must be 1–1000000 characters.")
         else:
             require(isinstance(value, str) and len(value) <= 1000, f"Invalid {key}.")
 
