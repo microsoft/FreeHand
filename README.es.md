@@ -193,6 +193,8 @@ oficiales, obtuvo 5.1 puntos más con un costo un 45% menor, y también superó 
 mini-swe-agent, que solo usa bash. En una nueva ejecución controlada en paralelo, en las mismas máquinas y con los
 mismos puntos de conexión de API, cada uno de los demás arneses tardó un 17–62% más.
 
+La clasificación por costo puede variar según el modelo, la carga de trabajo y cómo se guardan los prompts en caché.
+
 | Benchmark | Modelo | Freehand (puntuación · costo por tarea) | Arnés oficial (puntuación · costo por tarea) |
 |---|---|---|---|
 | Terminal-Bench 4 | GPT-6-astra | **57.1%** · **$3.34** | Codex 54.6% · $6.13 |

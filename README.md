@@ -187,6 +187,8 @@ scored 5.1 points higher at 45% lower cost, and it also beat OpenCode, Pi, DeepS
 mini-swe-agent. In a controlled side-by-side rerun on the same machines and API endpoints, each of the other harnesses
 took 17–62% longer.
 
+Cost rankings can vary with the model, the workload and how prompts are cached.
+
 | Benchmark | Model | Freehand (score · cost per task) | First-party harness (score · cost per task) |
 |---|---|---|---|
 | Terminal-Bench 4 | GPT-6-astra | **57.1%** · **$3.34** | Codex 54.6% · $6.13 |

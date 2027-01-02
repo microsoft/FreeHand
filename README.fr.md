@@ -194,6 +194,8 @@ harnais officiels, il a obtenu 5.1 points de plus pour un coût inférieur de 4
 DeepSeek Harness et mini-swe-agent, qui n'utilise que bash. Lors d'une réexécution contrôlée, côte à côte, sur les mêmes
 machines et les mêmes points de terminaison d'API, chacun des autres harnais a mis 17–62% plus de temps.
 
+Le classement par coût peut varier selon le modèle, la charge de travail et la mise en cache des prompts.
+
 | Benchmark | Modèle | Freehand (score · coût par tâche) | Harnais officiel (score · coût par tâche) |
 |---|---|---|---|
 | Terminal-Bench 4 | GPT-6-astra | **57.1%** · **$3.34** | Codex 54.6% · $6.13 |

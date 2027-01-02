@@ -182,6 +182,8 @@ https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16
 비용은 45% 낮았으며, OpenCode, Pi, DeepSeek Harness, 그리고 bash만 사용하는 mini-swe-agent보다도 앞섰습니다. 동일한
 머신과 API 엔드포인트에서 조건을 통제해 나란히 다시 실행했을 때, 다른 하네스는 각각 17–62% 더 오래 걸렸습니다.
 
+모델, 작업 유형, 프롬프트 캐시 활용 방식에 따라 비용 순위가 달라질 수 있습니다.
+
 | 벤치마크 | 모델 | Freehand(점수 · 작업당 비용) | 퍼스트파티 하네스(점수 · 작업당 비용) |
 |---|---|---|---|
 | Terminal-Bench 4 | GPT-6-astra | **57.1%** · **$3.34** | Codex 54.6% · $6.13 |
