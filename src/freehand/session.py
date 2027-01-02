@@ -185,6 +185,23 @@ def read_settings() -> dict[str, Any]:
     return data
 
 
+def bash_foreground_warning(cfg: dict[str, Any]) -> str | None:
+    """Warn at session open, not on individual commands: a call may supply a longer timeout."""
+    try:
+        # Bash uses whole seconds even when the setting has a fractional part.
+        timeout = int(float(cfg.get("bash_timeout_s") or DEFAULT_CONFIG["bash_timeout_s"]))
+    except (ValueError, TypeError, OverflowError):
+        return None  # The Bash tool reports invalid timeouts.
+    if not 1 <= timeout <= 86400:
+        return None
+    limits = [f"{key} ({cfg[key]}s)" for key in ("bash_max_foreground_s", "bash_background_on_steer_after_s")
+              if cfg.get(key) is not None and cfg[key] >= timeout]
+    if not limits:
+        return None
+    return (f"Warning: Commands using bash_timeout_s ({timeout}s) time out before "
+            f"{' or '.join(limits)} can take effect. Use a shorter foreground limit or a longer timeout.")
+
+
 def load_settings() -> dict[str, Any]:
     """The settings, or {} when the file cannot be used: the command line refuses to start with such a file
     (cli.main), so this only happens when it breaks while a session is open."""

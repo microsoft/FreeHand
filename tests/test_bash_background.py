@@ -168,3 +168,35 @@ def test_settings_accept_null_zero_and_fractions_but_not_negative_or_invalid_val
         session.write_settings({key: value})
         with pytest.raises(session.SettingsError, match=key):
             session.read_settings()
+
+
+@pytest.mark.parametrize("key", ["bash_max_foreground_s", "bash_background_on_steer_after_s"])
+def test_foreground_warning_uses_the_default_timeout_and_warns_on_ties(key):
+    for limit in (None, 0, 119.9):
+        assert session.bash_foreground_warning({key: limit}) is None
+    for limit in (120, 300):
+        warning = session.bash_foreground_warning({key: limit})
+        assert f"{key} ({limit}s)" in warning and "bash_timeout_s (120s)" in warning
+    assert session.bash_foreground_warning({key: 300, "bash_timeout_s": 3600}) is None
+    assert session.bash_foreground_warning({key: 10, "bash_timeout_s": 10.5})  # Bash takes whole seconds
+
+
+def test_terminal_warns_once_per_session_without_warning_the_model(tmp_path):
+    srv = FakeResponses([[call("bash", 1, command="echo hello", timeout_s=30)], [say("done")], [say("again")]])
+    try:
+        cfg = {"api_base": srv.url, "bash_timeout_s": 10, "bash_max_foreground_s": 10,
+               "bash_background_on_steer_after_s": 20}
+        d = session.create(tmp_path, interactive=True, overrides=cfg)
+        drv = Driver(d, tmp_path, width=240)
+        try:
+            assert "bash_max_foreground_s (10s)" in drv.out and "bash_background_on_steer_after_s (20s)" in drv.out
+            drv.turn("run it")
+            drv.turn("continue")
+            assert drv.out.count("bash_timeout_s (10s)") == 1
+            assert len(srv.requests) == 3 and "[exit 0," in json.dumps(srv.requests[1])
+            assert "bash_timeout_s (10s)" not in json.dumps(srv.requests)
+            assert "bash_timeout_s (10s)" not in (d / "transcript.json").read_text(encoding="utf-8")
+        finally:
+            drv.quit()
+    finally:
+        srv.close()

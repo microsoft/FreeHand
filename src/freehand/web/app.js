@@ -5124,6 +5124,7 @@ async function openSession(id, { carry = false, onOpen, activityPanel } = {}) {
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
   drawOpening(data, switching && !carry);
+  if (switching && data.bash_warning && $("notice").hidden) notice(data.bash_warning);
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
   if (typeof document === "undefined" || document.activeElement === focusStart

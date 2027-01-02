@@ -550,8 +550,10 @@ A separate queued turn does not count. Even without a message, the command moves
 The tool returns the output so far, the process ID, the output file and a JSON file written at completion with
 `exit_code`, `killed` (timeout) and `duration_s`. The model can check those files without starting the command again.
 The original timeout still applies, including time in the foreground: `timeout_s` on the call takes precedence over
-`bash_timeout_s` (default 120 seconds). A timeout wins a tie. Esc stops the foreground turn, not jobs already in the
-background. Closing the terminal session or shutting down the server stops its remaining background commands.
+`bash_timeout_s` (default 120 seconds). A timeout wins a tie. If either foreground limit is at least `bash_timeout_s`,
+Freehand warns once when you open the session. The settings still apply: a command with a longer `timeout_s` can
+reach that limit. Esc stops the foreground turn, not jobs already in the background. Closing the terminal session or
+shutting down the server stops its remaining background commands.
 
 ### Questions from the model
 

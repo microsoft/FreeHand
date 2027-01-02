@@ -1949,10 +1949,15 @@ class Interactive:
             self.c.file.flush()
         else:
             self.c.print()
+        self.show_session()
+
+    def show_session(self) -> None:
         self.print_banner(self.c)
         self.renderer.printed, self.renderer.last_kind = True, "banner"
         if self.resumed and self.agent.items:
             self.replay()
+        if warning := session.bash_foreground_warning(self.agent.cfg):
+            self.renderer.notice(warning, "warn")
 
     def print_banner(self, c: Console) -> None:
         """The logo's f with the name and the slogan beside it, then what this session is: the model and the
@@ -3585,10 +3590,7 @@ class Interactive:
         else:
             self.c.print()
             self.c.print(Text("─" * max(self.c.width - 1, 10), style="rule"))
-        self.print_banner(self.c)
-        r.printed, r.last_kind = True, "banner"
-        if self.resumed and self.agent.items:
-            self.replay()
+        self.show_session()
 
     def fork(self) -> None:
         """/fork (/branch): this conversation, up to now, copied into a new session that goes on from here; this

@@ -6,6 +6,7 @@ import json
 import pytest
 
 from browser_ui import click
+from freehand import session
 from test_web_daily import hold_requests
 from test_web_workbench import start
 import test_web_e2e as e2e
@@ -13,6 +14,19 @@ import test_workbench as wb
 
 chrome_page = e2e.chrome_page
 client = wb.client
+
+
+def test_foreground_limit_notice_is_dismissible_and_not_repeated_on_reconnect(client, chrome_page):
+    session.save_setting("bash_max_foreground_s", 300)
+    session.save_setting("bash_background_on_steer_after_s", 10)
+    start(chrome_page, client, wb.create(client))
+    chrome_page.wait_for("view.stream?.readyState === EventSource.OPEN && sessionReady === null")
+    text = chrome_page.eval("$('notice').innerText")
+    assert "bash_timeout_s (120s)" in text and "bash_max_foreground_s (300s)" in text
+    assert "bash_background_on_steer_after_s" not in text
+    click(chrome_page, "#notice .close")
+    chrome_page.eval("show({type: 'hello', state: view.state})")
+    assert chrome_page.eval("$('notice').hidden") and not chrome_page.exceptions
 
 
 @pytest.fixture()
