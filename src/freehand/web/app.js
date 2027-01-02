@@ -925,6 +925,30 @@ function pace() {
   if (!pacer) pacer = requestAnimationFrame(paceFrame);
 }
 
+// Removing the selected node need not fire selectionchange. Watch only its ancestors while paused,
+// not the whole streaming transcript. A selection spanning several replies must protect all of them.
+let pausedReplies, watchedReplies;
+function resumeReplies() {
+  pausedReplies?.disconnect();
+  pausedReplies = watchedReplies = null;
+  document.removeEventListener("selectionchange", resumeReplies);
+  pace();
+}
+function pauseReply(node) {
+  if (watchedReplies?.has(node)) return;
+  if (!pausedReplies) {
+    watchedReplies = new WeakSet();
+    document.addEventListener("selectionchange", resumeReplies);
+    pausedReplies = new MutationObserver(() => {
+      for (const p of view.paced) if (!p.node.isConnected) { resumeReplies(); break; }
+    });
+  }
+  watchedReplies.add(node);
+  for (let parent = node.parentNode; parent; parent = parent.parentNode) {
+    pausedReplies.observe(parent, { childList: true });
+  }
+}
+
 function paceFrame(now) {
   pacer = 0;
   const dt = pacedAt ? now - pacedAt : 1000 / 60;
@@ -935,8 +959,8 @@ function paceFrame(now) {
   for (const p of [...view.paced]) {
     if (!p.node.isConnected) { view.paced.delete(p); continue; }
     const behind = p.raw.length - p.shown;
-    if (!picked.isCollapsed && p.node.contains(picked.anchorNode)) {
-      more ||= p.drawn < p.raw.length || p.closed;
+    if (!picked.isCollapsed && picked.containsNode(p.node, true)) {
+      if (p.drawn < p.raw.length || p.closed) pauseReply(p.node);
       continue;
     }
     if (behind > 0 && (view.replaying || calm() || p.node.closest("details:not([open])"))) p.shown = p.raw.length;

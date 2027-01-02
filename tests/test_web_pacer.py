@@ -8,7 +8,7 @@ import pytest
 from freehand import server
 
 
-@pytest.mark.parametrize("case", ["quick_draws", "long_burst", "slow_draws", "slow_draws_end"])
+@pytest.mark.parametrize("case", ["quick_draws", "long_burst", "slow_draws", "slow_draws_end", "selected_reply"])
 def test_streamed_text_is_drawn_at_a_pace_the_machine_keeps_up_with(case):
     node = shutil.which("node")
     if not node:
