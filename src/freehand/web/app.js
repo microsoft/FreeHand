@@ -184,7 +184,7 @@ const refreshAssetTicket = async (id) => {
     scheduleAssetTicket(id, data.expires_in);
     // It had run out all the same (the computer slept past it): what the page built with it is refused now, so
     // the session is loaded again, as it is after a lost connection.
-    if (data.ticket !== held && !historyRequest) guard(openSession)(id);
+    if (data.ticket !== held && !historyRequest) guard(openSession)(id, { again: true });
   } catch {
     if (current()) view.assetTimer = setTimeout(() => { void refreshAssetTicket(id); }, 30000);
   }
@@ -3561,12 +3561,14 @@ function questionForm() {
 
 function syncQuestions(state) {
   const box = $("questions"), requests = state?.questions || [];
+  // Drawing the open conversation again goes through no state at all: what is half typed in its card stays.
+  if (!state && box.firstElementChild?.session === view.session) return;
   box.hidden = !requests.length;
   if (!requests.length) {
     if (box.firstElementChild) box.replaceChildren();
     return;
   }
-  if (!box.firstElementChild) box.append(questionForm());
+  if (!box.firstElementChild) box.append(Object.assign(questionForm(), { session: view.session }));
   box.firstElementChild.refreshQuestions(requests);
 }
 
@@ -5064,7 +5066,8 @@ function drawOpening(data, opened = false) {
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
 // activityPanel: the Activity queue whose card asked for this; it stays open while it is beside the conversation
-async function openSession(id, { carry = false, onOpen, activityPanel } = {}) {
+// again: the page draws the open conversation anew by itself, so the focus stays in the field being typed in
+async function openSession(id, { carry = false, onOpen, activityPanel, again = false } = {}) {
   window.freehandSuggestions?.leave();
   const focusStart = typeof document === "undefined" ? null : document.activeElement;
   const controller = new AbortController();
@@ -5126,7 +5129,7 @@ async function openSession(id, { carry = false, onOpen, activityPanel } = {}) {
   drawOpening(data, switching && !carry);
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
-  if (typeof document === "undefined" || document.activeElement === focusStart
+  if (typeof document === "undefined" || (!again && document.activeElement === focusStart)
     || document.activeElement === document.body) $("input").focus();
   const project = data.state.project === undefined ? data.state.cwd : data.state.project;
   loadCommands(project);
@@ -5170,7 +5173,7 @@ async function openSession(id, { carry = false, onOpen, activityPanel } = {}) {
       if (ev.type === "hello") {
         if (ev.snapshot) drawOpening({ ...ev.snapshot, state: ev.state });
         else if (greeted && !ev.resumed) {             // older servers cannot replace an expired snapshot in place
-          if (!historyRequest) guard(openSession)(id);
+          if (!historyRequest) guard(openSession)(id, { again: true });
           return;
         }
         greeted = true;
@@ -5202,7 +5205,7 @@ function watchServer(id, stream) {
       if (view.stream !== stream || view.session !== id) return;
       view.reconnecting = false;
       notice("");
-      if (!historyRequest) guard(openSession)(id);       // back: the session again, as it now is
+      if (!historyRequest) guard(openSession)(id, { again: true });       // back: the session again, as it now is
     } catch (err) {
       if (view.stream !== stream || view.session !== id) return;
       notice(err.message);
