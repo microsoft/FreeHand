@@ -143,6 +143,22 @@ def test_repeated_terminal_open_does_not_create_multiple_shells(daily):
     assert daily.eval("held.filter(r => !r.body).length") == 1
 
 
+def test_returning_to_a_terminal_ignores_its_previous_poll(daily):
+    terminal_requests(daily)
+    daily.eval("void freehandPanels.terminal.show()")
+    daily.eval("""held[0].resolve({items: [{id: 'a', cwd: '/a'}, {id: 'b', cwd: '/b'}]});
+        window.pollsForA = () => held.filter(r => !r.body && new URL(r.path, location).searchParams.get('id') === 'a');
+        window.screenText = () => document.querySelector('.terminal-screen').textContent.trim();""")
+    daily.wait_for("pollsForA().length === 1")
+    daily.eval("for (const i of [1, 0]) document.querySelectorAll('.term-tab button:first-child')[i].click()")
+    daily.wait_for("pollsForA().length === 2")
+    reply = "{items: [{id: 'a', cwd: '/a', output: 'hello', cursor: 5}]}"
+    daily.eval(f"pollsForA()[1].resolve({reply})")
+    daily.wait_for("screenText() === 'hello'")
+    daily.eval(f"pollsForA()[0].resolve({reply})")
+    assert daily.eval("screenText()") == "hello"
+
+
 def test_worktree_setup_keeps_its_session_when_another_chat_is_open(client, chrome_page):
     page = chrome_page
     original, created = wb.create(client), wb.create(client)
