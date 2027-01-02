@@ -1050,10 +1050,18 @@ def _details(d: Path, data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-def _transcript_items(d: Path) -> list[dict[str, Any]]:
+def _transcript_items(d: Path, *, recover: bool = False) -> list[dict[str, Any]]:
     """Read transcript.json whether wrapped in {"items": [...]} or edited as a bare list."""
     try:
         data = json.loads(osutil.read_text((d / "transcript.json")))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        if recover:
+            from freehand.runtime.agent import Agent
+            try:
+                return Agent._transcript_items(osutil.read_bytes(d / ".state" / "transcript.last_good.json"))
+            except (OSError, ValueError, KeyError):
+                pass
+        return []
     except (FileNotFoundError, ValueError, OSError):
         return []
     items = data.get("items") if isinstance(data, dict) else data
@@ -1203,7 +1211,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
 
     from freehand.runtime.agent import Agent
     if items is None:
-        items = _transcript_items(d)
+        items = _transcript_items(d, recover=True)
     src = info(d)
     new = create(Path(src.get("cwd") or Path.cwd()), interactive=bool(src.get("interactive", True)),
                  project=project_path(src) is not None)

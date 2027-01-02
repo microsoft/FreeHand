@@ -50,6 +50,47 @@ def test_bare_list_transcript_keeps_title_and_forks(tmp_path):
     }
 
 
+@pytest.mark.parametrize("broken", [b"{", b'{"items": ["\xc3'])
+def test_fork_recovers_last_good_transcript_when_current_json_is_broken(tmp_path, broken):
+    saved = session.create(tmp_path, interactive=True)
+    items = [{"role": "user", "content": "important history"}]
+    state = saved / ".state"
+    state.mkdir(exist_ok=True)
+    (state / "transcript.last_good.json").write_text(json.dumps({"items": items}))
+    (saved / "transcript.json").write_bytes(broken)
+
+    branch = session.fork(saved)
+
+    assert json.loads((branch / "transcript.json").read_text()) == {"items": items}
+    assert (saved / "transcript.json").read_bytes() == broken
+
+
+def test_fork_keeps_valid_empty_transcript_instead_of_backup(tmp_path):
+    saved = session.create(tmp_path, interactive=True)
+    state = saved / ".state"
+    state.mkdir(exist_ok=True)
+    (state / "transcript.last_good.json").write_text('{"items": [{"role": "user", "content": "old"}]}')
+    (saved / "transcript.json").write_text('{"items": []}')
+
+    branch = session.fork(saved)
+
+    assert json.loads((branch / "transcript.json").read_text()) == {"items": []}
+
+
+@pytest.mark.parametrize("backup", [None, "{", '{"items": [1]}'])
+def test_fork_with_broken_transcript_and_invalid_backup_keeps_existing_behavior(tmp_path, backup):
+    saved = session.create(tmp_path, interactive=True)
+    (saved / "transcript.json").write_text("{")
+    if backup is not None:
+        state = saved / ".state"
+        state.mkdir(exist_ok=True)
+        (state / "transcript.last_good.json").write_text(backup)
+
+    branch = session.fork(saved)
+
+    assert json.loads((branch / "transcript.json").read_text()) == {"items": []}
+
+
 @pytest.mark.parametrize(
     "bad_transcript",
     [
