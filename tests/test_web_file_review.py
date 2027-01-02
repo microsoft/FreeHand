@@ -156,7 +156,7 @@ parent.postMessage({type:'file-preview-check', ready:data.ready, parentBlocked, 
     for name, sep in (('budget.csv', ','), ('results.tsv', '\t')):
         rows = [('项目', '类型', '数量', '状态'), ('页面报告', 'HTML', '1', '通过'), ('设计图片', 'PNG', '3', '通过'),
                 ('说明文档', 'Markdown', '2', '通过'), ('数据表格', 'CSV / TSV', '2', '通过')]
-        (folder / name).write_text('\n'.join(sep.join(row) for row in rows))
+        (folder / name).write_bytes('\r'.join(sep.join(row) for row in rows).encode('utf-8'))
     (folder / 'example.py').write_text('''"""Generate a report without leaving the conversation."""\n
 from pathlib import Path\n\ndef report_title(path: Path) -> str:\n    return f"Review: {path.name}"\n\n
 if __name__ == "__main__":\n    print(report_title(Path("index.html")))\n''')
