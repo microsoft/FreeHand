@@ -273,9 +273,55 @@ async function smokeFrame(contents) {
   throw new Error(waiting ? `Still waiting for ${waiting}` : 'The desktop window stayed blank');
 }
 
+const MIN_WIDTH = 420, MIN_HEIGHT = 480, MAX_WINDOW_DIMENSION = 32_768;
+// Both Electron rectangles are in device-independent pixels, even across displays with different scales.
+function onScreen({ x, y, width, height }) {
+  return screen.getAllDisplays().some(({ workArea: area }) =>
+    x < area.x + area.width && x + width > area.x && y < area.y + area.height && y + height > area.y);
+}
+
+function centeredBounds() {
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(1280, area.width), height = Math.min(860, area.height);
+  return { x: area.x + Math.floor((area.width - width) / 2), y: area.y + Math.floor((area.height - height) / 2),
+    width, height };
+}
+
+function initialBounds(bounds) {
+  const { x, y, width, height } = bounds || {};
+  // Reject corrupt sizes, not windows that happen to be larger than today's work area.
+  if (![x, y, width, height].every(Number.isSafeInteger) || width < MIN_WIDTH || height < MIN_HEIGHT
+      || width > MAX_WINDOW_DIMENSION || height > MAX_WINDOW_DIMENSION || !onScreen(bounds)) return centeredBounds();
+  return { x, y, width, height };
+}
+
+function windowMode() {
+  return { maximized: win.isMaximized(), fullscreen: win.isFullScreen() };
+}
+// A tray-only restart may be followed by a quit or another update before the window is ever shown.
+const modeToSave = () => win.pendingMode || windowMode();
+function restoreWindowMode(mode) {
+  if (mode.fullscreen === true) win.setFullScreen(true);
+  else if (mode.maximized === true) win.maximize();
+}
+
+function centerWindow() {
+  const mode = windowMode();
+  const move = () => {
+    if (win.isMaximized()) win.unmaximize();
+    win.setBounds(centeredBounds());
+    restoreWindowMode(mode);
+  };
+  if (!mode.fullscreen) return move();
+  // On macOS leaving full screen is asynchronous. Move the normal window, not its full-screen space.
+  win.once("leave-full-screen", move);
+  win.setFullScreen(false);
+}
+
 function showWindow() {
   if (!win) return;
   if (win.isMinimized()) win.restore();
+  if (!onScreen(win.getBounds())) centerWindow();
   win.show();
   win.focus();
 }
@@ -339,12 +385,11 @@ async function quitFreehand() {
 
 function createWindow(url) {
   allowedOrigin = new URL(url).origin;
-  const bounds = readState().bounds || {};
   win = new BrowserWindow({
-    width: bounds.width || 1280, height: bounds.height || 860, x: bounds.x, y: bounds.y, minWidth: 420,
+    ...initialBounds(readState().bounds), minWidth: MIN_WIDTH, minHeight: MIN_HEIGHT,
     // shown once the page has drawn its first frame, never as an empty window first; until then, and while it is
     // resized, the window is the colour of the system's appearance
-    minHeight: 480, show: false, title: "Freehand", icon: ICON,
+    show: false, title: "Freehand", icon: ICON,
     backgroundColor: nativeTheme?.shouldUseDarkColors ? "#0f0f11" : "#ffffff",
     ...windowChrome(process.platform, nativeTheme?.shouldUseDarkColors),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false,
@@ -355,7 +400,7 @@ function createWindow(url) {
     require("./development").install(win.webContents.session,
       path.join(__dirname, "..", "src", "freehand", "web"), () => allowedOrigin);
   }
-  win.on("close", () => { if (!SMOKE && !win.isFullScreen()) remember({ bounds: win.getNormalBounds() }); });
+  win.on("close", () => { if (!SMOKE) remember({ bounds: win.getNormalBounds(), ...modeToSave() }); });
   win.on("focus", () => {
     notices.clear();
     if (app.dock) app.dock.setBadge("");
@@ -832,7 +877,7 @@ async function restartForUpdate(attempt = null) {
       blocker = "draft";
       if (await askRenderer("prepareDesktopUpdate()", 30) !== true || !valid()) throw new Error("Not safe to restart");
       const resume = { version, at: Date.now(), hidden: Boolean(tray && !win.isVisible() && !win.isMinimized()),
-        minimized: win.isMinimized(), maximized: win.isMaximized(), inactive: !foreground() };
+        minimized: win.isMinimized(), ...modeToSave(), inactive: !foreground() };
       remember({ resume, bounds: win.getNormalBounds(), session: new URL(win.webContents.getURL()).hash });
       if (readState().resume?.at !== resume.at) throw new Error("Could not save window state");
       blocker = "work";
@@ -867,12 +912,24 @@ async function restartForUpdate(attempt = null) {
 }
 
 function revealAfterUpdate() {
-  const { resume } = readState();
+  const state = readState();
+  const { resume } = state;
   if (resume) remember({ resume: null });
   if (!resume || !process.argv.includes("--updated") || resume.version !== app.getVersion()
-      || Date.now() - resume.at > 600_000) return win.show();
-  if (resume.hidden && tray) return;
-  if (resume.maximized) win.maximize();
+      || Date.now() - resume.at > 600_000) {
+    restoreWindowMode(state);
+    return win.show();
+  }
+  if (resume.hidden && tray) {
+    // maximize() can show a hidden window. Wait for the user to open it from the tray.
+    win.pendingMode = { maximized: resume.maximized === true, fullscreen: resume.fullscreen === true };
+    win.once("show", () => {
+      win.pendingMode = null;
+      restoreWindowMode(resume);
+    });
+    return;
+  }
+  restoreWindowMode(resume);
   if (resume.minimized) return win.minimize();
   if (resume.inactive) win.showInactive();
   else win.show();

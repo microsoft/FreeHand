@@ -7,6 +7,8 @@ const root = path.join(__dirname, "..", "desktop");
 const source = fs.readFileSync(path.join(root, "main.js"), "utf8");
 const OLD = "http://127.0.0.1:8123/?token=test-only-old";
 const NEW = "http://127.0.0.1:8124/?token=test-only-new";
+const primary = { workArea: { x: 20, y: 30, width: 1200, height: 780 }, scaleFactor: 1.25 };
+const external = { workArea: { x: -1920, y: -400, width: 1920, height: 1040 }, scaleFactor: 1 };
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 function deferred() {
   let resolve;
@@ -19,6 +21,7 @@ function harness(first, installed = false, profile = ["state.json"]) {
     environments: [], shellLookups: 0,
     health: { busy: true }, recovery: {}, saved: {}, flush: async () => true };
   h.persisted = {};
+  h.displays = [primary];
   h.reads = [];
   const handlers = {};
   const renderer = vm.createContext({
@@ -47,9 +50,11 @@ function harness(first, installed = false, profile = ["state.json"]) {
     } } },
   });
   class FakeWindow extends EventEmitter {
-    constructor() {
+    constructor({ x, y, width, height }) {
       super();
       h.window = this;
+      this.normal = { x, y, width, height };
+      this.maximized = this.fullscreen = false;
       this.webContents = new EventEmitter();
       this.webContents.send = (_, command) => {
         if (command === 'cancel-update') h.answer?.resolve('cancel');
@@ -66,16 +71,22 @@ function harness(first, installed = false, profile = ["state.json"]) {
       this.url = page.href;
       this.webContents.emit("did-finish-load");
     }
-    show() { h.shown = 'normal'; }
+    show() { h.shown = 'normal'; this.emit('show'); }
     flashFrame() {}
     focus() {}
     showInactive() { h.shown = 'inactive'; }
     minimize() { h.shown = 'minimized'; }
-    isMaximized() { return false; }
+    isMaximized() { return this.maximized; }
+    maximize() { this.maximized = true; }
+    unmaximize() { this.maximized = false; }
+    isFullScreen() { return this.fullscreen; }
+    setFullScreen(value) { this.fullscreen = value; }
     isMinimized() { return Boolean(h.minimized); }
     isFocused() { return Boolean(h.focused); }
     isVisible() { return !h.hidden; }
-    getNormalBounds() { return { width: 900, height: 650 }; }
+    setBounds(bounds) { this.normal = bounds; }
+    getNormalBounds() { return this.normal; }
+    getBounds() { return this.maximized || this.fullscreen ? primary.workArea : this.normal; }
     setEnabled(value) { h.enabled = value; }
     isDestroyed() { return false; }
   }
@@ -83,7 +94,8 @@ function harness(first, installed = false, profile = ["state.json"]) {
   h.checks = [];
   const context = vm.createContext({
     Date: class extends Date { static now() { return h.now; } },
-    __dirname: root, URL, AbortSignal, process: { env: { FREEHAND_BIN: "/fake/freehand" }, platform: "darwin" },
+    __dirname: root, URL, AbortSignal,
+    process: { argv: [], env: { FREEHAND_BIN: "/fake/freehand" }, platform: "darwin" },
     setTimeout(fn, ms) { if (ms === 15000) h.startup = fn; return 1; }, clearTimeout() {},
     setInterval(fn, ms) { assert.equal(ms, 60_000); h.tick = fn; },
     async fetch(url, options) {
@@ -123,6 +135,8 @@ function harness(first, installed = false, profile = ["state.json"]) {
           return { response: 0 };
         } },
         BrowserWindow: FakeWindow,
+        Tray: class extends EventEmitter { setToolTip() {} setContextMenu() {} destroy() {} },
+        screen: { getAllDisplays: () => h.displays, getPrimaryDisplay: () => primary },
         ipcMain: { on(key, cb) { handlers[key] = cb; }, handle(key, cb) { handlers[key] = cb; } },
       };
       if (name === "node:fs") return { readdirSync(dir) {
@@ -227,15 +241,67 @@ function harness(first, installed = false, profile = ["state.json"]) {
     context.process.env.APPIMAGE = h.systemPackage ? '' : '/home/current.AppImage';
   };
   h.restore = () => { context.process.argv = ['--updated']; context.revealAfterUpdate(); };
-  h.tray = () => vm.runInContext('tray = {};', context);
+  h.quitWindow = () => {
+    vm.runInContext('quittingFully = app.isQuitting = true;', context);
+    h.window.emit('close');
+    h.close();
+  };
   h.saveForUpdate = () => context.updateOptions().saveDrafts();
   h.manual = () => context.checkUpdates();
-  h.launch = () => context.launchWithRecovery();
+  h.launch = (argv = []) => { context.process.argv = argv; return context.launchWithRecovery(); };
   h.restart = () => context.restartService(false);
   h.state = () => vm.runInContext("({address, allowedOrigin, serviceStale, restarting})", context);
   h.inert = () => renderer.document.body.inert;
   h.close = () => h.window.emit("closed");
   return h;
+}
+
+async function windowChecks() {
+  async function open(state, displays = [primary]) {
+    const h = harness({ url: NEW });
+    h.persisted = state;
+    h.displays = displays;
+    await h.launch();
+    assert.equal(h.shown, 'normal');
+    return h;
+  }
+  const bounds = { x: -1750, y: -200, width: 1000, height: 700 };
+  const attached = [primary, external];
+  const legacy = await open({ bounds }, attached);
+  assert.deepEqual(legacy.window.getBounds(), bounds, 'keep negative coordinates and sizes in DIPs');
+  const partial = { x: 1000, y: 90, width: 800, height: 600 };
+  assert.deepEqual((await open({ bounds: partial })).window.getBounds(), partial);
+  const larger = { x: 100, y: 100, width: 1280, height: 860 };
+  assert.deepEqual((await open({ bounds: larger })).window.getBounds(), larger,
+    'a visible window can be larger than the current work area');
+  for (const invalid of [bounds, { ...partial, x: 1220 }, { ...partial, y: -570 }, { ...partial, x: '20' },
+                         { ...partial, y: null }, { ...partial, width: 0 }, { ...partial, height: -1 },
+                         { ...partial, width: 2 ** 40 }, {}]) {
+    const h = await open({ bounds: invalid });
+    const { x, y, width, height } = h.window.getBounds();
+    const area = primary.workArea;
+    assert.ok(x >= area.x && y >= area.y && width >= 420 && height >= 480 &&
+      x + width <= area.x + area.width && y + height <= area.y + area.height, JSON.stringify(invalid));
+  }
+  const stale = await open({ bounds, fullscreen: true, resume: { version: '0.2.0', at: 1000, minimized: true } });
+  assert.ok(stale.window.isFullScreen(), 'ordinary launch ignores a leftover update snapshot');
+  assert.equal(stale.persisted.resume, null);
+  for (const mode of ['maximized', 'fullscreen']) {
+    const h = await open({}, attached);
+    h.window.setBounds(bounds);
+    if (mode === 'maximized') h.window.maximize();
+    else h.window.setFullScreen(true);
+    h.window.emit('close');
+    const reopened = await open(h.persisted, attached);
+    assert.equal(reopened.window.isMaximized(), mode === 'maximized');
+    assert.equal(reopened.window.isFullScreen(), mode === 'fullscreen');
+    if (mode === 'maximized') reopened.window.unmaximize();
+    else reopened.window.setFullScreen(false);
+    assert.deepEqual(reopened.window.getBounds(), bounds, 'leaving the mode restores the normal rectangle');
+    reopened.window.emit('close');
+    const normal = await open(reopened.persisted, attached);
+    assert.deepEqual(normal.window.getBounds(), bounds, 'closing in normal mode clears old flags');
+  }
 }
 
 async function stagedDesktop(options = {}) {
@@ -445,6 +511,15 @@ async function restartChecks() {
     } else assert.ok(!h.events.includes('stop'), reason);
   }
   {
+    const h = await stagedDesktop({ focused: true, persisted: { fullscreen: true } });
+    h.window.setFullScreen(false);
+    h.window.maximize();
+    assert.equal(await h.installNow(), true);
+    h.window.unmaximize();
+    h.restore();
+    assert.ok(h.window.isMaximized() && !h.window.isFullScreen(), 'update snapshot takes priority');
+  }
+  {
     const h = await stagedDesktop({ minimized: true });
     assert.equal(await h.installNow(), true);
     h.restore();
@@ -452,14 +527,43 @@ async function restartChecks() {
   }
   {
     const h = await stagedDesktop({ platform: 'win32', hidden: true });
-    h.tray();
+    h.window.setFullScreen(true);
     h.mode('auto');
     await settle();
     assert.ok(h.quit && !h.relaunch, 'only NSIS should relaunch on Windows');
     assert.ok(h.persisted.resume.hidden);
     h.shown = null;
+    h.window.setFullScreen(false);
     h.restore();
     assert.equal(h.shown, null, 'tray-only update must not reveal the main window');
+    assert.ok(!h.window.isFullScreen());
+    h.window.show();
+    assert.ok(h.window.isFullScreen(), 'restore fullscreen only when opened from the tray');
+    h.window.setFullScreen(false);
+    h.quitWindow();
+    assert.equal(h.persisted.fullscreen, false, 'once shown, save the live mode again');
+  }
+  for (const mode of ['maximized', 'fullscreen']) {
+    const bounds = { x: 160, y: 80, width: 940, height: 660 };
+    const h = await stagedDesktop({ platform: 'win32', hidden: true, persisted: { bounds } });
+    if (mode === 'maximized') h.window.maximize();
+    else h.window.setFullScreen(true);
+    assert.equal(await h.installNow(), true);
+    const updated = harness({ url: NEW }, true);
+    updated.setPlatform('win32');
+    updated.persisted = h.persisted;
+    await updated.launch(['--updated']);
+    assert.equal(updated.shown, undefined, 'an update in the tray stays hidden');
+    assert.ok(!updated.window.isMaximized() && !updated.window.isFullScreen());
+    assert.equal(updated.persisted.resume, null);
+    updated.quitWindow();
+    const reopened = harness({ url: NEW }, true);
+    reopened.setPlatform('win32');
+    reopened.persisted = updated.persisted;
+    await reopened.launch();
+    assert.equal(reopened.window.isMaximized(), mode === 'maximized', mode);
+    assert.equal(reopened.window.isFullScreen(), mode === 'fullscreen', mode);
+    assert.deepEqual(reopened.window.getNormalBounds(), bounds);
   }
   {
     const h = await stagedDesktop({ platform: 'darwin' });
@@ -470,6 +574,7 @@ async function restartChecks() {
 }
 
 async function check() {
+  await windowChecks();
   await restartChecks();
   {
     const h = harness({ url: NEW });

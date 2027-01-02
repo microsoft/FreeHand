@@ -130,8 +130,9 @@ merely building an installer does not establish a working public update feed.
   icon (up to `99+` on Windows). On Linux the taskbar entry flashes. Returning to the window clears the reminder.
 
 On macOS the window has no title bar: its buttons sit over the sidebar and the top edge of the page drags the
-window. The window's size and place are remembered. Links open in the default browser; the window never navigates
-away from the local page.
+window. Freehand remembers the window's normal size and position and whether it was maximized or full screen.
+If the window is off-screen after a display is disconnected, reopening it centers it on the primary display.
+Links open in the default browser; the window never navigates away from the local page.
 
 ## Self-contained workbench builds
 

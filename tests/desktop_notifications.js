@@ -35,14 +35,22 @@ class FakeWindow extends EventEmitter {
       if (this === window) renderer.emit(channel, {}, ...args);
     };
     this.visible = false;
-    this.bounds = null;
+    this.bounds = { x: 80, y: 40, width: 900, height: 680 };
+    this.fullscreen = false;
     this.webContents.setWindowOpenHandler = () => {};
   }
   isFocused() { return this.focused; }
   isMinimized() { return this.minimized; }
   restore() { this.minimized = false; }
   show() { this.visible = true; }
-  isFullScreen() { return true; }
+  isFullScreen() { return this.fullscreen; }
+  setFullScreen(value) {
+    if (value) this.fullscreen = true;
+    else queueMicrotask(() => { this.fullscreen = false; this.emit("leave-full-screen"); });
+  }
+  isMaximized() { return false; }
+  getBounds() { return this.bounds; }
+  getNormalBounds() { return this.bounds; }
   setEnabled(value) { this.enabled = value; }
   focus() { this.focused = true; this.emit("focus"); }
   setIcon(image) {
@@ -57,13 +65,18 @@ class FakeWindow extends EventEmitter {
   isVisible() { return this.visible; }
   showInactive() { this.visible = true; }
   hide() { this.visible = false; }
-  setBounds(bounds) { this.bounds = bounds; }
+  setBounds(bounds) {
+    assert.ok(!this.isFullScreen(), "a full-screen window cannot be repositioned until it leaves full screen");
+    this.bounds = bounds;
+  }
   setIgnoreMouseEvents(ignore, options) { this.ignoring = [ignore, { ...options }]; }
   setAlwaysOnTop() {}
   setVisibleOnAllWorkspaces(visible, options) { this.allWorkspaces = [visible, { ...options }]; }
 }
 let cursor = { x: 10, y: 10 };
 const screen = {
+  getPrimaryDisplay: () => screen.getDisplayNearestPoint({ x: 0, y: 0 }),
+  getAllDisplays: () => [screen.getPrimaryDisplay(), screen.getDisplayNearestPoint({ x: 2100, y: 0 })],
   getCursorScreenPoint: () => cursor,
   getDisplayNearestPoint: (point) => ({ workArea: point.x < 2000 ? { x: 0, y: 25, width: 1440, height: 875 }
     : { x: 2000, y: -400, width: 2560, height: 1415 } }),
@@ -264,6 +277,8 @@ if (platform === "win32") {
   assert.equal(tray?.tip, "Freehand");
   assert.equal(tray.icon, window.options.icon);
   assert.equal(tray.menu.at(-1).label, "Quit Freehand completely");
+  const external = { x: 2300, y: -300, width: 940, height: 600 };
+  window.setBounds(external);
   let prevented = 0;
   window.emit("close", { preventDefault() { prevented++; } });
   assert.equal(prevented, 1);
@@ -272,10 +287,20 @@ if (platform === "win32") {
   window.minimized = true;
   tray.emit("click");
   assert.ok(window.visible && !window.minimized && window.focused);
+  assert.deepEqual({ ...window.getBounds() }, external, "the external display is still connected");
   window.emit("close", { preventDefault() {} });
   assert.ok(!window.visible);
+  screen.getAllDisplays = () => [screen.getPrimaryDisplay()];
   tray.menu[0].click();
   assert.ok(window.visible);
+  const { x, y, width, height } = window.getBounds();
+  assert.ok(x >= 0 && y >= 25 && x + width <= 1440 && y + height <= 900,
+    "Open Freehand recovers a window hidden on a disconnected display");
+  window.setBounds(external);
+  window.setFullScreen(true);
+  tray.emit("click");
+  await tick();
+  assert.ok(window.isFullScreen() && window.getNormalBounds().x < 1440, "move before re-entering fullscreen");
   await assert.rejects(async () => handlers.get("quit-freehand")(foreign), /Untrusted/);
   quits = 0;
   let busy = true, save = true, refused = false;
