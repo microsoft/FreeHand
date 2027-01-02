@@ -311,6 +311,7 @@ def run_file_command(path: Path, action: str, *, browser_url: str = "", editor: 
     if action == "editor":
         # Use a configured program, never the request field itself, as the executable.
         editors = {"code": ("code", "Visual Studio Code"), "cursor": ("cursor", "Cursor"),
+                   "code-insiders": ("code-insiders", "Visual Studio Code - Insiders"),
                    "windsurf": ("windsurf", "Windsurf"), "zed": ("zed", "Zed")}
         if editor not in editors:
             raise ApiError(415, "Choose a supported editor and a text or code file.")
