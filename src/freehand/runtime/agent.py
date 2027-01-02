@@ -818,6 +818,7 @@ class Agent:
         self._keepalive_off = False
         self.observer: Callable[[str, dict[str, Any]], Any] | None = None   # a display: model calls, tools, edits, logs
         self.headless_checkpoint: Callable[[str, int], Any] | None = None
+        self.pre_turn_hook: Callable[[], None] | None = None
         self.pre_bash_hook: Callable[[str], str | None] | None = None
         self.post_bash_hook: Callable[[str, int, float], Any] | None = None
         self.log_to_stderr = True
@@ -2097,6 +2098,12 @@ class Agent:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
         condition is reached."""
+        # One accepted turn can stop before its first request or run many requests and retries.
+        if self.pre_turn_hook is not None:
+            try:
+                self.pre_turn_hook()
+            except Exception:  # noqa: BLE001 - an observational hook must not prevent a turn
+                pass
         # A session can move between an interactive interface and a headless script.
         if self._interactive != interactive:
             self._interactive = interactive
