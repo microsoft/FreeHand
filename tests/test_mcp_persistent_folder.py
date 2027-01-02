@@ -1,13 +1,10 @@
 """A persistent MCP server belongs to the project it was started in, not to every project that calls it."""
-import socket
 import subprocess
 import sys
 
 import pytest
 
 from freehand import cli, mcp, session
-
-pytestmark = pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="persistent servers need Unix sockets")
 
 SERVER = """
 import json, os, sys

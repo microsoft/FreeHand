@@ -96,7 +96,9 @@ To install from a checkout instead, run `.\install.ps1` in its root.
   program's path to open something else, Git Bash included.
 - **Hooks** run in Git Bash, so a hook written for macOS or Linux works unchanged.
 - **Editor integration over ACP** (`freehand acp`) is not available natively yet; use WSL2 for it.
-- **Persistent MCP servers** are started for each call instead of being kept running between calls.
+- **Persistent MCP servers** added with `freehand mcp add NAME --persistent -- COMMAND` keep their state between
+  calls in the same project. They use a local named pipe restricted to your Windows account and stop after five
+  minutes of inactivity. Without `--persistent`, each call still starts a new process.
 - **CLI updates:** Starting with 0.2.1, [eligible installations](usage.md#updates) update automatically after
   interactive sessions exit. For a manual upgrade, run `freehand update` for the PowerShell command, then close
   running sessions before upgrading. For a checkout, pull the changes and repeat `.\install.ps1`.

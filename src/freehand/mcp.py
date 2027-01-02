@@ -33,6 +33,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import deque
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -341,13 +342,17 @@ def _server_folder(spec: dict[str, Any]) -> str:
 
 
 def _socket_path(name: str, spec: dict[str, Any]) -> Path:
-    """Stable Unix socket path for a persistent stdio server (changes with its command, args, env or folder)."""
+    """Stable local address for one server configuration and project."""
     sig = hashlib.sha256(json.dumps({
         "command": spec.get("command"), "args": spec.get("args") or [],
         "cwd": _server_folder(spec), "env": {str(k): expand(v) for k, v in sorted((spec.get("env") or {}).items())},
     }, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     root = auth.home() / "mcp"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if osutil.WINDOWS:
+        # The pipe has its own namespace. Keep the full server name and home in its identity even for long paths.
+        key = hashlib.sha256(f"{name}:{sig}".encode("utf-8")).hexdigest()
+        return root / f"{key}.pipe"
     # Unix socket paths are limited (~104 bytes on macOS), so keep the basename short.
     short = re.sub(r"[^A-Za-z0-9_.-]", "_", name)[:20]
     path = root / f"{short}-{sig}.sock"
@@ -361,18 +366,25 @@ def _sock_call(sock_path: Path, payload: dict[str, Any], timeout: float) -> dict
         raise McpError("timeout must be a positive finite number")
     body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
     buf = bytearray()
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(timeout)
-        try:
-            s.connect(str(sock_path))
-            s.sendall(body)
-            s.shutdown(socket.SHUT_WR)
-            while chunk := s.recv(65536):
-                buf.extend(chunk)
-        except TimeoutError:
-            raise McpTimeout(f"no answer from the server in {timeout:g} seconds") from None
-        except OSError as exc:
-            raise McpError(f"the persistent MCP proxy could not be reached ({exc.strerror or exc})") from None
+    try:
+        if osutil.WINDOWS:
+            from freehand import mcp_pipe
+            with closing(mcp_pipe.connect(sock_path, timeout)) as pipe:
+                pipe.sendall(body)
+                while not buf.endswith(b"\n") and (chunk := pipe.recv(65536)):
+                    buf.extend(chunk)
+        else:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(timeout)
+                s.connect(str(sock_path))
+                s.sendall(body)
+                s.shutdown(socket.SHUT_WR)
+                while chunk := s.recv(65536):
+                    buf.extend(chunk)
+    except TimeoutError:
+        raise McpTimeout(f"no answer from the server in {timeout:g} seconds") from None
+    except OSError as exc:
+        raise McpError(f"the persistent MCP proxy could not be reached ({exc.strerror or exc})") from None
     raw = buf.decode("utf-8", "replace").strip()
     if not raw:
         raise McpError("the persistent MCP proxy closed without answering")
@@ -406,8 +418,8 @@ def _unlink_socket(path: Path, ident: tuple[int, int] | None) -> None:
 
 
 def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S) -> int:
-    """Keep one stdio MCP server alive behind a 0600 Unix domain socket until idle for *idle_s* seconds."""
-    if not hasattr(socket, "AF_UNIX"):
+    """Keep one stdio MCP server alive behind a private local endpoint until idle for *idle_s* seconds."""
+    if not osutil.WINDOWS and not hasattr(socket, "AF_UNIX"):
         return 1
     # The daemon starts in the caller's folder. Only the server changes directory, even for a relative cwd.
     spec = {**spec, "cwd": _server_folder(spec)}
@@ -419,18 +431,22 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
     except BlockingIOError:
         running.close()
         return 0
-    sock_path.unlink(missing_ok=True)
-    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock_id: tuple[int, int] | None = None
-    old_umask = os.umask(0o177)
-    try:
-        srv.bind(str(sock_path))
-        sock_id = _socket_id(sock_path)
-        os.chmod(sock_path, 0o600)
-    finally:
-        os.umask(old_umask)
-    srv.listen(128)                    # calls wait here while another one runs
-    srv.settimeout(1.0)
+    sock_id = None
+    if osutil.WINDOWS:
+        from freehand import mcp_pipe
+        srv = mcp_pipe.Listener(sock_path)
+    else:
+        sock_path.unlink(missing_ok=True)
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        old_umask = os.umask(0o177)
+        try:
+            srv.bind(str(sock_path))
+            sock_id = _socket_id(sock_path)
+            os.chmod(sock_path, 0o600)
+        finally:
+            os.umask(old_umask)
+        srv.listen(128)                    # calls wait here while another one runs
+        srv.settimeout(1.0)
     lock = threading.Lock()
     last_active = time.time()
 
@@ -446,18 +462,22 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
         with Client(name, {**spec, "persistent": False}) as client:
             while time.time() - last_active < idle_s and _client_alive(client):
                 try:
-                    conn, _ = srv.accept()
-                except socket.timeout:
+                    if osutil.WINDOWS:
+                        conn = srv.accept(TIMEOUT_S)
+                    else:
+                        conn, _ = srv.accept()
+                        conn.settimeout(TIMEOUT_S)
+                except TimeoutError:
                     continue
                 last_active = time.time()
-                with conn:
-                    conn.settimeout(TIMEOUT_S)
-                    buf = b""
-                    while not buf.endswith(b"\n"):
-                        chunk = conn.recv(65536)
-                        if not chunk:
-                            break
-                        buf += chunk
+                with closing(conn):
+                    buf = bytearray()
+                    try:
+                        while not buf.endswith(b"\n") and (chunk := conn.recv(65536)):
+                            buf.extend(chunk)
+                    except OSError:
+                        # A caller that timed out while queued must not take the server down with it.
+                        continue
                     try:
                         req = json.loads(buf.decode("utf-8", "replace") or "{}")
                         op = req.get("op")
@@ -549,11 +569,11 @@ class PersistentClient:
 
 
 def open_client(name: str, spec: dict[str, Any], timeout: float = TIMEOUT_S) -> Any:
-    """Use PersistentClient when *spec* opts into persistent stdio mode on a POSIX host, else a fresh Client."""
+    """Only explicitly persistent stdio servers share a process."""
     if "_acp_socket" in spec:
         from freehand.acp_mcp import Remote
         return Remote(name, spec, timeout)
-    if spec.get("persistent") and not spec.get("url") and hasattr(socket, "AF_UNIX"):
+    if spec.get("persistent") and not spec.get("url") and (osutil.WINDOWS or hasattr(socket, "AF_UNIX")):
         return PersistentClient(name, spec, timeout=timeout)
     return Client(name, spec, timeout=timeout)
 

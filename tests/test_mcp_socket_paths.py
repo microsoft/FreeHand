@@ -8,6 +8,7 @@ from freehand import mcp
 
 
 def test_unicode_home_uses_the_short_socket_fallback(monkeypatch):
+    monkeypatch.setattr(mcp.osutil, "WINDOWS", False)
     monkeypatch.setattr(mcp.auth, "home", lambda: Path("/home/" + "用" * 30))
     monkeypatch.setattr(Path, "mkdir", lambda *args, **kwargs: None)
     monkeypatch.setattr(mcp.tempfile, "gettempdir", lambda: "/tmp")
@@ -17,6 +18,7 @@ def test_unicode_home_uses_the_short_socket_fallback(monkeypatch):
 
 
 def test_short_ascii_home_keeps_its_private_socket_directory(monkeypatch):
+    monkeypatch.setattr(mcp.osutil, "WINDOWS", False)
     monkeypatch.setattr(mcp.auth, "home", lambda: Path("/home/test/.freehand"))
     monkeypatch.setattr(Path, "mkdir", lambda *args, **kwargs: None)
     path = mcp._socket_path("server", {"command": "fake"})
