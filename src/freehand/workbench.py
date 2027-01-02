@@ -42,6 +42,28 @@ def read_json(path: Path) -> dict:
         return {}
 
 
+def _seen_sessions() -> dict[str, Any]:
+    raw = workbench_state.read().get("freehand.seen", "{}")
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _parse_int(raw: Any, message: str, *, default: int | None = None) -> int:
+    if raw is None or raw == "":
+        if default is not None:
+            return default
+        raise WorkbenchError(message)
+    if isinstance(raw, bool):
+        raise WorkbenchError(message)
+    try:
+        return int(raw)
+    except (TypeError, ValueError, OverflowError):
+        raise WorkbenchError(message) from None
+
+
 def inside(root: Path, raw: str = ".", exists: bool = True) -> Path:
     require(isinstance(raw, str) and not any(ord(c) < 32 for c in raw), "Invalid path.")
     root = root.resolve()
@@ -519,7 +541,7 @@ class Workbench:
         if action in ("usage", "tasks"):
             from freehand import ui                 # here, not at the top: ui is heavy and imports half the package
             rows = []
-            seen = json.loads(workbench_state.read().get("freehand.seen", "{}"))
+            seen = _seen_sessions()
             # Filter before resolving missing titles: a headless job can have a large untitled transcript.
             include = (lambda s: bool(s.get("interactive"))) if action == "tasks" else None
             activity = {}
@@ -649,7 +671,8 @@ class Workbench:
                                  "--", *paths)
             return {"patch": patch[:400_000], "cut": len(patch) > 400_000, "path": path}
         if action == "terminals":
-            return {"items": [t.read(int(data.get("after") or 0)) for t in self.terminals.values()
+            after = _parse_int(data.get("after"), "Invalid terminal offset.", default=0)
+            return {"items": [t.read(after) for t in self.terminals.values()
                               if t.owner == c.dir.name and (not data.get("id") or data["id"] == t.id)]}
         if action == "csv":
             path = inside(cwd, data.get("path", ""))
@@ -820,7 +843,9 @@ class Workbench:
                 require(isinstance(data.get("text"), str), "Terminal input must be text.")
                 term.write(data["text"])
             elif operation == "resize":
-                term.resize(int(data.get("rows", 30)), int(data.get("cols", 100)))
+                rows = _parse_int(data["rows"], "Terminal dimensions must be integers.") if "rows" in data else 30
+                cols = _parse_int(data["cols"], "Terminal dimensions must be integers.") if "cols" in data else 100
+                term.resize(rows, cols)
             elif operation == "close":
                 term.close()
                 self.terminals.pop(term.id)
