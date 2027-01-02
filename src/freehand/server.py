@@ -102,6 +102,14 @@ def sidebar_limits(value: Any) -> dict[str, int]:
             and type(n) is int and 1 <= n <= MAX_LISTED}
 
 
+def _message_index(raw: Any) -> int:
+    if type(raw) is int:
+        return raw
+    if isinstance(raw, str) and re.fullmatch(r"-?[0-9]{1,18}", raw):
+        return int(raw)
+    raise ApiError(400, "Choose a message number.")
+
+
 class ApiError(Exception):
     def __init__(self, status: int, message: str, code: str = "error", **extra: Any) -> None:
         super().__init__(message)
@@ -1310,7 +1318,8 @@ class Handler(BaseHTTPRequestHandler):
                 status["update_ticket"], status["update_blocked"] = hub.update_status()
             self.json(status)
         elif parts == ["api", "state"]:
-            limit = int(query["projects"]) if str(query.get("projects") or "").isdigit() else MAX_LISTED
+            raw_projects = str(query.get("projects") or "")
+            limit = int(raw_projects) if re.fullmatch(r"[0-9]{1,9}", raw_projects) else MAX_LISTED
             every = [p for p in str(query.get("all") or "").split("\n") if p]
             if query.get("all_no_project") == "1":
                 every.append(None)
@@ -1446,7 +1455,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json(c.changes(query.get("commit"), query.get("to")))
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "rewind-preview":
             c = hub.controller(parts[2])
-            preview = c.rewind_preview(int(query.get("n", -1)))
+            n = _message_index(query["n"]) if "n" in query else -1
+            preview = c.rewind_preview(n)
             try:
                 hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
             except (ControlError, workbench.WorkbenchError):
@@ -1478,8 +1488,9 @@ class Handler(BaseHTTPRequestHandler):
                 code, message = connections.discovery_error(exc)
                 raise ApiError(502, message, code="discovery_" + code) from None
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "events":
-            raw_after = self.headers.get("Last-Event-ID") or query.get("after")
-            after = int(raw_after) if raw_after and raw_after.isdigit() else None
+            header_after = self.headers.get("Last-Event-ID") or ""
+            raw_after = header_after if re.fullmatch(r"[0-9]{1,18}", header_after) else (query.get("after") or "")
+            after = int(raw_after) if re.fullmatch(r"[0-9]{1,18}", raw_after) else None
             self.events(hub.controller(parts[2]), after=after)
         else:
             raise ApiError(404, "Not found.")
@@ -1747,8 +1758,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(400, "Choose a failed request to retry.")
                 return {"result": c.send(Resume(turn))}
             if action == "message":
+                raw_images = data.get("images")
+                if raw_images is not None and not isinstance(raw_images, list):
+                    raise ApiError(400, "Images must be a list.")
                 images = []
-                for img in (data.get("images") or [])[:IMAGES_MAX]:
+                for img in (raw_images or [])[:IMAGES_MAX]:
                     try:
                         raw = base64.b64decode(str(img.get("data") or ""), validate=True)
                     except (binascii.Error, ValueError, AttributeError):
@@ -1788,7 +1802,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ApiError(409, "Another conversation is working in this folder. "
                                        "Uncheck ‘Revert file changes’ to undo the conversation only, "
                                        "or stop that conversation first.", code="folder_busy") from None
-                n = int(data.get("n", -1))
+                n = _message_index(data["n"]) if "n" in data else -1
                 asked = [e for e in history(c.dir) if e["type"] == "user" and e.get("n") == n]
                 try:
                     done = c.rewind(n, str(data.get("what")), force=data.get("force") is True,
@@ -1805,7 +1819,7 @@ class Handler(BaseHTTPRequestHandler):
                 hub.flag(parts[2], name, bool(data.get("on")))
                 return {"state": c.state()}
             if action == "branch":
-                return {"id": c.branch(int(data.get("n", -1))).name}
+                return {"id": c.branch(_message_index(data["n"]) if "n" in data else -1).name}
             if action == "delete":
                 hub.remove(parts[2])
                 return {"ok": True}
