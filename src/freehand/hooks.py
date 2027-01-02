@@ -9,7 +9,9 @@ Hooks let the person wire notifications, audit logs or policy checks without cha
     }}
 
 Each hook receives a JSON event object on stdin. A non-zero exit from `pre_bash` blocks the command and returns its
-stderr (or stdout) to the model as the refusal reason; other hooks are observational and never fail a turn.
+stderr (or stdout) to the model as the refusal reason. `post_bash` may exit 0 with `{"output": "..."}` on stdout to
+replace the command output shown to the model (keeping the full log and exit/timeout footer); other hooks are
+observational and never fail a turn.
 Freehand waits for the hook command itself; processes it starts in the background keep running after it exits.
 
 The status-line command (`status_line` or `footer_command` in the same file) prints one line shown above the
@@ -33,6 +35,7 @@ EVENTS = ("on_session_start", "on_session_end", "pre_bash", "post_bash", "post_t
 DEFAULT_TIMEOUT_S = 15.0
 DEFAULT_FOOTER_TIMEOUT_S = 5.0
 MAX_TIMEOUT_S = 120.0
+POST_BASH_MAX_STDOUT = 512 * 1024
 
 
 def _clamp_timeout(raw: Any, default: float = DEFAULT_TIMEOUT_S, *, minimum: float = 1.0) -> float:
@@ -96,11 +99,11 @@ def status_line_command() -> dict[str, Any] | None:
     return spec
 
 
-def _read_stream(stream: Any, *, strip: bool = True) -> str:
-    """Read up to 64 KiB from a temporary file stream."""
+def _read_stream(stream: Any, *, strip: bool = True, limit: int = 64 * 1024) -> str:
+    """Read up to *limit* bytes from a temporary file stream (default 64 KiB)."""
     try:
         stream.seek(0)
-        text = stream.read(64 * 1024).decode("utf-8", "replace")
+        text = stream.read(limit).decode("utf-8", "replace")
         return text.strip() if strip else text
     except OSError:
         return ""
@@ -115,8 +118,21 @@ def _hook_reason(stderr: Any, stdout: Any) -> str:
     return ""
 
 
+def _read_stdout_strict(stream: Any, limit: int) -> str | None:
+    """Read at most *limit* bytes as strict UTF-8; return None on overflow, invalid UTF-8 or I/O error."""
+    try:
+        stream.seek(0)
+        raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            return None
+        return raw.decode("utf-8", "strict")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def _run_shell_json(command: str, payload: dict[str, Any], timeout_s: float,
-                    cwd: Path | None = None) -> tuple[int, str, str]:
+                    cwd: Path | None = None, *, max_stdout: int = 64 * 1024,
+                    strict_stdout: bool = False) -> tuple[int, str, str]:
     """Run *command* with *payload* JSON on stdin via temporary files so background children never stall EOF."""
     # Hooks and the personal footer must use the same shell as the session, not cmd.exe.
     env = None
@@ -140,7 +156,11 @@ def _run_shell_json(command: str, payload: dict[str, Any], timeout_s: float,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             timeout=timeout_s, cwd=str(cwd) if cwd and cwd.is_dir() else None,
         )
-        return done.returncode, _read_stream(stdout, strip=False), _read_stream(stderr, strip=True)
+        if strict_stdout:
+            out = _read_stdout_strict(stdout, max_stdout) or ""
+        else:
+            out = _read_stream(stdout, strip=False, limit=max_stdout)
+        return done.returncode, out, _read_stream(stderr, strip=True)
 
 
 def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, blocking: bool = False) -> str | None:
@@ -164,6 +184,43 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
         if blocking and returncode != 0:
             return reason or f"hook exited with status {returncode}"
     return None
+
+
+def run_post_bash(payload: dict[str, Any], cwd: Path | None = None) -> str | None:
+    """Run `post_bash` hooks; an exit-0 reply of `{"output": "..."}` replaces the output shown to the model.
+
+    Failures, timeouts, non-JSON stdout and invalid shapes are ignored so raw output stays intact."""
+    specs = configured("post_bash")
+    if not specs:
+        return None
+    current = payload.get("output")
+    replaced: str | None = None
+    for spec in specs:
+        full_payload = {"event": "post_bash", **payload}
+        if isinstance(current, str):
+            full_payload["output"] = current
+        try:
+            returncode, out, _ = _run_shell_json(
+                spec["command"], full_payload, spec["timeout_s"], cwd=cwd,
+                max_stdout=POST_BASH_MAX_STDOUT, strict_stdout=True,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            continue
+        if returncode != 0 or not out.strip():
+            continue
+        try:
+            reply = json.loads(out)
+        except (ValueError, RecursionError):
+            continue
+        candidate = reply.get("output") if isinstance(reply, dict) else None
+        if isinstance(candidate, str):
+            try:
+                candidate.encode("utf-8")
+            except UnicodeEncodeError:
+                continue
+            current = candidate
+            replaced = current
+    return replaced
 
 
 def run_status_line_command(spec: dict[str, Any], payload: dict[str, Any], cwd: Path | None = None) -> str | None:
@@ -289,9 +346,13 @@ def attach(agent: Any, session_dir: Path, cwd: Path) -> None:
     def pre_bash(command: str) -> str | None:
         return run_event("pre_bash", {"session": sid, "cwd": str(cwd), "command": command}, cwd=cwd, blocking=True)
 
-    def post_bash(command: str, exit_code: int, duration_s: float) -> None:
-        run_event("post_bash", {"session": sid, "cwd": str(cwd), "command": command, "exit_code": exit_code,
-                                "duration_s": round(duration_s, 3)}, cwd=cwd, blocking=False)
+    def post_bash(command: str, exit_code: int, duration_s: float,
+                  killed: bool = False, output_path: str = "", output: str = "") -> str | None:
+        return run_post_bash({
+            "session": sid, "cwd": str(cwd), "command": command, "exit_code": exit_code,
+            "killed": killed, "duration_s": round(duration_s, 3),
+            "output_path": output_path, "output": output,
+        }, cwd=cwd)
 
     agent.pre_bash_hook = pre_bash
     agent.post_bash_hook = post_bash
