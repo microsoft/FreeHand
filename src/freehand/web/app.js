@@ -8345,6 +8345,7 @@ find.addEventListener("input", () => {
   }, 250);
 });
 find.addEventListener("keydown", (event) => {
+  if (composing(event)) return;
   if (event.key === "Escape") { event.stopPropagation(); search(false); $("input").focus(); }
   if (event.key === "Enter") { event.preventDefault(); $("sessions").querySelector(".row")?.click(); }
   if (event.key === "ArrowDown") { event.preventDefault(); $("sessions").querySelector(".row")?.focus(); }
@@ -8786,6 +8787,7 @@ function closeFind() {
 }
 $("findtext").addEventListener("input", () => { finder.at = 0; findMatches(); });
 $("findtext").addEventListener("keydown", (event) => {
+  if (composing(event)) return;
   if (event.key === "Enter") { event.preventDefault(); stepMatch(event.shiftKey ? -1 : 1); }
   if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeFind(); }
 });
