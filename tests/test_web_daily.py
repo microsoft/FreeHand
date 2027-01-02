@@ -336,6 +336,24 @@ def test_additional_folders_in_the_project_picker_before_the_first_message(chrom
     assert not page.exceptions and not client.hub.controllers and not srv.requests
 
 
+def test_terminal_fits_when_the_window_is_shorter_than_its_saved_height(daily):
+    terminal_requests(daily)
+    daily.eval("document.documentElement.style.setProperty('--term-height', '520px')")
+    key(daily, "j", 2)
+    daily.eval("held[0].resolve({items: [{id:'shell', cwd:'/tmp', exit:null}]})")
+    poll = "held.find(r => r.path.includes('after='))"
+    daily.wait_for(f"Boolean({poll})")
+    daily.eval(f"{poll}.resolve({{items: [{{output:'line\\r\\n'.repeat(40), cursor:240, cwd:'/tmp', exit:null}}]}})")
+    daily.wait_for("document.querySelector('.terminal-screen').textContent.includes('line')")
+    daily.eval("Promise.all($('termdock').getAnimations().map(a => a.finished)).then(() => true)")
+    daily.set_viewport(680, 480)
+    assert daily.eval("$('termdock').getBoundingClientRect().bottom <= innerHeight")
+    assert daily.eval("document.querySelector('.terminal-screen .cursor').getBoundingClientRect().bottom <= "
+                      "document.querySelector('.terminal-screen').getBoundingClientRect().bottom")
+    daily.set_viewport(1160, 1200)
+    assert daily.eval("$('termdock').offsetHeight") == 520
+
+
 def test_terminal_failure_offers_retry_without_losing_the_draft(daily):
     terminal_requests(daily)
     key(daily, "j", 2)

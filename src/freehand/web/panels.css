@@ -44,7 +44,7 @@
 #drawer-tools .icon.toggle[aria-pressed="true"] { background: var(--press); color: var(--ink); }
 
 /* the terminal drawer, under the conversation */
-.termdock { --term-bg: #111113; --term-fg: #e4e4e7; flex: none; height: var(--term-height, 260px);
+.termdock { --term-bg: #111113; --term-fg: #e4e4e7; flex: 0 1 auto; height: var(--term-height, 260px);
             display: flex; flex-direction: column; border-top: 1px solid var(--hair); background: var(--term-bg);
             color: var(--term-fg); position: relative; min-height: 120px; }
 .termdock[hidden] { display: none; }

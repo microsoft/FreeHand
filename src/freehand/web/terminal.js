@@ -411,7 +411,9 @@
   // Draws a Screen into an element: one div per line, spans per run of the same look. Only lines that changed are
   // written again.
   function render(screen, node) {
-    const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight < 30;
+    // A shorter drawer would otherwise look like a scroll up, leaving the prompt below the viewport.
+    const atEnd = node.scrollHeight - node.scrollTop - (node._height || node.clientHeight) < 30;
+    node._height = node.clientHeight;
     const lines = screen.runs(true);
     while (node.childElementCount > lines.length) node.lastElementChild.remove();
     while (node.childElementCount < lines.length) node.append(document.createElement("div"));
