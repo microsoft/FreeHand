@@ -68,6 +68,40 @@ def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut
     assert next(e for e in journal if e["kind"] == "model_call")["request"] == 2
 
 
+def test_catching_up_after_an_unlocked_edit_keeps_an_interleaved_request(tmp_path, monkeypatch):
+    writer, editor = calltrace.Trace(tmp_path), calltrace.Trace(tmp_path)
+    first, second, third = ({"input": [{"content": text}]} for text in ("first", "中間", "last"))
+    writer.request(first, "input", 1)
+    editor.sync()
+
+    open_path = Path.open
+    pending = True
+
+    def interleave(path, mode="r", *args, **kwargs):
+        f = open_path(path, mode, *args, **kwargs)
+        if path == tmp_path / "requests.jsonl" and mode.startswith("a") and pending:
+            write = f.write
+
+            def write_after_request(data):
+                # switch_api can record an edit without holding the turn's session lock.
+                nonlocal pending
+                pending = False
+                writer.request(second, "input", 2)
+                return write(data)
+
+            f.write = write_after_request
+        return f
+
+    monkeypatch.setattr(Path, "open", interleave)
+    editor.edit(1, "between turns", first["input"], [])
+    editor.sync()
+    editor.request(third, "input", 3)
+
+    reader = calltrace.Reader(tmp_path)
+    assert list(reader.requests) == [1, 2, 3]
+    assert [reader.body(n) for n in reader.requests] == [first, second, third]
+
+
 def test_the_trace_command_lists_rebuilds_and_verifies(tmp_path, monkeypatch, capsys):
     from freehand import cli, session
     from freehand.runtime.agent import Agent
