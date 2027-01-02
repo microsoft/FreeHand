@@ -1094,3 +1094,35 @@ def test_a_second_edit_after_shortening_history_keeps_the_unsaved_tool_call_and_
     path.write_text(json.dumps({"items": [edited]}))
     agent.load_transcript_if_edited(when="mid-turn")
     assert agent.items == [edited, call, result]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_only_malformed_long_arguments_are_abbreviated_in_history(tmp_path, stream):
+    valid = '{"command":' + ' ' * 8192 + '"true"}'
+    broken = '{"command":"true"' + '   \r' * 52116
+    first = dict(call("bash", 1), arguments=valid)
+    second = dict(call("bash", 2), arguments=broken)
+    server = FakeResponses([[first, second], [say("done")]])
+    try:
+        home = make_session(tmp_path, server.url, stream=stream)
+        agent = load_runtime(home).Agent(home)
+        executions = []
+
+        def record(args, index):
+            executions.append((args, transcript(home)))
+            return "ok"
+
+        agent.tool_bash = record
+        assert agent.run() == 0
+    finally:
+        server.close()
+    (args, checkpoint), = executions
+    assert args == {"command": "true"}
+    assert second in calltrace.Reader(calltrace.trace_dir(home)).output(1)
+    for items in (checkpoint, transcript(home), server.requests[1]["input"]):
+        good, bad = [item for item in items if item.get("type") == "function_call"]
+        assert good["arguments"] == valid and bad["call_id"] == second["call_id"]
+        assert len(bad["arguments"]) < 4096 and "208481" in bad["arguments"] and "true" in bad["arguments"]
+    error = next(item["output"] for item in server.requests[1]["input"]
+                 if item.get("type") == "function_call_output" and item["call_id"] == second["call_id"])
+    assert "not valid JSON" in error and "char 208481" in error

@@ -814,3 +814,31 @@ def test_retry_compaction_after_restart_does_not_resend_or_repeat_failed_summary
     records = [json.loads(line) for line in (a.log_dir / 'journal.jsonl').read_text().splitlines()]
     assert len([r for r in records if r['kind'] == 'user']) == 1
     assert sum(r['kind'] == 'turn_end' and r['status'] == 'context_full' for r in records) == (1 if succeeds else 2)
+
+
+@pytest.mark.parametrize("in_summary", [True, False])
+def test_compaction_of_old_session_bounds_broken_arguments(tmp_path, in_summary):
+    server = FakeResponses([[say("summary")], [say("done")]])
+    try:
+        original, runtime = agent(tmp_path, server.url)
+        bad = dict(call("bash", 9), arguments='{"command":"marker-' + "x" * 200000)
+        result = original.provider.tool_result(bad["call_id"], "arguments are not valid JSON")
+        original.items.extend([bad, result])
+        if in_summary:
+            original.items.append(user("recent " * 500))
+        original.save_transcript()
+        original.save_meta()
+        assert runtime.Agent(original.h).run() == 0
+    finally:
+        server.close()
+    summary, continuation = server.requests
+    assert not summary["tools"] and continuation["tools"]
+    prompt = c.text(summary["input"][0]["content"])
+    assert ("marker-" in prompt) == in_summary
+    assert "x" * 100000 not in prompt
+    pairs = [item for item in continuation["input"] if item.get("call_id") == bad["call_id"]]
+    if in_summary:
+        assert not pairs
+    else:
+        assert len(pairs) == 2 and pairs[1] == result
+        assert "marker-" in pairs[0]["arguments"] and len(pairs[0]["arguments"]) < 4096
