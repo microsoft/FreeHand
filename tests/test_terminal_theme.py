@@ -282,6 +282,18 @@ class ColorTerminal(Pty):
             pending = pending[end:][-64:]
 
 
+def test_cancelling_the_trust_question_says_why_nothing_started(tmp_path, isolated_home):
+    term = Pty([], tmp_path, environment(tmp_path, isolated_home))
+    try:
+        term.wait_for("Do you trust the files in this folder?")
+        term.send("\x1b")
+        assert term.wait_exit() == 0
+    finally:
+        term.close()
+    assert "No session started" in term.text
+    assert session.trust(tmp_path) is None
+
+
 def test_a_late_background_answer_recolours_the_trust_prompt_and_does_not_cancel_it(tmp_path, isolated_home):
     session.save_setting("auth", "none")
     session.save_setting("api_base", "http://127.0.0.1:1")

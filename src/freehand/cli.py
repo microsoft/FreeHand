@@ -747,6 +747,7 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
         print(f"Forked {before} into {d.name}.", file=sys.stderr)
     if d is None:
         if session.trust(cwd) is None and ask_trust(cwd) is None:
+            print("No session started: folder trust prompt cancelled.", file=sys.stderr)
             return 0
         d = session.create(cwd, interactive=True, overrides=overrides)
     app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides)
