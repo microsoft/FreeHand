@@ -45,7 +45,7 @@ from rich.table import Table
 from rich.text import Text
 
 from freehand import (__version__, attachments, brand, btw, cli, connections, export, hooks, inputs, meter, questions,
-                      rewinds, session, style, suggestions, tui, updates, usercommands)
+                      rewinds, session, style, suggestions, tui, tui_redraw_policy, updates, usercommands)
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import (PRICING, Agent, Cancelled, Resume, SessionBusy, base_model, catalog_pricing,
                                     estimate_tokens, image_part, plan_signs)
@@ -829,6 +829,7 @@ class Renderer:
         self.asked: dict[str, list[str]] = {}       # the questions of each request left to answer later
         self.server = "the server"           # who is waited for, by its host name
         self.tool_file: str | None = None    # where the running command's output is being written
+        self.on_tool_file: Any = None
         self._tail: tuple[Any, list[str]] = (None, [])
         self.logc: Any = None                # the full screen's LogConsole: lets a retry take a cut reply back
         self.call_state: tuple[Any, ...] | None = None
@@ -1081,6 +1082,8 @@ class Renderer:
             self.settle()
             self.tool_file, self._tail = data.get("output"), (None, [])
             self.tool_start(data["name"], data["args"])
+            if self.tool_file and callable(self.on_tool_file):
+                self.on_tool_file()
         elif kind == "tool_end":
             self.tool_end(data["name"], data["args"], str(data["result"]))
         elif kind == "compaction_start":
@@ -1511,6 +1514,7 @@ class Interactive:
 
     BUSY_OK = {"/btw", "/help", "/status", "/usage", "/thinking", "/theme", "/skills", "/diff", "/copy", "/quit",
                "/vim", "/mouse"}
+    notifies_busy = True
 
     def __init__(self, session_dir: Path, cwd: Path, *, console: Console | None = None,
                  pt_input: Any = None, pt_output: Any = None, first: str | None = None,
@@ -1543,7 +1547,10 @@ class Interactive:
         self.pt_input, self.pt_output = pt_input, pt_output
         self.prompt: tui.InputArea | None = None
         self.worker: threading.Thread | None = None
-        self.busy = False
+        self._busy = False
+        self._follow_wake = threading.Event()
+        self._follow_closed = threading.Event()
+        self.renderer.on_tool_file = self._follow_wake.set
         self.stopping = False
         self.quit_requested = False
         self.turns_started = 0
@@ -1575,6 +1582,24 @@ class Interactive:
         if first and self.setup_due:
             self.prefill = first
 
+    @property
+    def busy(self) -> bool:
+        return getattr(self, "_busy", False)
+
+    @busy.setter
+    def busy(self, value: bool) -> None:
+        self._busy = bool(value)
+        self._wake_ui()
+
+    def _wake_ui(self) -> None:
+        prompt = getattr(self, "prompt", None)
+        if prompt is not None and hasattr(prompt, "wake"):
+            prompt.wake()
+
+    def _questions_changed(self) -> None:
+        self.refresh()
+        self._wake_ui()
+
     def end_session(self) -> None:
         self.dismiss_suggestion()
         hooks.run_event("on_session_end", {"session": self.dir.name, "cwd": str(self.cwd)}, cwd=self.cwd)
@@ -1591,7 +1616,9 @@ class Interactive:
         self.suggestion_timer: threading.Timer | None = None
         self.suggestions = suggestions.Suggestions(self.dir / ".state" / "suggestion.json", self.show_suggestion)
         if session_dir not in self.question_boxes:
-            self.question_boxes[session_dir] = questions.Questions(self.queue_lock, self.refresh, self.send_answer)
+            self.question_boxes[session_dir] = questions.Questions(
+                self.queue_lock, self._questions_changed, self.send_answer
+            )
         self.questions = self.question_boxes[session_dir]
         self.agent.user_input = self.questions
         self.agent.log_to_stderr = False
@@ -1900,6 +1927,10 @@ class Interactive:
             self.renderer.expand_last()
             return
         self.renderer.expanded = not self.renderer.expanded
+        if self.renderer.expanded:
+            wake = getattr(self, "_follow_wake", None)
+            if wake is not None:
+                wake.set()
         if self.renderer.expanded and self.hidden_steps and not self.busy:
             self.redraw_conversation(every=True)          # the earlier steps of a resumed session too
             self.flash("Showing every step and command · ctrl+o to fold the commands")
@@ -2048,6 +2079,10 @@ class Interactive:
                     self.terminal_theme.close()
         finally:
             stop_updates.set()
+            self._follow_closed.set()
+            self._follow_wake.set()
+            if self.prompt is not None and hasattr(self.prompt, "close"):
+                self.prompt.close()
             self.status_cmd.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
@@ -2071,13 +2106,26 @@ class Interactive:
 
     def follow_output(self) -> None:
         """With ctrl+o open, the running command's whole output grows in the log as it comes."""
+        wake = getattr(self, "_follow_wake", None)
+        if wake is None:
+            wake = self._follow_wake = threading.Event()
+        closed = getattr(self, "_follow_closed", None)
+        if closed is None:
+            closed = self._follow_closed = threading.Event()
         while True:
-            time.sleep(0.5)
+            # Clear before reading expanded/tool_file so concurrent ctrl+o or tool_start cannot be missed.
+            wake.clear()
+            if closed.is_set():
+                return
             r = self.renderer
             g = r.group
-            if r.expanded and g is not None and g.block is not None and g.printed and r.tool_file \
+            wait_ms = tui_redraw_policy.follow_sleep_ms(bool(r.expanded), bool(r.tool_file))
+            if wait_ms and g is not None and g.block is not None and g.printed \
                     and g.calls and g.calls[-1]["result"] is None:
                 g.block.changed()
+            if closed.is_set():
+                return
+            wake.wait(timeout=wait_ms / 1000.0 if wait_ms else None)
 
     def loop(self, patch_stdout: Any) -> int:
         assert self.prompt is not None

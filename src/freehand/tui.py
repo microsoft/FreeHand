@@ -9,6 +9,7 @@ moves back.
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 import sys
@@ -47,7 +48,7 @@ from prompt_toolkit.layout.utils import explode_text_fragments
 from prompt_toolkit.selection import PasteMode, SelectionState, SelectionType
 from prompt_toolkit.utils import get_cwidth
 
-from freehand import meter, usercommands
+from freehand import meter, tui_redraw_policy, usercommands
 from freehand.style import colour_depth
 from freehand.runtime import osutil
 
@@ -952,11 +953,22 @@ class InputArea:
         self.bar_origin = (0, 12)                          # where the footer's bar is: (column, cells)
         self.bar_kind = "wide"                             # meter.KINDS
         self.log = log
+        self._wake = threading.Event()
+        self._closed = threading.Event()
+        self._flash_seq = 0
+        self._flash_dispatched = 0
+        self._type_seq = 0
+        self._question_dispatched: tuple[str, int] | None = None
+        refresh_ms = tui_redraw_policy.app_refresh_ms(log is not None)
+        poll_ms = tui_redraw_policy.size_poll_ms(self._has_sigwinch())
         parts = self._layout() if log is None else HSplit([log.window(self._live), self._layout()])
         self.app = Application(layout=Layout(parts, focused_element=self.input_window),
                                key_bindings=self._bindings(), style=style, erase_when_done=log is None,
                                before_render=lambda _: self._sync_question(),
-                               full_screen=log is not None, refresh_interval=0.12, input=input, output=output,
+                               full_screen=log is not None,
+                               refresh_interval=refresh_ms / 1000.0 if refresh_ms else None,
+                               terminal_size_polling_interval=poll_ms / 1000.0 if poll_ms else None,
+                               input=input, output=output,
                                color_depth=colour_depth(),
                                mouse_support=Condition(lambda: log is not None and mouse_capture[0]),
                                editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
@@ -977,16 +989,107 @@ class InputArea:
             log.on_link = followed
         self.app.ttimeoutlen = 0.1            # a lone Esc acts at once; Esc then Enter still adds a line
         self.app.timeoutlen = 0.15            # (Esc is also the start of Esc-Enter: wait for that only briefly)
-        threading.Thread(target=self._animate, daemon=True).start()
+        self._animate_thread = threading.Thread(target=self._animate, name="freehand-animate", daemon=True)
+        self._animate_thread.start()
+
+    @staticmethod
+    def _has_sigwinch() -> bool:
+        # prompt_toolkit registers SIGWINCH only on POSIX main threads; elsewhere polling is required.
+        return sys.platform != "win32" and threading.current_thread() is threading.main_thread()
+
+    def wake(self) -> None:
+        """Wake the animator after state or deadline changes so idle sessions need no polling."""
+        self._wake.set()
+
+    def _wake_if_unblocked(self) -> None:
+        if tui_redraw_policy.unblock_wake(
+            self.finding is None and not self.question, bool(self._pending_questions())
+        ):
+            self.wake()
+
+    def close(self) -> None:
+        """Stop the animator thread cleanly when the session ends."""
+        self._closed.set()
+        self._wake.set()
+
+    def _next_deadline(self, now: float, mono: float) -> tuple[bool, int, list[tuple[str, Any]]]:
+        due: list[tuple[str, Any]] = []
+        rem_ms: int | None = None
+
+        flash_seq, flash_until = self._flash_seq, self.flash_until
+        if flash_seq != self._flash_dispatched and flash_until > 0.0:
+            delta = flash_until - now
+            if delta <= 0.0:
+                due.append(("flash", flash_seq))
+                rem_ms = 0
+            else:
+                ms = max(1, math.ceil(delta * 1000.0))
+                rem_ms = ms if rem_ms is None else min(rem_ms, ms)
+
+        if not self.question and self.finding is None:
+            pending = self._pending_questions()
+            if pending and pending[0]["id"] != self.left:
+                token = (pending[0]["id"], self._type_seq)
+                if token != self._question_dispatched:
+                    delta = (self.typed_at + TYPING_PAUSE) - mono
+                    if delta <= 0.0:
+                        due.append(("question", token))
+                        rem_ms = 0
+                    else:
+                        ms = max(1, math.ceil(delta * 1000.0))
+                        rem_ms = ms if rem_ms is None else min(rem_ms, ms)
+
+        if rem_ms is None:
+            return False, 0, due
+        return True, rem_ms, due
+
+    def _disarm_due(self, due: list[tuple[str, Any]]) -> None:
+        for kind, token in due:
+            if kind == "flash":
+                self._flash_dispatched = token
+            elif kind == "question":
+                self._question_dispatched = token
 
     def _animate(self) -> None:
-        """While the model works the activity line's light moves: redraw it often enough to look smooth."""
+        """Drive busy shimmer frames and one-shot UI deadlines without polling while idle."""
+        frame_s = tui_redraw_policy.busy_frame_ms() / 1000.0
+        next_busy_at = 0.0
         while True:
-            if self.host.busy and self.app.is_running:
-                self.app.invalidate()
-                time.sleep(1 / 30)
+            # Clear before sampling state so a concurrent wake() never gets lost before wait().
+            self._wake.clear()
+            if self._closed.is_set():
+                return
+            running = bool(self.app.is_running)
+            busy = bool(self.host.busy)
+            slam = self.slam is not None
+            notifies = bool(getattr(self.host, "notifies_busy", False))
+            now, mono = time.time(), time.monotonic()
+
+            if not (running and busy and not slam):
+                next_busy_at = 0.0
+                busy_due, busy_rem = False, 0
+            elif mono >= next_busy_at:
+                busy_due, busy_rem = True, 0
             else:
-                time.sleep(0.1)
+                busy_due = False
+                busy_rem = max(1, math.ceil((next_busy_at - mono) * 1000.0))
+
+            has_dl, dl_ms, due = self._next_deadline(now, mono)
+            if tui_redraw_policy.animate_redraw(running, busy, slam, busy_due, has_dl, dl_ms):
+                self._disarm_due(due)
+                if busy and busy_due and not slam:
+                    next_busy_at = mono + frame_s
+                    busy_rem = 0
+                self.app.invalidate()
+                # Recompute remaining armed deadlines (e.g. a later question after a flash expires).
+                has_dl, dl_ms, _ = self._next_deadline(now, mono)
+
+            sleep_ms = tui_redraw_policy.animate_sleep_ms(
+                running, busy, slam, notifies, busy_rem, has_dl, dl_ms
+            )
+            if self._closed.is_set():
+                return
+            self._wake.wait(timeout=sleep_ms / 1000.0 if sleep_ms else None)
 
     # ---- state ------------------------------------------------------------------------------------------------- #
     def read(self, prefill: str = "") -> str:
@@ -997,7 +1100,12 @@ class InputArea:
             self.end_find()
         if self.log is not None:
             self.log.offset = 0                # back to the newest output
-        return self.app.run()
+        poll_ms = tui_redraw_policy.size_poll_ms(self._has_sigwinch())
+        self.app.terminal_size_polling_interval = poll_ms / 1000.0 if poll_ms else None
+        try:
+            return self.app.run(pre_run=self.wake)
+        finally:
+            self.wake()
 
     @property
     def vim(self) -> bool:
@@ -1035,6 +1143,7 @@ class InputArea:
             self.app.layout.focus(self.buffer)
         except ValueError:                     # not on the screen (a test without one)
             pass
+        self._wake_if_unblocked()
 
     def edit_in_editor(self) -> None:
         """Ctrl-G: the message in $VISUAL or $EDITOR, the cursor at its end where the editor takes a line; what is
@@ -1096,6 +1205,7 @@ class InputArea:
                 if self.slam is slam:
                     self.slam = None
                 self.app.invalidate()
+                self.wake()
         threading.Thread(target=tick, daemon=True).start()
 
     def clear_input(self) -> None:
@@ -1121,7 +1231,9 @@ class InputArea:
 
     def flash(self, text: str, seconds: float = 4.0) -> None:
         self.flash_text, self.flash_until = text, time.time() + seconds
+        self._flash_seq += 1
         self.app.invalidate()
+        self.wake()
 
     def shell_mode(self) -> bool:
         return self.buffer.text.startswith("!")
@@ -1135,6 +1247,9 @@ class InputArea:
         if self.buffer.text and getattr(self.host, "suggestion_turn", None) and not self.host.suggestion:
             self.host.dismiss_suggestion()  # editing cancels a pending request, but hides a finished hint
         self.typed_at = time.monotonic() if self.buffer.text else 0.0    # a sent or emptied draft is not typing
+        self._type_seq += 1
+        if self._pending_questions():
+            self.wake()
         self.menu_closed = False
         self.help = False
         self.menu, self.menu_at = self._suggest(self.buffer.document.text_before_cursor), 0
@@ -1225,6 +1340,7 @@ class InputArea:
             self.question = next((q for q in self._pending_questions() if q["id"] == key), None)
             if not self.question:
                 self.app.layout.focus(self.buffer)
+                self._wake_if_unblocked()
         if not self.question and self.finding is None:
             # A question is answered where it arrives, whatever is in the draft, which stays as it is. Only keys
             # on their way to the draft are kept out of the answer: the card waits for a pause in the typing.
@@ -1235,6 +1351,7 @@ class InputArea:
     def _close_question(self) -> None:
         self.question = None
         self.app.layout.focus(self.buffer)
+        self._wake_if_unblocked()
 
     def _leave_question(self) -> None:
         """Back to the draft. The request stays on its card and no longer opens by itself."""

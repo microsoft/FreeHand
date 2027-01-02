@@ -1,0 +1,19 @@
+{
+  "format": "b2r-mutations-v1",
+  "mutations": [
+    {"name":"old_120ms_refresh", "find":"Bool.pick(Nat, full_screen, 0n, 0n)", "replace":"Bool.pick(Nat, full_screen, 120n, 120n)", "expect":{"law":"no_periodic_app_refresh"}},
+    {"name":"old_1s_heartbeat", "find":"Bool.pick(Nat, full_screen, 0n, 0n)", "replace":"Bool.pick(Nat, full_screen, 1000n, 120n)", "expect":{"law":"no_periodic_app_refresh"}},
+    {"name":"always_poll_size", "find":"Bool.pick(Nat, has_sigwinch, 0n, 500n)", "replace":"Bool.pick(Nat, has_sigwinch, 500n, 500n)", "expect":{"law":"sigwinch_disables_size_poll"}},
+    {"name":"drop_windows_size_poll", "find":"Bool.pick(Nat, has_sigwinch, 0n, 500n)", "replace":"Bool.pick(Nat, has_sigwinch, 0n, 0n)", "expect":{"law":"no_sigwinch_keeps_size_poll"}},
+    {"name":"old_30fps_busy", "find":"def busy_frame_ms() -> Nat:\n  100n", "replace":"def busy_frame_ms() -> Nat:\n  33n", "expect":{"law":"busy_frame_is_100ms"}},
+    {"name":"redraw_during_slam", "find":"running && (Bool.not(slam) && (active_busy || deadline_due))", "replace":"running && (active_busy || deadline_due)", "expect":{"law":"slam_suppresses_animate_redraw"}},
+    {"name":"redraw_future_deadline", "find":"deadline_due = has_deadline && Nat.is_eq(deadline_ms, 0n)", "replace":"deadline_due = has_deadline", "expect":{"law":"idle_future_deadline_waits"}},
+    {"name":"ignore_deadline_redraw", "find":"active_busy || deadline_due", "replace":"active_busy", "expect":{"law":"idle_reached_deadline_redraws"}},
+    {"name":"spin_idle_notifying", "find":"+idle_poll = Bool.pick(Nat, notifies, 0n, 100n)", "replace":"+idle_poll = Bool.pick(Nat, notifies, 100n, 100n)", "expect":{"law":"idle_notifying_blocks_indefinitely"}},
+    {"name":"block_legacy_host", "find":"+idle_poll = Bool.pick(Nat, notifies, 0n, 100n)", "replace":"+idle_poll = Bool.pick(Nat, notifies, 0n, 0n)", "expect":{"law":"idle_legacy_polls_at_100ms"}},
+    {"name":"old_busy_33ms_sleep", "find":"    case 0n:\n      100n", "replace":"    case 0n:\n      33n", "expect":{"law":"busy_zero_remaining_paces_at_100ms"}},
+    {"name":"forget_unblock_wake", "find":"unblocked && has_pending", "replace":"False{}", "expect":{"law":"unblock_with_pending_wakes"}},
+    {"name":"wake_while_still_blocked", "find":"unblocked && has_pending", "replace":"has_pending", "expect":{"law":"staying_blocked_does_not_wake"}},
+    {"name":"follow_always_polls", "find":"Bool.pick(Nat, expanded && has_tool_file, 500n, 0n)", "replace":"Bool.pick(Nat, expanded && has_tool_file, 500n, 500n)", "expect":{"law":"follow_folded_blocks_indefinitely"}}
+  ]
+}
