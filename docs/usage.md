@@ -53,6 +53,8 @@ first-party harness scoring higher.
 `~/.freehand/auth.json`, which only your account can read; a key in the environment is passed on to commands.
 Every setting is in [config.md](config.md).
 
+For local inference on Apple Silicon, see [using oMLX with Freehand](omlx.md).
+
 ## In a session
 
 The conversation scrolls up: your messages, the model's replies as rendered Markdown, a run of commands as one line
