@@ -112,7 +112,7 @@ def as_dict(value: Any) -> dict[str, Any]:
 def count(value: Any) -> int:
     """A token count. One that is missing or not a number is no reason to lose the answer it came with."""
     try:
-        return int(value or 0)
+        return max(0, int(value or 0))
     except (TypeError, ValueError, OverflowError):
         return 0
 
