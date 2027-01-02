@@ -977,9 +977,15 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
            config: dict[str, Any] | None = None) -> Path:
-    sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
-    d = sessions_dir() / sid
-    d.mkdir(parents=True)
+    for attempt in range(5):
+        sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+        d = sessions_dir() / sid
+        try:
+            d.mkdir(parents=True)
+            break
+        except FileExistsError:
+            if attempt == 4:
+                raise
     if cwd is None:
         project = False
         # Outside the session: trashing its conversation must not remove files a branch still works on.
