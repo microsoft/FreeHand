@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -260,17 +261,28 @@ def turn(tmp_path: Path) -> tuple[Snapshots, Path, Path, str]:
 
 
 @pytest.mark.parametrize("how", ["undo", "rewind"])
-def test_undo_refuses_when_a_folder_became_a_link_out_of_the_work_tree(tmp_path, how):
+@pytest.mark.parametrize("scheduled_for_removal", [False, True])
+def test_undo_refuses_when_a_folder_became_a_link_out_of_the_work_tree(tmp_path, how, scheduled_for_removal):
     snaps, work, outside, commit = turn(tmp_path)
     (outside / "added.txt").write_text("outside file of the same name\n")
     (work / "sub" / "victim.txt").rename(work / "victim-moved.txt")
     (work / "sub" / "added.txt").unlink()
     (work / "sub").rmdir()
+    if scheduled_for_removal:
+        # Record the deletions first: snapshot staging refuses to read the old child paths through a link.
+        assert snaps.checkpoint("removed folder")
     (work / "sub").symlink_to(outside, target_is_directory=True)
+    if scheduled_for_removal:
+        end = snaps.checkpoint("end with link")
+        assert end and ("A", "sub") in snaps.changes_since(commit, end)
+        snaps.finish(commit, end)
+        snaps._save([e for e in snaps.entries() if e["commit"] == commit])
     entries = snaps.entries()
-    with pytest.raises(SnapshotError, match="reached through a link"):
+    reason = "Cannot restore files: .*reached through a link" if scheduled_for_removal else "reached through a link"
+    with pytest.raises(SnapshotError, match=reason):
         snaps.undo(force=True) if how == "undo" else snaps.restore_to(commit, force=True)
     assert (outside / "victim.txt").read_text() == "outside data\n"
+    assert (work / "sub").is_symlink()
     assert (outside / "added.txt").read_text() == "outside file of the same name\n"
     assert snaps.entries() == entries                    # nothing was undone, so the checkpoint stays
 
@@ -303,8 +315,59 @@ def test_junctions_behave_like_directory_links_during_undo_and_cleanup(tmp_path)
         assert osutil.is_link(junction)
         with pytest.raises(SnapshotError, match='No files were changed'):
             snaps._check_restore([('A', 'linked folder/victim.txt')])
+        with pytest.raises(SnapshotError, match='No files were changed'):
+            snaps._check_restore([('A', 'linked folder'), ('D', 'linked folder/victim.txt')])
         safepath.remove(work, junction)
         assert not junction.exists() and (outside / 'victim.txt').read_text() == 'outside data\n'
     finally:
         if junction.exists():
             junction.rmdir()
+
+
+@pytest.mark.parametrize("action", ["undo", "rewind", "restore", "selected"])
+def test_restore_directory_replaced_by_a_regular_file(tmp_path, action):
+    work, session = tmp_path / "work", tmp_path / "session"
+    session.mkdir()
+    folder = work / "sub"
+    folder.mkdir(parents=True)
+    child = folder / "old.txt"
+    child.write_text("original")
+    snaps = Snapshots(session, work)
+    commit = snaps.checkpoint("turn")
+    child.unlink()
+    folder.rmdir()
+    folder.write_text("replacement")
+    snaps.finish(commit, snaps.checkpoint("end"))
+    snaps._save([e for e in snaps.entries() if e["commit"] == commit])
+
+    with pytest.raises(SnapshotError):
+        snaps.restore_paths(commit, ["sub/old.txt"])  # The unselected replacement must stay put.
+    assert folder.read_text() == "replacement"
+    if action == "undo":
+        snaps.undo()
+    elif action == "rewind":
+        expected = [("A", "sub"), ("D", "sub/old.txt")]
+        assert [(f["status"], f["path"]) for f in snaps.preview_restore_to(commit)] == expected
+        assert folder.read_text() == "replacement"
+        assert snaps.restore_to(commit) == expected
+    elif action == "selected":
+        (work / "other.txt").write_text("keep")
+        snaps.restore_paths(commit, ["sub/old.txt", "sub"])
+        assert (work / "other.txt").read_text() == "keep"
+    else:
+        snaps.restore(commit)
+    assert child.read_text() == "original"
+
+
+def test_restore_refuses_a_reparse_point_with_regular_file_mode(tmp_path, monkeypatch):
+    replacement = tmp_path.resolve() / "sub"
+    replacement.write_text("replacement")
+    info = SimpleNamespace(st_mode=replacement.stat().st_mode, st_reparse_tag=1)
+    lstat = os.lstat
+
+    def tagged(path, *args, **kwargs):
+        return info if path == replacement else lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", tagged)
+    with pytest.raises(safepath.OutsideRoot):
+        safepath.check_within(tmp_path, tmp_path / "sub" / "old.txt", removing_files={replacement})
