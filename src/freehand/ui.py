@@ -4174,12 +4174,14 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     else:
         renderer.settle()
         renderer.close_line()
-    meta = agent.meta
     if json_out is not None:
+        usage = agent.usage()
+        before = agent.turn_start_usage or usage  # Interrupted before the turn started.
+        run_usage = {k: value - before[k] for k, value in usage.items()}
+        run_usage["cost_usd"] = round(run_usage["cost_usd"], 6)
         renderer.emit({"type": "result", "status": status, "summary": summary,
                        "session": str(session_dir), "model": agent.cfg.get("model"),
-                       "usage": {k: meta.get(k) for k in ("model_calls", "tool_calls", "input_tokens", "cached_tokens",
-                                                          "cache_write_tokens", "output_tokens", "cost_usd")}})
+                       "usage": usage, "run_usage": run_usage})
         return rc, ""
     renderer.gap("done")
     # one line, which the terminal wraps if it must: rich broke it before "session", leaving a " ·" at the end

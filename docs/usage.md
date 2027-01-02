@@ -379,7 +379,11 @@ With `--json`, stdout carries one JSON object per line instead:
 | `context_edit` | counts before and after, `when` | the model (or you) edited the transcript |
 | `compaction_start`, `compaction`, `compaction_failed` | token estimates, archive path or error | optional auto-compaction |
 | `retry` | `reason`, `status`, `wait_s`, `attempt` | a failed model call is tried again (its streamed text is sent again) |
-| `result` | `status`, `summary`, `session`, `model`, `usage` | last |
+| `result` | `status`, `summary`, `session`, `model`, `usage`, `run_usage` | last |
+
+`usage` counts the whole session. To total several invocations without counting earlier work again after
+`--resume` or `-c`, sum `run_usage` instead. It has the same counters for this invocation, with `cost_usd`
+rounded to six decimal places.
 
 An interrupted run ends with `status: interrupted` and exit code 130. For a startup failure after argument
 parsing, `result` has `status: error`, `summary` and `error_code` instead of model and usage fields. It includes

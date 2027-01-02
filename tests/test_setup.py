@@ -473,6 +473,14 @@ def test_the_json_stream_opens_with_the_session_and_closes_with_the_result(tmp_p
     assert first[-1]["type"] == "result" and first[-1]["status"] == "done" and first[-1]["summary"] == "said hi"
     assert second[0]["id"] == first[0]["id"] and second[0]["resumed"] is True
     assert second[-1]["status"] == "replied" and second[-1]["summary"] == "Again."
+    initial, total, run = first[-1]["usage"], second[-1]["usage"], second[-1]["run_usage"]
+    assert initial == first[-1]["run_usage"]
+    assert initial["model_calls"] == 2 and total["model_calls"] == 3
+    cost = round(total["cost_usd"] - initial["cost_usd"], 6)
+    assert run == {"model_calls": 1, "tool_calls": 0, "input_tokens": 1002, "cached_tokens": 900,
+                   "cache_write_tokens": 0, "output_tokens": 50, "cost_usd": cost}
+    for key in run:
+        assert total[key] == pytest.approx(initial[key] + run[key], abs=1e-6)
 
 
 def test_signing_in_over_ssh_says_how_the_browser_gets_back_and_opens_none(monkeypatch, capsys):
@@ -599,6 +607,7 @@ def test_headless_interrupt_finishes_the_json_stream(tmp_path, monkeypatch, caps
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [e["type"] for e in events][-2:] == ["tool_start", "result"]
     assert events[-1]["status"] == "interrupted" and events[-1]["summary"]
+    assert events[-1]["run_usage"]["model_calls"] == 1
     assert events[-1]["session"] == events[0]["path"]
 
 

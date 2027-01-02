@@ -781,6 +781,7 @@ class Agent:
         self.context_est: int | None = None # the estimated context after an edit, until a request reports usage
         self.notes: list[str] = []          # harness notes queued for the next turn
         self.state_loaded = False           # start() has read the session's transcript and metadata
+        self.turn_start_usage: dict[str, Any] | None = None
         self.meta: dict[str, Any] = {
             "turn": 0, "t0": now(), "status": "running", "finish_summary": None, "model_calls": 0,
             "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
@@ -1584,6 +1585,10 @@ class Agent:
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
                      latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
 
+    def usage(self) -> dict[str, Any]:
+        return {k: self.meta[k] for k in ("model_calls", "tool_calls", "input_tokens", "cached_tokens",
+                                         "cache_write_tokens", "output_tokens", "cost_usd")}
+
     def _budget_stop(self) -> str | None:
         limit = self.cfg.get("max_cost_usd")
         if limit is None:
@@ -2097,6 +2102,8 @@ class Agent:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
         condition is reached."""
+        # Snapshot after sync under the session lock, before even a compaction call can spend tokens.
+        self.turn_start_usage = self.usage()
         # A session can move between an interactive interface and a headless script.
         if self._interactive != interactive:
             self._interactive = interactive
