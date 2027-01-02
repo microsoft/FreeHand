@@ -911,7 +911,9 @@ class Snapshots(_Store):
              paths: list[str] | None = None) -> dict[str, Any]:
         """What changed between *commit* and *to* (the files now when None): each file with its status and line
         counts, and the unified diff (cut at *max_chars*). *path* narrows it to a file or a folder."""
-        spec = ["--", path] if path else ["--", *(f":(literal){p}" for p in paths)] if paths else []
+        if path:
+            paths = [path]
+        spec = ["--", *(f":(literal){p}" for p in paths)] if paths else []
         with self._locked():
             if not to:
                 to = self._capture_end(commit)
