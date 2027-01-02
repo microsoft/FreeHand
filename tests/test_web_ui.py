@@ -489,6 +489,28 @@ def test_late_overview_refresh_does_not_replace_a_turn_diff(page):
     page.eval("api=realApi; view.session=null")
 
 
+def test_disclosure_marks_rotate_in_place_without_font_metrics(page):
+    timeline.draw(page, [
+        {"type": "user", "n": 0, "at": 100, "text": "Run checks"},
+        {"type": "tool", "name": "bash", "args": {"command": "pytest", "description": "Check layout"},
+         "ok": True, "status": "done", "output": "passed", "at": 101},
+        {"type": "turn_end", "status": "done", "at": 102},
+    ])
+    page.eval("diffData = {data: " + json.dumps(diff_fixture()) + "}; drawChanges(false)")
+    for selector, pseudo in [(".turn", "::after"), (".step[data-description]", "::after"), (".d-file", "::before")]:
+        assert page.eval(f"""(() => {{
+          const box = document.querySelector('{selector}'), summary = box.querySelector('summary');
+          const mark = getComputedStyle(summary, '{pseudo}');
+          box.open = false;
+          const origin = mark.transformOrigin, closed = mark.transform;
+          if (summary.scrollWidth > summary.clientWidth) return false;
+          box.open = true;
+          const [x, y] = mark.transformOrigin.split(' ').map(parseFloat);
+          return mark.maskImage !== 'none' && closed !== mark.transform && origin === mark.transformOrigin
+            && x === parseFloat(mark.width) / 2 && y === parseFloat(mark.height) / 2;
+        }})()"""), selector
+
+
 def test_diff_split_wrap_folds_current_file_and_live_refresh_position(page):
     data = diff_fixture()
     page.eval(f"window.changeData={json.dumps(data)}; window.realApi=api; "

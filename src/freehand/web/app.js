@@ -21,7 +21,8 @@ const ICONS = {
   book: "M6.5 4H19v16H6.5A1.5 1.5 0 0 1 5 18.5v-13A1.5 1.5 0 0 1 6.5 4z"
     + "M5 18.5A1.5 1.5 0 0 1 6.5 17H19M9 8h6",
   plug: "M9 3.5V8M15 3.5V8M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v3.5",
-  plus: "M12 5v14M5 12h14", search: "M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM20 20l-4.4-4.4",
+  plus: "M12 5v14M5 12h14", minus: "M5 12h14",
+  search: "M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM20 20l-4.4-4.4",
   chev: "M9 6l6 6-6 6", down: "M7 10l5 5 5-5", up: "M7 14l5-5 5 5", back: "M15 6l-6 6 6 6",
   external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
   phone: "M8.5 3h7A1.5 1.5 0 0 1 17 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 19.5v-15A1.5 1.5 0 0 1 8.5 3z"
@@ -1744,8 +1745,10 @@ function showPictures(pictures, at) {
       b.addEventListener("click", action);
       return b;
     };
-    const less = button("picture-zoom-out", "−", "Zoom out", () => zoom(scale / 1.25));
-    const more = button("picture-zoom-in", "+", "Zoom in", () => zoom(scale * 1.25));
+    const less = button("icon picture-zoom-out", "", "Zoom out", () => zoom(scale / 1.25));
+    const more = button("icon picture-zoom-in", "", "Zoom in", () => zoom(scale * 1.25));
+    less.append(icon("minus"));
+    more.append(icon("plus"));
     const percent = el("span", "picture-scale", "—");
     percent.setAttribute("aria-label", "Zoom level");
     const actual = button("picture-actual", "100%", "Actual size", () => zoom(1));
@@ -2941,10 +2944,7 @@ function drawFilePreview() {
       previewFile(available[n].sid, available[n].path);
       $("drawer-tools").querySelector('[role="tab"][aria-selected="true"]')?.focus();
     });
-    const close = el("button", "icon", "×");
-    close.type = "button";
-    close.setAttribute("aria-label", `Close ${baseName(label)}`);
-    close.addEventListener("click", () => {
+    const close = previewIcon("close", `Close ${baseName(label)}`, () => {
       savePreviewScroll();
       fileTabs.splice(fileTabs.indexOf(t), 1);
       releaseOffice(t);

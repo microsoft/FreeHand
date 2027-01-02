@@ -42,8 +42,9 @@ const freehandOffice = (() => {
     if (title) node.append(make("span", "of-frame-title raw", title));
     return node;
   };
-  const button = (cls, label, text, action) => {
-    const node = make("button", cls, text);
+  const button = (cls, label, content, action) => {
+    const node = make("button", cls);
+    if (content !== undefined) node.append(content);
     node.type = "button";
     node.title = label;
     node.setAttribute("aria-label", label);
@@ -58,8 +59,8 @@ const freehandOffice = (() => {
       label.textContent = `${Math.round(state.zoom * 100)}%`;
       apply();
     };
-    box.append(button("of-zoom-btn", "Zoom out", "−", () => set((state.zoom || 1) - 0.1)), label,
-               button("of-zoom-btn", "Zoom in", "+", () => set((state.zoom || 1) + 0.1)));
+    box.append(button("of-zoom-btn", "Zoom out", icon("minus"), () => set((state.zoom || 1) - 0.1)), label,
+               button("of-zoom-btn", "Zoom in", icon("plus"), () => set((state.zoom || 1) + 0.1)));
     label.textContent = `${Math.round((state.zoom || 1) * 100)}%`;
     return box;
   };
@@ -1089,8 +1090,8 @@ const freehandOffice = (() => {
       next.disabled = state.slide === doc.slides.length - 1;
       fit();
     }
-    const previous = button("of-step", "Previous slide", "‹", () => show(state.slide - 1));
-    const next = button("of-step", "Next slide", "›", () => show(state.slide + 1));
+    const previous = button("of-step", "Previous slide", icon("back"), () => show(state.slide - 1));
+    const next = button("of-step", "Next slide", icon("chev"), () => show(state.slide + 1));
     const notesButton = button("of-notes-toggle", "Notes", "Notes", () => {
       state.notes = !state.notes;
       show(state.slide);

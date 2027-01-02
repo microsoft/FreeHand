@@ -218,6 +218,15 @@ def shot(page, name):
         page.eval("freehandLanguage('en')")
 
 
+def assert_centered_icons(page, selector, count=2):
+    offsets = page.eval("""[...document.querySelectorAll(SELECTOR)].map(button => {
+      const box = button.getBoundingClientRect(), mark = button.querySelector('path')?.getBoundingClientRect();
+      if (!mark || !mark.width) return null;
+      return [(mark.left + mark.right - box.left - box.right) / 2, (mark.top + mark.bottom - box.top - box.bottom) / 2];
+    })""".replace('SELECTOR', json.dumps(selector)))
+    assert len(offsets) == count and all(pair and max(map(abs, pair)) < 0.5 for pair in offsets), (selector, offsets)
+
+
 def test_file_matrix_previews_menus_downloads_copy_and_finder(review, launches, tmp_path):
     page, sid, folder = review
     downloads = tmp_path / 'downloads'
@@ -231,6 +240,7 @@ def test_file_matrix_previews_menus_downloads_copy_and_finder(review, launches, 
         click(page, selector)
         if kind == 'image':
             page.wait_for("Boolean(document.querySelector('.picture-stage img')?.naturalWidth)")
+            assert_centered_icons(page, '.picture-zoom-out, .picture-zoom-in')
             click(page, '.picture-zoom-in')
             click(page, '.picture-fit')
         else:
@@ -369,6 +379,8 @@ def test_office_files_look_like_their_documents_and_stay_read_only(review):
 
     # Word: pages of the document's own size, its styles, and nothing from the file treated as markup
     open_file('document.docx', '.of-page')
+    assert_centered_icons(page, '.file-tab.current > .icon', 1)
+    assert_centered_icons(page, '.file-preview:not([hidden]) .of-zoom-btn')
     heading = f"{panel}.querySelector('.of-page [role=heading][aria-level=\"1\"]')"
     assert page.eval(heading + '.textContent') == '季度销售回顾'
     assert page.eval(f"getComputedStyle({heading}.firstElementChild).fontWeight") == '700'
@@ -385,6 +397,7 @@ def test_office_files_look_like_their_documents_and_stay_read_only(review):
 
     # Excel: the grid, formats and formulas as saved; a cell shows what it holds in the formula bar
     open_file('workbook.xlsx', '.of-cell')
+    assert_centered_icons(page, '.file-preview:not([hidden]) .of-zoom-btn')
 
     def cell(r, c):
         return f"{panel}.querySelector('.of-cell[data-r=\"{r}\"][data-c=\"{c}\"]')"
@@ -410,6 +423,7 @@ def test_office_files_look_like_their_documents_and_stay_read_only(review):
 
     # PowerPoint: one slide at its own proportions, thumbnails, keys, notes and the hidden mark
     open_file('slides.pptx', '.of-slide')
+    assert_centered_icons(page, '.file-preview:not([hidden]) .of-step')
     assert page.eval(f"{panel}.querySelectorAll('.of-thumb').length") == 4 and text('.of-count') == '1 / 4'
     ratio = page.eval(f"(r => r.width / r.height)({panel}.querySelector('.of-slide-stage .of-scaled')"
                       ".getBoundingClientRect())")

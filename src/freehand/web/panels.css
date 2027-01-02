@@ -148,8 +148,7 @@ dialog.stacked { z-index: 2; }
 .document-preview .file-type { width: 16px; height: 16px; flex: none; }
 .document-preview .type-pdf { color: #e26065; }
 .document-preview .type-spreadsheet { color: var(--ok); }
-.document-preview .file-tab > .icon { width: 24px; height: 24px; margin-right: 3px; flex: none;
-  font-size: var(--text-xl); }
+.document-preview .file-tab > .icon { width: 24px; height: 24px; margin-right: 3px; flex: none; }
 .preview-toolbar { display: flex; flex: none; align-items: center; gap: 6px; min-width: 0;
   height: 42px; padding: 4px 10px; border-bottom: 1px solid var(--hair); }
 .preview-toolbar .icon { flex: none; width: 28px; height: 28px; color: var(--muted); }
