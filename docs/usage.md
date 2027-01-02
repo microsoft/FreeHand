@@ -496,9 +496,10 @@ This reads the saved session and draft locally. It makes no API call and changes
 
 Keep each tool call with its matching result, or remove both. The preview reports the first broken pair by
 zero-based item index on stderr and exits nonzero instead of quoting savings for an unusable draft. Direct edits
-get the same check before the next request. Calls still running in the current batch can be waiting for results;
-Freehand puts those calls back even if omitted. If you apply a draft in a later command, regenerate it from the
-latest transcript so you don't keep an earlier command without its now-completed result.
+get the same check before the next request. In Chat Completions and Anthropic transcripts, keep each batch of
+results immediately after its calls, without inserting a summary between them. Calls still running can be waiting
+for results; Freehand puts those calls back even if omitted. If you apply a draft in a later command, regenerate it
+from the latest transcript so you don't keep an earlier command without its now-completed result.
 
 The preview compares **keep** and **edit** at [API prices](#prices). Keeping the first part of the input intact can
 save more than removing the same number of tokens near the beginning: matching items after a change don't extend

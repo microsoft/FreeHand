@@ -644,9 +644,10 @@ def _catalog_price(cost: Any, tiers: bool = True) -> dict[str, Any] | None:
         return None
     inp = float(cost["input"]) / 1e6
     read, write = cost.get("cache_read"), cost.get("cache_write")
-    price: dict[str, Any] = {"input": inp, "cached_input": float(read) / 1e6 if isinstance(read, (int, float)) else 0.0,
-                             "cache_write": float(write) / 1e6 if isinstance(write, (int, float)) else inp,
-                             "output": float(cost["output"]) / 1e6}
+    price: dict[str, Any] = {"input": inp, "output": float(cost["output"]) / 1e6,
+                             "cache_write": float(write) / 1e6 if isinstance(write, (int, float)) else inp}
+    if isinstance(read, (int, float)):  # A missing read price is not an offer of free cache hits.
+        price["cached_input"] = float(read) / 1e6
     # A request over a context size is billed at another rate throughout, as the built-in table has it ("long").
     steps = [t for t in cost.get("tiers") or [] if isinstance(t, dict) and isinstance(t.get("tier"), dict)
              and t["tier"].get("type") == "context" and isinstance(t["tier"].get("size"), int)]

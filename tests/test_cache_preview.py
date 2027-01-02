@@ -202,3 +202,161 @@ def test_broken_draft_is_rejected_by_cli_and_skipping_preview_cannot_send_it(tmp
         pair = [item["type"] for item in sent if item.get("call_id") == f"call_bash_{n}"]
         assert pair == ["function_call", "function_call_output"]
     assert a.meta["transcript_edits"] == 0 and not a.edited_pending
+
+
+def test_second_edit_after_a_trim_keeps_the_live_tool_batch(tmp_path):
+    a = agent.Agent(tmp_path / "session")
+    a.start()
+    a.items = [a.provider.user([{"type": "input_text", "text": f"old {i}"}]) for i in range(10)]
+    steps = iter([[call("bash", 1, command="trim"), call("bash", 2, command="image")], [say("done")]])
+    a.call_model = lambda: {"status": "completed", "output": next(steps), "usage": {"input_tokens": 1000}}
+    path = a.h / "transcript.json"
+    image = a.provider.user([{"type": "input_image", "image_url": "data:image/png;base64,AAAA"}])
+
+    def edit(args, k):
+        items = json.loads(path.read_bytes())["items"]
+        path.write_text(json.dumps(items[:1] if k == 1 else items + [image]))
+        return args["command"]
+
+    a.tool_bash = edit
+    assert a.submit("go") == ("replied", "done")
+    assert a.meta["transcript_edits"] == 2 and a.items[5] == image
+    assert [i.get("call_id") for i in a.items[1:5]] == ["call_bash_1", "call_bash_2"] * 2
+    assert [i.get("output") for i in a.items[3:5]] == ["trim", "image"]
+
+
+@pytest.mark.parametrize("send", [False, "auto", True])
+def test_chat_preview_only_prices_reasoning_that_reaches_the_wire(tmp_path, send):
+    a = agent.Agent(tmp_path / "session")
+    a.cfg.update(CFG, provider=providers.CHAT, send_reasoning=send)
+    a.provider = providers.Chat()
+    reply = {"role": "assistant", "content": "answer"}
+    a.items = [{"role": "user", "content": "start"}, {**reply, "reasoning_content": "think" * 2000},
+               {"role": "user", "content": "work" * 1000}]
+    wire = a.provider.body(a)["messages"]
+    draft = [a.items[0], reply, a.items[2]]
+    result = preview(draft, items=a.items, cfg=a.cfg)
+    a.items = draft
+    assert (wire == a.provider.body(a)["messages"]) == (send is not True)
+    if send is True:
+        assert result["uncached_tokens"] > 0 and result["tokens_after"] < result["tokens_before"]
+    else:
+        assert result["tokens_before"] == result["tokens_after"] == result["prefix_tokens"]
+        assert result["cost"]["savings_usd"] == 0
+
+
+@pytest.mark.parametrize("provider", [providers.CHAT, providers.ANTHROPIC])
+def test_tool_results_must_immediately_follow_their_batch(tmp_path, provider):
+    a = agent.Agent(tmp_path / "session")
+    a.cfg.update(CFG, provider=provider)
+    a.provider = providers.get(provider)
+    calls = {"role": "assistant", "tool_calls": [{"id": "a"}, {"id": "b"}]}
+    if provider == providers.ANTHROPIC:
+        calls = {"role": "assistant", "content": [{"type": "tool_use", "id": k} for k in ("a", "b")]}
+    first, second = [a.provider.tool_result(k, "ok") for k in ("b", "a")]
+    note = a.provider.user([{"type": "input_text", "text": "new summary"}])
+    a.items = [calls, first, second, note]
+    a.meta["last_context_tokens"] = 1000
+    a.save_transcript()
+    assert cache_preview.preview(a.cfg, a.meta, a.items, a.items, agent.token_rates)
+    for draft in ([calls, note, first, second], [calls, first, note, second]):
+        with pytest.raises(compaction.ToolPairError, match="immediately"):
+            cache_preview.preview(a.cfg, a.meta, a.items, draft, agent.token_rates)
+        (a.h / "transcript.json").write_text(json.dumps(draft))
+        a.load_transcript_if_edited(when="between turns")
+        assert a.items == [calls, first, second, note] and not a.edited_pending
+
+
+def test_removed_input_reasoning_does_not_make_new_output_warm(tmp_path):
+    a = agent.Agent(tmp_path / "session")
+    a.start()
+    a.items = [{"type": "reasoning", "id": "old", "encrypted_content": "enc"}]
+    a.call_model = lambda: {"status": "completed", "output": [say("result " * 2000)],
+                            "input_transformations": [{"type": "reasoning", "action": "removed", "id": "old"}],
+                            "usage": {"input_tokens": 1000}}
+    assert a.submit("work")[0] == "replied"
+    meta = json.loads((a.state_dir / "meta.json").read_bytes())
+    assert a.items[0]["role"] == "user" and a.items[1]["role"] == "assistant"
+    result = cache_preview.preview(a.cfg, meta, a.items, a.items[:1], agent.token_rates)
+    assert result["tokens_after"] == result["prefix_tokens"] == 1000
+    assert result["uncached_before"] > 1000
+
+
+def test_catalog_distinguishes_unknown_and_zero_cache_rates():
+    costs = {"input": 2, "output": 4}
+    for read in ({}, {"cache_read": 0}):
+        rates = session._catalog_price({**costs, **read})
+        result = preview(ITEMS, cfg={**CFG, "pricing_per_token": rates})
+        if read:
+            assert result["cost"]["keep_usd"] == 0
+        else:
+            assert result["cost"] is None
+
+
+def test_idle_shell_output_is_a_saved_checkpoint_not_an_external_edit(tmp_path, monkeypatch, capsys):
+    a = agent.Agent(tmp_path / "session")
+    a.start()
+    a.call_model = lambda: {"status": "completed", "output": [say("ready")], "usage": {"input_tokens": 1000}}
+    assert a.submit("start") == ("replied", "ready")
+    a.add_user_context("$ echo hello\nhello")
+    monkeypatch.setenv("FREEHAND_SESSION", str(a.h))
+    path = a.h / "transcript.json"
+    assert cli.main(["context-preview", str(path), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["uncached_before"] > 0
+    path.write_text("[]")
+    assert cli.main(["context-preview", str(path), "--json"]) != 0
+    assert "transcript changed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("provider", [providers.CHAT, providers.ANTHROPIC])
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_a_live_parallel_batch_finishes_before_the_note_added_by_its_first_command(tmp_path, provider, interrupt):
+    a = agent.Agent(tmp_path / "session")
+    a.start()
+    a.cfg.update(CFG, provider=provider)
+    a.provider = providers.get(provider)
+    note = a.provider.user([{"type": "input_text", "text": "added by the first command"}])
+    if provider == providers.CHAT:
+        batch = {"role": "assistant", "tool_calls": [
+            {"id": k, "function": {"name": "bash", "arguments": json.dumps({"command": k})}} for k in "ab"]}
+        steps = iter([batch, {"role": "assistant", "content": "ok"}])
+    else:
+        batch = [{"type": "tool_use", "name": "bash", "id": k, "input": {"command": k}} for k in "ab"]
+        steps = iter([batch, [{"type": "text", "text": "ok"}]])
+    a.call_model = lambda: {"output": next(steps), "status": "completed", "usage": {"input_tokens": 1000}}
+
+    def edit(args, k):
+        if k == 1:
+            (a.h / "transcript.json").write_text(json.dumps(a.items + [note]))
+        elif interrupt:
+            raise agent.Cancelled()
+        return args["command"]
+
+    a.tool_bash = edit
+    if interrupt:
+        with pytest.raises(agent.Cancelled):
+            a.submit("go")
+        tail = json.loads((a.state_dir / "meta.json").read_bytes())["transcript_edit_tail"]
+        assert not a.provider.open_calls(tail)
+    else:
+        assert a.submit("go") == ("replied", "ok")
+    second = "[interrupted by the user before this finished]" if interrupt else "b"
+    assert a.items[2:5] == [a.provider.tool_result("a", "a"), a.provider.tool_result("b", second), note]
+
+
+@pytest.mark.parametrize("gap", ["empty", "text", "between"])
+def test_claude_checks_the_order_of_sendable_result_blocks(gap):
+    cfg = {**CFG, "provider": providers.ANTHROPIC}
+    calls = {"role": "assistant", "content": [{"type": "tool_use", "id": k} for k in "ab"]}
+    a, b = [providers.Anthropic().tool_result(k, "ok")["content"][0] for k in "ab"]
+    note = {"type": "text", "text": "summary"}
+    before = [calls, {"role": "user", "content": [a, b, note]}]
+    meta = {"last_context_tokens": 1000}
+    if gap == "empty":
+        draft = [calls, {"role": "user", "content": [{"type": "text", "text": ""}]}, before[1]]
+        assert cache_preview.preview(cfg, meta, before, draft, agent.token_rates)["uncached_tokens"] == 0
+    else:
+        blocks = [note, a, b] if gap == "text" else [a, note, b]
+        draft = [calls, {"role": "user", "content": blocks}]
+        with pytest.raises(compaction.ToolPairError, match="items.*1.*immediately"):
+            cache_preview.preview(cfg, meta, before, draft, agent.token_rates)

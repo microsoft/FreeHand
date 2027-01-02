@@ -15,8 +15,10 @@ def _input(cfg: dict[str, Any], items: list[dict[str, Any]]) -> list[dict[str, A
     # Compare snapshot references in place; loading or capturing an image is not part of a preview.
     if cfg.get("provider") == providers.RESPONSES:
         return providers.Responses.input_items(items, cfg.get("reasoning_effort") == "persistent")
+    if cfg.get("provider") == providers.CHAT:
+        return providers.Chat.input_items(cfg, items)
     if cfg.get("provider") == providers.ANTHROPIC:
-        return providers.Anthropic.sendable(items)
+        return providers.Anthropic.joined_results(providers.Anthropic.sendable(items))
     return items
 
 
@@ -76,7 +78,8 @@ def preview(cfg: dict[str, Any], meta: dict[str, Any], before: list[dict[str, An
     """Check an on-disk proposal. Only the unfinished part of the active batch can still receive results."""
     count = (meta.get("cache_baseline") or {}).get("items", len(before))
     tail = before[count:] if meta.get("status") == "running" else []
-    return estimate(cfg, meta, before, compaction.checked_edit(draft, tail), rates)
+    merged = compaction.checked_edit(draft, tail, cfg)
+    return estimate(cfg, meta, before, merged, rates)
 
 
 def estimate(cfg: dict[str, Any], meta: dict[str, Any], before: list[dict[str, Any]], draft: list[dict[str, Any]],
@@ -102,14 +105,20 @@ def estimate(cfg: dict[str, Any], meta: dict[str, Any], before: list[dict[str, A
     size = fixed + sum(map(compaction.estimate, old))
     if not size:
         return None
-    n = round(tokens * (size + sum(map(compaction.estimate, _input(cfg, tail)))) / size)
-    m = round(tokens * (fixed + sum(map(compaction.estimate, new))) / size)
-    kept = round(tokens * (fixed + _prefix(old, new)) / size)
+
+    def compare(candidate: list[dict[str, Any]]) -> tuple[int, int]:
+        # Chat's reasoning policy can depend on the entire history, not on the new items alone.
+        total = round(tokens * (fixed + sum(map(compaction.estimate, candidate))) / size)
+        warm = round(tokens * (fixed + _prefix(old, candidate)) / size)
+        return total, warm
+
+    n, warm = compare(_input(cfg, before)) if tail else (tokens, tokens)
+    m, kept = compare(new)
     writes = cfg.get("provider") == providers.ANTHROPIC or bool(baseline.get("writes"))
     try:
-        prices = _costs(n, m, tokens, kept, rates(cfg, n), rates(cfg, m), writes)
+        prices = _costs(n, m, warm, kept, rates(cfg, n), rates(cfg, m), writes)
     except (ValueError, TypeError, ArithmeticError, AttributeError):
         # A missing or malformed price for a different context tier must not prevent a transcript edit.
         prices = None
     return {"tokens_before": n, "tokens_after": m, "prefix_tokens": kept, "uncached_tokens": m - kept,
-            "uncached_before": n - tokens, "cost": prices}
+            "uncached_before": n - warm, "cost": prices}

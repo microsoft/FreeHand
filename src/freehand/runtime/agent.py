@@ -1136,11 +1136,14 @@ class Agent:
             return
         if sha(raw) == self.transcript_sha:
             return
-        start = self.step_len if when == "mid-turn" and self.step_len is not None else self.saved_len
-        tail = self.items[start:]
+        if when == "mid-turn" and self.step_len is not None:
+            # After the first edit the live batch may be far from its original offset.
+            tail = self._edit_tail if self.edited_pending else self.items[self.step_len:]
+        else:
+            tail = self.items[self.saved_len:]
         try:
             items = self._transcript_items(raw)
-            merged = _compaction.checked_edit(items, tail)
+            merged = _compaction.checked_edit(items, tail, self.cfg)
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] transcript.json was edited but could not be loaded ({exc}); the previous transcript is used.")
             self.transcript_sha = sha(raw)
@@ -2011,8 +2014,7 @@ class Agent:
             self._append_user(text)
             self.journal("user", text=text, context_only=True)
             self.save_transcript()
-            if self.edited_pending:
-                self.save_meta()
+            self.save_meta()  # The saved hash must also cover shared shell output between turns.
 
     def can_resume(self, turn: int) -> bool:
         return bool(self.items) and self.meta.get("status") == "error" and self.meta["turn"] == turn
@@ -2068,11 +2070,20 @@ class Agent:
             self.save_meta()
             return status, summary
 
+    def _add_tool_result(self, call_id: str, result: str) -> None:
+        answer = self.provider.tool_result(call_id, result)
+        if self.edited_pending:
+            # Both normal and interrupted results must survive a rollback of the edit.
+            self._edit_tail.append(answer)
+            _compaction.append_tail_item(self.items, answer)
+        else:
+            self.items.append(answer)
+
     def interrupted(self) -> None:
         """The person stopped the turn. Close tool calls left without a result so the transcript stays valid.
         submit() calls this itself, under the session lock; call it only for a turn that did not go through it."""
         for call_id in self.provider.open_calls(self.items):
-            self.items.append(self.provider.tool_result(call_id, "[interrupted by the user before this finished]"))
+            self._add_tool_result(call_id, "[interrupted by the user before this finished]")
         self.notes.append("[harness] the user interrupted your previous turn.")
         self.journal("interrupt")
         self.meta["status"] = "idle"
@@ -2249,9 +2260,13 @@ class Agent:
             transformations = resp.get("input_transformations")
             if transformations:                           # reasoning/thinking blocks the API dropped (e.g. after edits)
                 self.journal("input_transformations", entries=transformations)
-            prune = None
-            if isinstance(transformations, list) and transformations:
-                prune = getattr(self.provider, "prune_transformations", None)
+            prune = getattr(self.provider, "prune_transformations", None)
+            if prune is not None and isinstance(transformations, list) and transformations:
+                # Remove rejected input before appending output, even if a new item reuses a removed ID.
+                # The saved cache boundary must not slide into the answer or the next tool batch.
+                removed = prune(self.items, transformations)
+                m["cache_baseline"]["items"] -= removed
+                self.step_len -= removed
             if persistent:
                 deadline = latest_deadline(new_items) or deadline
                 if not deadline:
@@ -2260,8 +2275,6 @@ class Agent:
                 # A paid, accepted input, but no usable assistant output. Never replay or run a partial call.
                 self.items.extend(item for item in new_items if item.get("role") == "user"
                                   or (persistent and item.get("type") == "reasoning_deadline"))
-                if prune is not None:
-                    prune(self.items, transformations)
                 self.save_transcript()
                 self.save_meta()
                 if rollback is None:
@@ -2278,10 +2291,6 @@ class Agent:
                 empty_replies += 1
                 kept_new = [item for item in new_items if persistent or item.get("role") == "user"]
                 self.items.extend(kept_new)
-                if prune is not None:  # The retry must honor input removals, but not drop what this response added.
-                    prune(self.items, transformations, {
-                        it["id"] for it in kept_new
-                        if it.get("type") == "reasoning" and isinstance(it.get("id"), str)})
                 self.save_transcript()
                 self.save_meta()
                 if empty_replies >= 3:
@@ -2332,21 +2341,13 @@ class Agent:
                     except Exception as exc:  # noqa: BLE001  -- a tool error is the model's to see, not a crash
                         result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
                         self.journal("tool_error", tool=name, error=result[:3000])
-                self.items.append(self.provider.tool_result(call.get("call_id"), result))
-                if self.edited_pending:              # an earlier tool in this batch edited the transcript
-                    self._edit_tail.append(self.items[-1])
+                self._add_tool_result(call.get("call_id"), result)
                 self.save_mid_turn()                 # and the result, before the next step or a crash
                 self.observe("tool_end", name=name, args=args, result=result)
             # The next disposable session imports the new tool output too. Keep this estimate out of billing.
             if calls and self.cfg.get("provider") == _providers.COPILOT:
                 self.context_est = m["last_context_tokens"] + _compaction.estimate(self.items[response_start:])
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
-            if prune is not None:
-                new_ids = {
-                    it["id"] for it in new_items
-                    if isinstance(it, dict) and it.get("type") == "reasoning" and isinstance(it.get("id"), str)
-                }
-                prune(self.items, transformations, new_ids)
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
             if self.cfg.get("status_line", True):
                 self.append_note(self.status_line())

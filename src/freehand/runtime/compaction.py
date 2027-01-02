@@ -8,7 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any
+from typing import Any, Iterator
+
+if __package__:
+    from . import providers
+else:  # standalone runtime
+    import providers
 
 DEFAULTS = {"enabled": False, "threshold_tokens": None, "reserve_tokens": 16384, "keep_recent_tokens": 20000}
 PREFIX = "The conversation history before this point was compacted into the following summary:\n\n<summary>\n"
@@ -177,12 +182,53 @@ class ToolPairError(ValueError):
         super().__init__(f"items[{index}]: {reason}. Keep the call and its result together, or remove both.")
 
 
+def append_tail_item(items: list[dict[str, Any]], item: dict[str, Any]) -> None:
+    """An edit can append an image or note before a live tool (or a sibling) returns. On Chat and Claude,
+    insert that new result next to its call. Never move a result the editor supplied in the draft itself."""
+    results = calls_and_results(item)[1] if item.get("role") in ("tool", "user") else []
+    if results:
+        for i in range(len(items) - 1, -1, -1):
+            if results[0] not in calls_and_results(items[i])[0]:
+                continue
+            end = i + 1
+            while end < len(items) and calls_and_results(items[end])[1]:
+                end += 1
+            items.insert(end, item)
+            return
+    items.append(item)
+
+
 def with_tail(draft: list[dict[str, Any]], tail: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The editor may have kept some of this turn's calls and results already."""
-    return draft + [item for item in tail if item not in draft]
+    merged = draft.copy()
+    for item in tail:
+        if item not in draft:
+            append_tail_item(merged, item)
+    return merged
 
 
-def checked_edit(draft: list[dict[str, Any]], tail: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _exchanges(items: list[dict[str, Any]], cfg: dict[str, Any]) -> Iterator[tuple[int, list[str], list[str]]]:
+    """Keep the draft's indices, but ignore empty messages that won't reach the API. Claude requires all
+    results before any text, including when a single user message holds several blocks."""
+    for i, item in enumerate(items):
+        if cfg.get("provider") == providers.ANTHROPIC:
+            sent = providers.Anthropic.sendable([item])
+            if not sent:
+                continue
+            item = sent[0]
+            blocks = item.get("content")
+            if item.get("role") == "user" and isinstance(blocks, list):
+                for block in blocks:
+                    result = isinstance(block, dict) and block.get("type") == "tool_result"
+                    yield i, [], [block.get("tool_use_id")] if result else []
+                continue
+        elif cfg.get("provider") == providers.CHAT and item.get("role") == "assistant":
+            if not item.get("tool_calls") and not item.get("content") and not providers.Chat.input_items(cfg, [item]):
+                continue
+        yield i, *calls_and_results(item)
+
+
+def checked_edit(draft: list[dict[str, Any]], tail: list[dict[str, Any]], cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """Check the actual next history, including current-turn items Freehand puts back after an edit."""
     # The current bash call (including context-preview itself) and the rest of its batch may still be running.
     running: set[str] = set()
@@ -193,8 +239,10 @@ def checked_edit(draft: list[dict[str, Any]], tail: list[dict[str, Any]]) -> lis
 
     merged = with_tail(draft, tail)
     pending: dict[str, int] = {}
-    for i, item in enumerate(merged):
-        calls, results = calls_and_results(item)
+    adjacent = cfg.get("provider") in (providers.CHAT, providers.ANTHROPIC)
+    for i, calls, results in _exchanges(merged, cfg):
+        if adjacent and pending and not results and pending.keys() - running:
+            raise ToolPairError(i, "tool results must immediately follow their calls")
         for key in calls:
             if not isinstance(key, str) or not key:
                 raise ToolPairError(i, "tool call has no valid ID")
@@ -255,18 +303,10 @@ def prepare(items: list[dict[str, Any]], keep_tokens: int) -> dict[str, Any] | N
 
 def serialize(items: list[dict[str, Any]], provider: Any) -> str:
     # Conversion is only for the summary prompt. Never round-trip the retained native messages.
-    if provider.name == "openai-chat":
-        try:
-            from .providers import chat_to_responses
-        except ImportError:
-            from providers import chat_to_responses
-        items = chat_to_responses(items)
-    elif provider.name == "anthropic":
-        try:
-            from .providers import to_responses
-        except ImportError:
-            from providers import to_responses
-        items = to_responses(items)
+    if provider.name == providers.CHAT:
+        items = providers.chat_to_responses(items)
+    elif provider.name == providers.ANTHROPIC:
+        items = providers.to_responses(items)
     lines = []
     for item in items:
         kind = item.get("type")

@@ -63,7 +63,7 @@ def test_the_makers_own_price_wins_over_resellers_and_the_common_price_where_the
     assert long == pytest.approx({"input": 16e-6, "cached_input": 0.8e-6, "cache_write": 20e-6, "output": 60e-6})
     assert prices["maker/new-model"]["input"] == pytest.approx(8.44e-6)   # a router's own name keeps its price
     assert prices["open-model"] == pytest.approx(
-        {"input": 1e-6, "cached_input": 0.0, "cache_write": 1e-6, "output": 2e-6})
+        {"input": 1e-6, "cache_write": 1e-6, "output": 2e-6})
 
 
 def test_a_start_syncs_the_catalog_and_prices_a_model_this_release_does_not_know(catalog):
@@ -71,6 +71,7 @@ def test_a_start_syncs_the_catalog_and_prices_a_model_this_release_does_not_know
     assert "new-model" not in agent.PRICING and stats.estimate("new-model", *usage) is None
     assert run_sync() is not None and len(catalog) == 1
     assert stats.estimate("new-model", *usage) == pytest.approx(48.0)
+    assert stats.estimate("open-model", *usage) == pytest.approx(3.0)  # No cache price needed for plain input.
     assert session.context_window("new-model") == 400_000
     cache = session.models_cache()
     assert cache["catalog_synced"] > 0 and "fetched" not in cache     # the services' lists are still to be read
