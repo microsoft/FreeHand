@@ -150,9 +150,9 @@ def context_tokens(agent: Any) -> int:
 
 def calls_and_results(item: dict[str, Any]) -> tuple[list[str], list[str]]:
     calls, results = [], []
-    if item.get("type") == "function_call":
+    if item.get("type") in ("function_call", "program"):
         calls.append(item.get("call_id"))
-    if item.get("type") == "function_call_output":
+    if item.get("type") in ("function_call_output", "program_output"):
         results.append(item.get("call_id"))
     if item.get("role") == "tool":
         results.append(item.get("tool_call_id"))
@@ -181,9 +181,9 @@ def prepare(items: list[dict[str, Any]], keep_tokens: int) -> dict[str, Any] | N
     for i, item in enumerate(items):
         calls, results = calls_and_results(item)
         before = items[i - 1] if i else {}
-        assistant = item.get("role") == "assistant" or item.get("type") in ("reasoning", "function_call")
+        assistant = item.get("role") == "assistant" or item.get("type") in ("reasoning", "function_call", "program")
         # Responses separates one assistant output into reasoning, text and call items; keep that group whole.
-        continuation = (before.get("type") in ("reasoning", "function_call") or
+        continuation = (before.get("type") in ("reasoning", "function_call", "program") or
                         before.get("role") == "assistant")
         if i >= start and not pending and not results and (user_start(item) or (assistant and not continuation)):
             valid.append(i)
@@ -228,12 +228,23 @@ def serialize(items: list[dict[str, Any]], provider: Any) -> str:
             continue
         if kind == "function_call":
             lines.append(f"[Assistant tool call]: {item.get('name')}({item.get('arguments') or '{}'})")
+        elif kind == "program":
+            lines.append(f"[Assistant program]: {item.get('code') or ''}")
         elif kind == "function_call_output":
             output = item.get("output")
             output = output if isinstance(output, str) else text(output)
             if len(output) > 2000:
                 output = output[:2000] + f"\n[... {len(output) - 2000} more characters truncated]"
             lines.append("[Tool result]: " + output)
+        elif kind == "program_output":
+            output = item.get("result")
+            output = output if isinstance(output, str) else json.dumps(output)
+            if item.get("status") and item["status"] != "completed":
+                # An unfinished program has no conclusion: say so instead of looking like its result is final.
+                output = f"{output} [program {item['status']}]".strip()
+            if len(output) > 2000:
+                output = output[:2000] + f"\n[... {len(output) - 2000} more characters truncated]"
+            lines.append("[Program result]: " + output)
         else:
             content = text(item.get("content"))
             if content:

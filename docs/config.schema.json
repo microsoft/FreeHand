@@ -198,6 +198,10 @@
         }
       }
     },
+    "programmatic_tool_calling": {
+      "description": "Opt in to Responses Programmatic Tool Calling and allow bash to be called programmatically.",
+      "type": "boolean", "default": false
+    },
     "cache_keepalive_s": {
       "description": "Anthropic cache refresh interval during commands. Zero or null disables it.",
       "type": ["number", "null"], "minimum": 0, "default": 240

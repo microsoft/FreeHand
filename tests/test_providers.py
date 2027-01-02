@@ -1111,3 +1111,341 @@ def test_anthropic_only_continues_an_output_limit(tmp_path, monkeypatch, stop):
         assert len(srv.requests) == meta(h)["model_calls"] == 1
         assert meta(h)["tool_calls"] == 0 and meta(h)["output_tokens"] > 0
         assert transcript(h) == srv.requests[0]["messages"]
+
+
+def test_programmatic_tool_calling_is_opt_in_and_marks_only_bash():
+    api = providers.Responses()
+    bash = {"type": "function", "name": "bash", "description": "run", "parameters": {"type": "object"}}
+    ask = {"type": "function", "name": "request_user_input", "description": "ask", "parameters": {"type": "object"}}
+    tools = [bash, ask]
+    agent = SimpleNamespace(cfg={"model": "gpt-6.2-sol"}, prompt="sys", tools=tools,
+                            items=[api.user([{"type": "input_text", "text": "go"}])],
+                            meta={"session_id": "same"})
+    default_body = api.body(agent, plan=False)
+    assert default_body["tools"] == tools
+    assert all("allowed_callers" not in t for t in default_body["tools"])
+    assert not any(t.get("type") == "programmatic_tool_calling" for t in default_body["tools"])
+
+    agent.cfg["programmatic_tool_calling"] = True
+    enabled_body = api.body(agent, plan=False)
+    assert enabled_body["tools"][0]["allowed_callers"] == ["direct", "programmatic"]
+    assert "allowed_callers" not in enabled_body["tools"][1]
+    assert enabled_body["tools"][2] == {"type": "programmatic_tool_calling"}
+    assert "allowed_callers" not in bash
+    assert tools == [bash, ask]
+
+    agent._compacting = True
+    compact_body = api.body(agent, plan=False)
+    assert compact_body["tools"] == tools
+
+
+def test_programmatic_tool_calling_two_calls_program_only_continuation_and_replay(tmp_path):
+    from fakes import FakeResponses, meta, say
+
+    log_file = tmp_path / "work" / "runs.log"
+    caller = {"type": "program", "caller_id": "call_prog_1"}
+    prog = {"type": "program", "id": "prog_1", "call_id": "call_prog_1",
+            "code": "const a = await tools.bash({command:'...'});", "fingerprint": "fp_opaque_1"}
+    call_1 = {"type": "function_call", "id": "fc_1", "call_id": "call_b1", "name": "bash", "caller": caller,
+              "arguments": json.dumps({"command": f"echo one >> '{log_file.as_posix()}' && echo alpha"})}
+    call_2 = {"type": "function_call", "id": "fc_2", "call_id": "call_b2", "name": "bash", "caller": caller,
+              "arguments": json.dumps({"command": f"echo two >> '{log_file.as_posix()}' && echo beta"})}
+    prog_out = {"type": "program_output", "id": "prog_out_1", "call_id": "call_prog_1",
+                "result": json.dumps({"diff": ["alpha", "beta"]}), "status": "completed"}
+
+    srv = FakeResponses([[prog, call_1, call_2], [prog_out], [say("diff is alpha vs beta")]])
+    try:
+        h = make_session(tmp_path, srv.url, programmatic_tool_calling=True)
+        rc = load_runtime(h).Agent(h).run()
+    finally:
+        srv.close()
+
+    assert rc == 0
+    m = meta(h)
+    assert m["status"] == "done" and m["finish_summary"] == "diff is alpha vs beta"
+    assert m["model_calls"] == 3 and m["bash_calls"] == 2
+    assert log_file.read_text().splitlines() == ["one", "two"]
+
+    req0_tools = srv.requests[0]["tools"]
+    assert {"type": "programmatic_tool_calling"} in req0_tools
+    bash_tool = next(t for t in req0_tools if t.get("name") == "bash")
+    assert bash_tool["allowed_callers"] == ["direct", "programmatic"]
+    assert srv.requests[0]["store"] is False
+
+    req1_input = srv.requests[1]["input"]
+    assert prog in req1_input
+    replayed_calls = [it for it in req1_input if it.get("type") == "function_call"]
+    assert [(it["call_id"], it["caller"], "id" in it) for it in replayed_calls] == [
+        ("call_b1", caller, False), ("call_b2", caller, False),
+    ]
+    outs = [it for it in req1_input if it.get("type") == "function_call_output"]
+    assert len(outs) == 2
+    assert outs[0]["call_id"] == "call_b1" and outs[0]["caller"] == caller and "alpha" in outs[0]["output"]
+    assert outs[1]["call_id"] == "call_b2" and outs[1]["caller"] == caller and "beta" in outs[1]["output"]
+
+    req2_input = srv.requests[2]["input"]
+    assert prog in req2_input
+    assert prog_out in req2_input
+    assert [it["call_id"] for it in req2_input if it.get("type") == "function_call_output"] == ["call_b1", "call_b2"]
+    assert all(it["caller"] == caller for it in req2_input if it.get("type") == "function_call_output")
+    assert "retrying" not in (h / "log" / "harness.log").read_text()
+
+
+def test_program_output_incomplete_continues_without_empty_retry(tmp_path):
+    from fakes import FakeResponses, meta, say
+
+    prog = {"type": "program", "id": "prog_inc", "call_id": "call_prog_inc",
+            "code": "await tools.bash({command:'echo hi'});", "fingerprint": "fp_inc"}
+    prog_out = {"type": "program_output", "id": "prog_out_inc", "call_id": "call_prog_inc",
+                "result": "timed out", "status": "incomplete"}
+    srv = FakeResponses([[prog, prog_out], [say("program did not finish")]])
+    try:
+        h = make_session(tmp_path, srv.url, programmatic_tool_calling=True)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+
+    m = meta(h)
+    assert m["status"] == "done" and m["finish_summary"] == "program did not finish" and m["model_calls"] == 2
+    assert prog in srv.requests[1]["input"] and prog_out in srv.requests[1]["input"]
+    assert "retrying" not in (h / "log" / "harness.log").read_text()
+
+
+def test_programmatic_caller_permission_and_direct_caller_echo(tmp_path):
+    from fakes import FakeResponses, say
+
+    marker = tmp_path / "work" / "should_not_exist"
+    prog_caller = {"type": "program", "caller_id": "call_prog_9"}
+    direct_caller = {"type": "direct"}
+    bad_caller = {"type": "program", "caller_id": ""}
+    fc_prog = {"type": "function_call", "id": "fc_p", "call_id": "call_p", "name": "bash", "caller": prog_caller,
+               "arguments": json.dumps({"command": f"echo bad > '{marker.as_posix()}'"})}
+    fc_empty_id = {"type": "function_call", "id": "fc_e", "call_id": "call_e", "name": "bash", "caller": bad_caller,
+                   "arguments": json.dumps({"command": f"echo bad > '{marker.as_posix()}'"})}
+    fc_direct = {"type": "function_call", "id": "fc_d", "call_id": "call_d", "name": "bash", "caller": direct_caller,
+                 "arguments": json.dumps({"command": "echo direct-ok"})}
+    srv = FakeResponses([[fc_prog, fc_empty_id, fc_direct], [say("done")]])
+    try:
+        h = make_session(tmp_path, srv.url, programmatic_tool_calling=False)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+
+    assert not marker.exists()
+    outs = {it["call_id"]: it for it in srv.requests[1]["input"] if it.get("type") == "function_call_output"}
+    assert outs["call_p"]["caller"] == prog_caller and "not allowed" in outs["call_p"]["output"]
+    assert outs["call_e"]["caller"] == bad_caller and "not allowed" in outs["call_e"]["output"]
+    assert outs["call_d"]["caller"] == direct_caller and "direct-ok" in outs["call_d"]["output"]
+
+
+def test_programmatic_caller_cannot_invoke_request_user_input(tmp_path):
+    from fakes import FakeResponses, say
+
+    asked = []
+
+    class FakeAsk:
+        spec = {"type": "function", "name": "request_user_input", "description": "ask",
+                "parameters": {"type": "object"}}
+
+        def __call__(self, *args, **kwargs):
+            asked.append(args)
+            return "answered"
+
+    prog_caller = {"type": "program", "caller_id": "call_prog_u"}
+    fc_ask = {"type": "function_call", "id": "fc_u", "call_id": "call_u", "name": "request_user_input",
+              "caller": prog_caller, "arguments": json.dumps({"questions": [{"title": "Pick?"}]})}
+    srv = FakeResponses([[fc_ask], [say("ok")]])
+    try:
+        h = make_session(tmp_path, srv.url, programmatic_tool_calling=True)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        agent.user_input = FakeAsk()
+        status, reply = agent.submit("go", interactive=True)
+    finally:
+        srv.close()
+
+    assert (status, reply) == ("replied", "ok")
+    assert asked == []
+    assert "request_user_input" in [t.get("name") for t in srv.requests[0]["tools"]]
+    ask_tool = next(t for t in srv.requests[0]["tools"] if t.get("name") == "request_user_input")
+    assert "allowed_callers" not in ask_tool
+    out = next(it for it in srv.requests[1]["input"] if it.get("type") == "function_call_output")
+    assert out["call_id"] == "call_u" and out["caller"] == prog_caller and "not allowed" in out["output"]
+
+
+def test_pair_calls_and_interrupted_preserve_caller(tmp_path):
+    api = providers.Responses()
+    caller = {"type": "program", "caller_id": "call_prog_r"}
+    items = [
+        {"type": "program", "id": "p1", "call_id": "call_prog_r", "code": "", "fingerprint": "fp"},
+        {"type": "function_call", "call_id": "call_1", "name": "bash", "arguments": "{}", "caller": caller},
+        {"type": "program_output", "id": "po1", "call_id": "call_prog_r", "result": "ok", "status": "completed"},
+    ]
+    assert api.pair_calls(items, "lost") == 1
+    assert items[2]["type"] == "function_call_output"
+    assert items[2]["call_id"] == "call_1" and items[2]["caller"] == caller
+    assert items[2]["caller"] is not items[1]["caller"]
+
+    h = make_session(tmp_path, "http://127.0.0.1:1", programmatic_tool_calling=True)
+    agent = load_runtime(h).Agent(h)
+    agent.start()
+    agent.items = [
+        {"type": "function_call", "call_id": "call_int", "name": "bash", "arguments": "{}", "caller": caller},
+    ]
+    agent.interrupted()
+    out = next(it for it in agent.items if it.get("type") == "function_call_output")
+    assert out["call_id"] == "call_int" and out["caller"] == caller
+    assert out["caller"] is not agent.items[0]["caller"]
+
+
+def test_config_rejects_non_bool_programmatic_tool_calling(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    settings = {"provider": "openai-responses", "model": "gpt-6.2-sol"}
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(settings))
+    assert not session.new_config(tmp_path, interactive=False).get("programmatic_tool_calling")
+    path.write_text(json.dumps({**settings, "programmatic_tool_calling": True}))
+    assert session.new_config(tmp_path, interactive=False)["programmatic_tool_calling"] is True
+
+    h = make_session(tmp_path / "bad", "http://127.0.0.1:1", programmatic_tool_calling="yes")
+    agent = load_runtime(h).Agent(h)
+    agent.load_config()
+    assert any("programmatic_tool_calling must be true or false" in note for note in agent.notes)
+
+
+def test_is_program_only_helper():
+    is_po = providers.Responses._is_program_only
+    po = {"type": "program_output", "id": "po1", "call_id": "p1", "result": "ok", "status": "completed"}
+    msg = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "done"}]}
+    blank = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "  "}]}
+    fc = {"type": "function_call", "call_id": "c1", "name": "bash", "arguments": "{}"}
+    assert is_po([po]) is True
+    assert is_po([{"type": "reasoning", "encrypted_content": "e"}, po, blank]) is True
+    assert is_po([po, msg]) is False
+    assert is_po([po, fc]) is False
+    assert is_po([{"type": "reasoning", "encrypted_content": "e"}]) is False
+
+
+def test_a_steer_in_flight_at_a_program_only_response_waits_in_the_inbox(tmp_path):
+    import threading
+
+    from fake_ws import FakeResponsesWS
+    from fakes import say
+
+    caller = {"type": "program", "caller_id": "call_prog_1"}
+    prog = {"type": "program", "id": "prog_1", "call_id": "call_prog_1",
+            "code": "await tools.bash({command: 'echo hi'});", "fingerprint": "fp_opaque_1"}
+    fc = {"type": "function_call", "id": "fc_1", "call_id": "call_b1", "name": "bash", "caller": caller,
+          "arguments": json.dumps({"command": "echo hi"})}
+    prog_out = {"type": "program_output", "id": "po_1", "call_id": "call_prog_1",
+                "result": json.dumps({"hi": "hi"}), "status": "completed"}
+    srv = FakeResponsesWS([
+        [prog, fc],                                               # the program starts and calls bash
+        {"output": [prog_out], "hold": True, "continue": None},   # it completes while a steer is in flight
+        [say("Noted, and done.")],
+    ])
+    try:
+        h = make_session(tmp_path, srv.url, mid_turn_steering=True, programmatic_tool_calling=True)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        agent.steerable = True
+
+        def steer():
+            srv.holding.wait(10)            # the program-only response is held for the message the person typed
+            agent.queue_message("also note this")
+
+        threading.Thread(target=steer, daemon=True).start()
+        status, reply = agent.submit("run it")
+    finally:
+        srv.close()
+
+    assert (status, reply) == ("replied", "Noted, and done.")
+    assert len(srv.creates) == 3 and len(srv.steers) == 1
+    assert srv.steers[0]["input"] == "also note this"
+    # The receive loop ends like at a tool call: the program's result is replayed on the next call, and the steer
+    # waits in the inbox for that call instead of a continuation the service never sends.
+    assert prog_out in srv.creates[2]["input"]
+    assert "also note this" in json.dumps(srv.creates[2]["input"])
+    assert agent.take_inbox() == [] and meta(h)["model_calls"] == 3
+
+
+def test_compaction_keeps_program_span_whole():
+    from freehand.runtime import compaction
+
+    u1 = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "first " * 80}]}
+    prog = {"type": "program", "id": "p1", "call_id": "cp1", "code": "x", "fingerprint": "fp"}
+    fc = {"type": "function_call", "call_id": "c1", "name": "bash", "arguments": "{}",
+          "caller": {"type": "program", "caller_id": "cp1"}}
+    fco = {"type": "function_call_output", "call_id": "c1", "output": "ok",
+           "caller": {"type": "program", "caller_id": "cp1"}}
+    po = {"type": "program_output", "id": "po1", "call_id": "cp1", "result": "ok", "status": "completed"}
+    a_end = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "final " * 20}]}
+    assert compaction.prepare([u1, prog, fc, fco], keep_tokens=10) is None
+    plan = compaction.prepare([u1, prog, fc, fco, po, a_end], keep_tokens=10)
+    assert plan is not None and plan["kept"] == [a_end]
+    api = providers.Responses()
+    summary = compaction.serialize([u1, prog, fc, fco, po], api)
+    assert "[Assistant program]: x" in summary
+    assert "[Tool result]: ok" in summary
+    assert "[Program result]: ok" in summary
+    unfinished = {"type": "program_output", "id": "po2", "call_id": "cp2", "result": "timed out",
+                  "status": "incomplete"}
+    assert "[program incomplete]" in compaction.serialize([unfinished], api)
+    huge = {"type": "program_output", "id": "po3", "call_id": "cp3", "result": "r" * 2500, "status": "completed"}
+    assert "truncated" in compaction.serialize([huge], api)
+
+
+
+def test_programmatic_result_is_checkpointed_with_caller_before_tool_end(tmp_path):
+    from fakes import FakeResponses, say
+
+    caller = {"type": "program", "caller_id": "program_checkpoint"}
+    call = {"type": "function_call", "call_id": "checkpoint_call", "name": "bash",
+            "arguments": json.dumps({"command": "echo checkpoint"}), "caller": caller}
+    srv = FakeResponses([[call], [say("done")]])
+    saved = []
+    try:
+        h = make_session(tmp_path, srv.url, programmatic_tool_calling=True)
+        agent = load_runtime(h).Agent(h)
+
+        def observe(kind, payload):
+            if kind == "tool_end":
+                saved.extend(it for it in transcript(h) if it.get("type") == "function_call_output")
+
+        agent.observer = observe
+        assert agent.run() == 0
+    finally:
+        srv.close()
+    assert len(saved) == 1
+    assert saved[0]["call_id"] == "checkpoint_call" and saved[0]["caller"] == caller
+    assert "checkpoint" in saved[0]["output"]
+
+
+def test_context_exhaustion_does_not_run_or_replay_partial_program_calls(tmp_path, monkeypatch):
+    from fakes import FakeResponses
+
+    caller = {"type": "program", "caller_id": "program_overflow"}
+    output = {"type": "program_output", "call_id": "program_overflow", "result": "partial", "status": "incomplete"}
+    call = {"type": "function_call", "call_id": "partial_call", "name": "bash",
+            "arguments": json.dumps({"command": "echo partial"}), "caller": caller}
+    srv = FakeResponses([[output, call]])
+    ran = []
+    try:
+        h = make_session(tmp_path, srv.url, programmatic_tool_calling=True)
+        agent = load_runtime(h).Agent(h)
+        original = agent.call_model
+
+        def exhausted():
+            response = original()
+            response.update(status="incomplete", incomplete_details={"reason": "context_window_exceeded"})
+            return response
+
+        monkeypatch.setattr(agent, "call_model", exhausted)
+        monkeypatch.setattr(agent, "tool_bash", lambda *args: ran.append(args))
+        agent.start()
+        status, _ = agent.submit("start")
+    finally:
+        srv.close()
+    assert status == "context_full"
+    assert not ran and len(srv.requests) == 1
+    assert all(it.get("type") not in ("function_call", "program_output") for it in agent.items)

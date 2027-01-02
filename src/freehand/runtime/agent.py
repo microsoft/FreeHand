@@ -219,6 +219,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "progress_updates": False,
     "max_output_tokens": None,
     "parallel_tool_calls": True,
+    "programmatic_tool_calling": False,
     "keep_reasoning_items": True,
     "compaction": dict(_compaction.DEFAULTS),
     "workdir": "/app",
@@ -258,6 +259,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "progress_updates": "progress instructions and bounded silence reminders; interactive sessions default to true",
         "max_output_tokens": "cap on output tokens per model call; null = no cap",
         "parallel_tool_calls": "whether the model may emit several tool calls in one turn (they run in order)",
+        "programmatic_tool_calling": "openai-responses: opt in to hosted JavaScript Programmatic Tool Calling "
+                                     "and allow bash to be called programmatically; false = direct calling only",
         "keep_reasoning_items": "keep encrypted reasoning items in the transcript (continuity of reasoning across turns)",
         "workdir": "cwd of bash and the base for relative paths",
         "bash_timeout_s": "default seconds before a bash command is killed (bash may pass timeout_s per call)",
@@ -981,7 +984,7 @@ class Agent:
             if not isinstance(data, dict):
                 raise ValueError("config.json must be a JSON object")
             _compaction.validate(data.get("compaction"))
-            for key in ("progress_updates", "request_user_input"):
+            for key in ("progress_updates", "request_user_input", "programmatic_tool_calling"):
                 if key in data and type(data[key]) is not bool:
                     raise ValueError(f"{key} must be true or false")
         except Exception as exc:  # noqa: BLE001
@@ -2075,11 +2078,30 @@ class Agent:
             self.save_meta()
             return status, summary
 
+    def _programmatic_call_error(self, name: str | None, caller: Any) -> str | None:
+        if caller is None or self.provider.name != _providers.RESPONSES:
+            return None
+        if isinstance(caller, dict) and caller.get("type") == "direct":
+            return None
+        if (isinstance(caller, dict) and caller.get("type") == "program"
+                and isinstance(caller.get("caller_id"), str) and caller["caller_id"]
+                and name == "bash" and self.cfg.get("programmatic_tool_calling") is True):
+            return None
+        kind = caller.get("type") if isinstance(caller, dict) else type(caller).__name__
+        return f"{name}: caller {kind!r} is not allowed for this tool; nothing was run"
+
     def interrupted(self) -> None:
         """The person stopped the turn. Close tool calls left without a result so the transcript stays valid.
         submit() calls this itself, under the session lock; call it only for a turn that did not go through it."""
+        callers = ({it.get("call_id"): it.get("caller") for it in self.items
+                    if it.get("type") == "function_call" and it.get("caller") is not None}
+                   if self.provider.name == _providers.RESPONSES else {})
         for call_id in self.provider.open_calls(self.items):
-            self.items.append(self.provider.tool_result(call_id, "[interrupted by the user before this finished]"))
+            caller = callers.get(call_id)
+            item = (self.provider.tool_result(call_id, "[interrupted by the user before this finished]", caller)
+                    if caller is not None else
+                    self.provider.tool_result(call_id, "[interrupted by the user before this finished]"))
+            self.items.append(item)
         self.notes.append("[harness] the user interrupted your previous turn.")
         self.journal("interrupt")
         self.meta["status"] = "idle"
@@ -2286,7 +2308,10 @@ class Agent:
                         continue
                 return self._context_full()
             rollback = None
-            if not calls and not reply.strip() and resp.get("status") != "incomplete":
+            # A program_output with no assistant text or tool calls must be sent back instead of retried as empty.
+            program_only = (self.provider.name == _providers.RESPONSES and not calls and not reply.strip()
+                            and any(isinstance(it, dict) and it.get("type") == "program_output" for it in new_items))
+            if not calls and not reply.strip() and not program_only and resp.get("status") != "incomplete":
                 # A completed API request can still contain no answer. Retry without adding empty assistant turns
                 # or extra harness notes to the context; the trace and usage keep every attempt.
                 empty_replies += 1
@@ -2321,12 +2346,14 @@ class Agent:
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")
+                caller = call.get("caller")
                 try:
                     args = json.loads(call.get("arguments") or "{}")
                 except json.JSONDecodeError as exc:
                     args, result = {}, f"{name}: arguments are not valid JSON ({exc})"
                 else:
-                    result = call.get("invalid") or invalid_arguments(name, args)
+                    result = (call.get("invalid") or self._programmatic_call_error(name, caller)
+                              or invalid_arguments(name, args))
                 m["tool_calls"] += 1
                 self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False))   # whole: replay and traces need it
                 # output: where a bash command's output is being written, for a display to show it as it comes
@@ -2346,7 +2373,10 @@ class Agent:
                     except Exception as exc:  # noqa: BLE001  -- a tool error is the model's to see, not a crash
                         result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
                         self.journal("tool_error", tool=name, error=result[:3000])
-                self.items.append(self.provider.tool_result(call.get("call_id"), result))
+                result_item = (self.provider.tool_result(call.get("call_id"), result, caller)
+                               if caller is not None and self.provider.name == _providers.RESPONSES
+                               else self.provider.tool_result(call.get("call_id"), result))
+                self.items.append(result_item)
                 if self.edited_pending:              # an earlier tool in this batch edited the transcript
                     self._edit_tail.append(self.items[-1])
                 self.save_mid_turn()                 # and the result, before the next step or a crash
@@ -2367,8 +2397,9 @@ class Agent:
             self.save_transcript()
             self.save_meta()
             self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
-            # A reply cut off by the output limit is not the model's decision to stop: it gets another call.
-            if not calls and resp.get("status") != "incomplete":
+            # A reply cut off by the output limit, or one carrying only program_output, is not the model's decision
+            # to stop: it gets another call (the program must be resumed by replaying its output, as above).
+            if not calls and not program_only and resp.get("status") != "incomplete":
                 return ("replied" if interactive else "done"), reply
 
 

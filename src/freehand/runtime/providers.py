@@ -311,22 +311,41 @@ class Responses:
         """Each output goes after the run of calls and outputs its call belongs to."""
         have = {it.get("call_id") for it in items if it.get("type") == "function_call_output"}
         out: list[dict[str, Any]] = []
-        pending: list[Any] = []
+        pending: list[tuple[Any, Any]] = []
         added = 0
         for it in items + [{}]:
             if pending and it.get("type") not in ("function_call", "function_call_output"):
-                out += [{"type": "function_call_output", "call_id": c, "output": text} for c in pending]
+                out += [self.tool_result(c, text, caller) for c, caller in pending]
                 added += len(pending)
                 pending = []
             if it:
                 out.append(it)
             if it.get("type") == "function_call" and it.get("call_id") not in have:
-                pending.append(it.get("call_id"))
+                pending.append((it.get("call_id"), it.get("caller")))
         items[:] = out
         return added
 
-    def tool_result(self, call_id: str, output: str) -> dict[str, Any]:
-        return {"type": "function_call_output", "call_id": call_id, "output": output}
+    def tool_result(self, call_id: str, output: str, caller: Any = None) -> dict[str, Any]:
+        item: dict[str, Any] = {"type": "function_call_output", "call_id": call_id, "output": output}
+        if caller is not None:
+            # Copy so caller metadata on the call and output never alias each other in memory.
+            item["caller"] = copy.deepcopy(caller)
+        return item
+
+    @staticmethod
+    def _is_program_only(items: list[dict[str, Any]]) -> bool:
+        has_program_output = False
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            t = it.get("type")
+            if t == "function_call":
+                return False
+            if t == "message" and it.get("role") != "user" and _text(it.get("content")).strip():
+                return False
+            if t == "program_output":
+                has_program_output = True
+        return has_program_output
 
     def digest(self, resp: dict[str, Any], keep_reasoning: bool = True) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
         kept: list[dict[str, Any]] = []
@@ -346,11 +365,21 @@ class Responses:
                 kept.append(msg)
                 text += _text(it.get("content"))
             elif t == "function_call":
-                kept.append({k: it[k] for k in ("type", "id", "call_id", "name", "arguments") if k in it})
+                item = {k: it[k] for k in ("type", "id", "call_id", "name", "arguments") if k in it}
+                if it.get("caller") is not None:
+                    item["caller"] = copy.deepcopy(it["caller"])
+                kept.append(item)
             else:
                 kept.append(it)
-        calls = [{"call_id": it.get("call_id"), "name": it.get("name"), "arguments": it.get("arguments") or "{}"}
-                 for it in resp.get("output") or [] if it.get("type") == "function_call"]
+        calls = [
+            {
+                "call_id": it.get("call_id"),
+                "name": it.get("name"),
+                "arguments": it.get("arguments") or "{}",
+                **({"caller": copy.deepcopy(it["caller"])} if it.get("caller") is not None else {}),
+            }
+            for it in resp.get("output") or [] if it.get("type") == "function_call"
+        ]
         return kept, calls, text
 
     def open_calls(self, items: list[dict[str, Any]]) -> list[str]:
@@ -438,6 +467,17 @@ class Responses:
             else:
                 body["reasoning"] = {"experimental": {"persistent": {"deadline": "24h"}}}
                 body["tools"] = [*agent.tools, {"type": "clock"}]
+        if cfg.get("programmatic_tool_calling") is True and not getattr(agent, "_compacting", False):
+            # Mark only bash as programmatically callable; request_user_input remains direct-only.
+            tools = [
+                {**t, "allowed_callers": ["direct", "programmatic"]}
+                if t.get("type") == "function" and t.get("name") == "bash" and "allowed_callers" not in t
+                else t
+                for t in body["tools"]
+            ]
+            if not any(t.get("type") == "programmatic_tool_calling" for t in tools):
+                tools.append({"type": "programmatic_tool_calling"})
+            body["tools"] = tools
         if cfg.get("service_tier") is not None:
             body["service_tier"] = cfg["service_tier"]
         if cfg.get("reasoning_summary") and "reasoning" in body:
@@ -593,7 +633,9 @@ class Responses:
                             raise StreamFailure(d.get("code") or as_dict(d.get("error")).get("code"), json.dumps(d))
                     if not streaming and (ended or kind.startswith("response.steer.")):
                         with lock:
-                            calls = any(it.get("type") == "function_call" for it in last.get("output") or [])
+                            output_items = last.get("output") or []
+                            calls = (any(it.get("type") == "function_call" for it in output_items)
+                                     or self._is_program_only(output_items))
                             if calls or not (state["pending"] or state["accepted"]):
                                 state["current"], state["open"] = None, False   # what is left waits in the inbox
                                 break
