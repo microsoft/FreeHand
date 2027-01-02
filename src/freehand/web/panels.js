@@ -620,7 +620,7 @@
         return;
       }
       if (owner !== sid) { owner = sid; current = null; }
-      const found = await get("terminals", { session: sid });
+      const found = await get("terminals", { session: sid, summary: "1" });
       if (!live(version, sid)) return;
       list = found.items;
       if (!list.length) { await start(); return; }

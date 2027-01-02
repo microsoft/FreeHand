@@ -238,6 +238,44 @@ def test_discard_retargeted_link_preserves_edit_to_its_new_target(client):
     assert link.readlink() == Path("first.txt")
 
 
+def test_terminal_list_omits_output_and_the_selected_poll_keeps_its_cursor(client, monkeypatch):
+    from types import SimpleNamespace
+
+    sid, other = create(client), create(client, True)
+    terminal = SimpleNamespace(id="one", name="Shell", cwd="project", owner=sid, close=lambda: None,
+                               read=lambda after: {"output": "hello"[after:], "cursor": 5})
+    monkeypatch.setitem(client.hub.workbench.terminals, terminal.id, terminal)
+    assert get(client, "terminals", sid, summary="1")[1]["items"] == [{"id": "one", "name": "Shell", "cwd": "project"}]
+    assert get(client, "terminals", sid)[1]["items"] == [{"output": "hello", "cursor": 5}]
+    assert get(client, "terminals", sid, id="one", after=2)[1]["items"] == [{"output": "llo", "cursor": 5}]
+    assert not get(client, "terminals", other, summary="1")[1]["items"]
+    assert not get(client, "terminals", other, id="one")[1]["items"]
+
+
+def test_terminal_summary_tolerates_a_tab_closing_during_the_owner_check(client, monkeypatch):
+    from types import SimpleNamespace
+
+    sid = create(client)
+    terms = client.hub.workbench.terminals
+
+    class ClosingTab:
+        id, name, cwd = "one", "開発", "project"
+
+        @property
+        def owner(self):
+            terms.pop("two", None)
+            return sid
+
+        def close(self):
+            pass
+
+    monkeypatch.setitem(terms, "one", ClosingTab())
+    monkeypatch.setitem(terms, "two", SimpleNamespace(id="two", owner=sid, name="second", cwd="project"))
+    status, summary = get(client, "terminals", sid, summary="1")
+    assert status == 200 and [item["id"] for item in summary["items"]] == ["one", "two"]
+    assert len(get(client, "terminals", sid, summary="1")[1]["items"]) == 1
+
+
 def test_terminal_interaction_interrupt_and_owner_isolation(client):
     sid, other = create(client), create(client, True)
     status, terminal = post(client, "terminal", sid, action="start")

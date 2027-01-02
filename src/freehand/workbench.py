@@ -649,8 +649,12 @@ class Workbench:
                                  "--", *paths)
             return {"patch": patch[:400_000], "cut": len(patch) > 400_000, "path": path}
         if action == "terminals":
-            return {"items": [t.read(int(data.get("after") or 0)) for t in self.terminals.values()
-                              if t.owner == c.dir.name and (not data.get("id") or data["id"] == t.id)]}
+            terms = [t for t in list(self.terminals.values())
+                     if t.owner == c.dir.name and (not data.get("id") or data["id"] == t.id)]
+            if data.get("summary") == "1":
+                # The panel polls the selected terminal separately, starting at its own cursor.
+                return {"items": [{"id": t.id, "name": t.name, "cwd": t.cwd} for t in terms]}
+            return {"items": [t.read(int(data.get("after") or 0)) for t in terms]}
         if action == "csv":
             path = inside(cwd, data.get("path", ""))
             require(path.is_file() and path.stat().st_size <= 2_000_000, "CSV preview is limited to 2 MB.")
