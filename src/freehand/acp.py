@@ -289,13 +289,20 @@ class Server:
                 raise RpcError(-32600, "Already initialized.")
             if type(params.get("protocolVersion")) is not int or params["protocolVersion"] < 1:
                 raise RpcError(-32602, "protocolVersion must be a positive integer.")
-            if not isinstance(params.get("clientCapabilities", {}), dict):
+            caps = params.get("clientCapabilities", {})
+            if not isinstance(caps, dict):
                 raise RpcError(-32602, "clientCapabilities must be an object.")
+            auth = caps.get("auth")
+            methods = []
+            if isinstance(auth, dict) and auth.get("terminal") is True:
+                methods.append({"id": "freehand-login", "name": "Sign in with ChatGPT", "type": "terminal",
+                                "args": [], "env": {"FREEHAND_ACP_LOGIN": "1"}})
             self.initialized = True
             return {"protocolVersion": 1, "agentInfo": {"name": "freehand", "version": __version__},
                     "agentCapabilities": {"loadSession": True,
                                           "promptCapabilities": {"image": True, "embeddedContext": True},
-                                          "mcpCapabilities": {"http": True, "sse": False}}, "authMethods": []}
+                                          "mcpCapabilities": {"http": True, "sse": False}},
+                    "authMethods": methods}
         if not self.initialized:
             raise RpcError(-32600, "Initialize the connection first.")
         if method in ("session/new", "session/load"):
@@ -422,6 +429,10 @@ class Stdio:
 
 
 def run(overrides: dict[str, Any] | None = None) -> int:
+    # Terminal auth relaunches the configured ACP command in a separate process, not over JSON-RPC.
+    if os.environ.pop("FREEHAND_ACP_LOGIN", None) == "1":
+        from freehand.cli import main
+        return main(["login"])
     wire = Stdio()
     server = Server(wire.send, overrides)
     buffer = b""

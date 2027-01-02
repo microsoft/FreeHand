@@ -6,16 +6,20 @@ server. stdout is reserved for the protocol; diagnostics go to stderr.
 
 ## Start here
 
-Install Freehand and sign in from a terminal first:
+Install Freehand and find the executable for your client's configuration:
 
 ```bash
-freehand login                     # or any provider login described in usage.md
-command -v freehand                # use this absolute path in your client's configuration
+command -v freehand
 ```
 
-The agent uses the same credentials, provider settings and sessions as the terminal and browser interfaces. It does
-not require a particular model provider. There is no interactive login over ACP; if credentials are missing, the
-prompt fails with instructions to run `freehand login`.
+Freehand shares credentials, provider settings and sessions with the terminal and browser interfaces. If your
+client supports [ACP terminal authentication](https://agentclientprotocol.com/protocol/v1/authentication), select
+**Sign in with ChatGPT**. The client runs the same configured command in a separate terminal with
+`FREEHAND_ACP_LOGIN=1` to start `freehand login`, then reconnects on success. Credentials stay out of ACP messages.
+
+If your client does not offer terminal sign-in, run `freehand login` manually. For other providers, use the
+[corresponding login command](usage.md). If you cancel or credentials are still missing, prompts fail with
+`-32000` and a reminder to run `freehand login`. Sign in and retry.
 
 Set defaults through Freehand's normal configuration, or put per-process overrides **before** `acp`:
 
@@ -80,7 +84,8 @@ A host such as Chrome ACP or OpenBot can launch the same command and supply its 
 
 ## Supported protocol surface
 
-- `initialize`: negotiates protocol version 1 and declares only implemented capabilities.
+- `initialize`: negotiates protocol version 1 and advertises terminal login only when
+  `clientCapabilities.auth.terminal` is `true`. Terminal login does not use the `authenticate` RPC.
 - `session/new`: creates a normal Freehand session in an existing absolute `cwd`.
 - `session/prompt`: streams assistant text, reasoning when provided by the model, tool starts, running command output
   and final tool status. The result reports the turn's stop reason. Invalid or unsupported content is rejected.

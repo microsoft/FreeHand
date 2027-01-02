@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from fakes import FakeResponses, call, say
+from fakes import FakeResponses, call, say, signed_in_store
 from freehand import export, session
 from freehand.runtime.agent import Agent
 
@@ -120,6 +120,7 @@ def test_initialize_validation_and_stdout(peers, tmp_path):
     assert early["error"]["code"] == -32600
     hello = peer.initialize()
     assert hello["protocolVersion"] == 1
+    assert hello["authMethods"] == []
     assert hello["agentCapabilities"]["loadSession"]
     assert hello["agentCapabilities"]["mcpCapabilities"] == {"http": True, "sse": False}
     assert peer.response(peer.send("not/a/method"))["error"]["code"] == -32601
@@ -128,6 +129,66 @@ def test_initialize_validation_and_stdout(peers, tmp_path):
     sid = peer.new(tmp_path)
     assert (session.sessions_dir() / sid / "config.json").is_file()
     assert not json.loads((session.sessions_dir() / sid / "config.json").read_text())["project_instructions"]
+
+
+def test_terminal_auth_requires_client_support(peers):
+    peer = peers()
+    caps = {"terminal": True, "auth": {"terminal": False}}
+    hello = peer.request("initialize", {"protocolVersion": 1, "clientCapabilities": caps})
+    assert hello["authMethods"] == []
+
+
+def test_terminal_auth_and_cancelled_login(peers, tmp_path, monkeypatch):
+    from freehand import cli
+
+    peer = peers()
+    caps = {"auth": {"terminal": True}}
+    hello = peer.request("initialize", {"protocolVersion": 1, "clientCapabilities": caps})
+    method, = hello["authMethods"]
+    assert method["type"] == "terminal" and method["id"] and method["name"]
+    assert "command" not in method and method["args"] == []
+    assert method["env"] == {"FREEHAND_ACP_LOGIN": "1"}
+    assert peer.seen == [{"jsonrpc": "2.0", "id": 1, "result": hello}]
+    sid = peer.new(tmp_path)
+    error = peer.response(peer.prompt(sid, "before login"))["error"]
+    assert error["code"] == -32000 and "freehand login" in error["message"]
+
+    def cancel(args):
+        assert args.service == "chatgpt"
+        return 1
+
+    monkeypatch.setattr(cli, "cmd_login", cancel)
+    for key, value in method["env"].items():
+        monkeypatch.setenv(key, value)
+    assert cli.main(["acp", *method["args"]]) == 1
+    assert peer.response(peer.prompt(sid, "after cancellation"))["error"] == error
+
+
+def test_prompt_rechecks_credentials_after_login(tmp_path, isolated_home, monkeypatch):
+    from freehand import acp
+    from freehand.runtime import providers
+
+    srv = FakeResponses([[say("Signed in")]])
+    out = []
+    server = acp.Server(out.append)
+    try:
+        # Keep the normal credential check: custom endpoints otherwise allow anonymous requests.
+        monkeypatch.setattr(providers.Responses, "api_base", srv.url)
+        session.write_settings({"api_base": srv.url, "model": "offline", "session_titles": "off"})
+        server.dispatch("initialize", {"protocolVersion": 1, "clientCapabilities": {"auth": {"terminal": True}}}, 1)
+        sid = server.dispatch("session/new", {"cwd": str(tmp_path), "mcpServers": []}, 2)["sessionId"]
+        params = {"sessionId": sid, "prompt": [{"type": "text", "text": "hello"}]}
+        with pytest.raises(acp.RpcError) as exc:
+            server.dispatch("session/prompt", params, 3)
+        assert exc.value.code == -32000 and not srv.requests
+        signed_in_store(isolated_home)
+        server.dispatch("session/prompt", params, 4)
+        server.sessions[sid].finished.join(10)
+        assert out[-1]["result"] == {"stopReason": "end_turn"}
+        assert len(srv.requests) == 1
+    finally:
+        server.close()
+        srv.close()
 
 
 def test_prompt_bash_stream_and_reload(peers, tmp_path):
