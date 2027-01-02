@@ -7,9 +7,10 @@ import subprocess
 
 import pytest
 from prompt_toolkit.document import Document
+from prompt_toolkit.output import DummyOutput
 
 from fakes import FakeResponses, say
-from freehand import inputs, session
+from freehand import inputs, session, ui
 from repl_driver import Driver, wait_until
 
 # A backslash is part of a file's name on POSIX and always a separator on Windows; WSL is Linux.
@@ -142,6 +143,170 @@ def test_a_macos_screenshot_name_with_its_narrow_no_break_space_is_found(tmp_pat
     images, problems = inputs.find_images(text, tmp_path)
     assert [p.name[-9:] for p, _ in images] == ["37\u202fAM.png", "50\u202fAM.png"] and problems == []
     assert inputs.image_path(f"{tmp_path}/Screenshot\\ 2026-11-03\\ at\\ 11.27.37\u202fAM.png", tmp_path) is not None
+
+
+def clipboard_tools(monkeypatch, *tools, platform="linux"):
+    monkeypatch.setattr(inputs.sys, "platform", platform)
+    monkeypatch.delenv("WSL_DISTRO_NAME", raising=False)
+    monkeypatch.delenv("WSL_INTEROP", raising=False)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setattr(inputs.shutil, "which", lambda name: name if name in tools else None)
+
+
+@pytest.mark.parametrize("result, error", [
+    ("png", None), ("empty", None), ("invalid", "did not return a PNG"), ("exit", "failed"),
+    ("oversized", "too large"), ("blocked", "too large"), ("timeout", "did not answer"), ("no interop", "Exec format"),
+])
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_windows_clipboard_on_native_windows_and_wsl_without_linux_readers(monkeypatch, platform, result, error):
+    clipboard_tools(monkeypatch, "powershell.exe", platform=platform)
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+    monkeypatch.setattr(inputs.attachments, "INPUT_MAX", len(PNG))
+
+    def run(args, **kwargs):
+        shell = "powershell" if platform == "win32" else "powershell.exe"
+        assert args[:-1] == [shell, "-NoProfile", "-NonInteractive", "-STA", "-Command"]
+        script = args[-1]
+        assert "Clipboard]::GetImage()" in script and "GetText" not in script and "Get-Clipboard" not in script
+        assert "MemoryStream" in script and "exit 2" in script
+        assert script.index(f"$png.Length -gt {len(PNG)}") < script.index("OpenStandardOutput()")
+        if platform == "win32":
+            assert kwargs == {"stdin": subprocess.DEVNULL, "capture_output": True, "timeout": 15,
+                              "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+        else:
+            assert kwargs == {"stdin": subprocess.DEVNULL, "capture_output": True, "timeout": 5}
+        if result == "timeout":
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        if result == "no interop":
+            raise OSError("Exec format error")
+        data = {"invalid": b"not a PNG", "empty": b"", "oversized": PNG + b"!", "blocked": b""}.get(result, PNG)
+        return subprocess.CompletedProcess(args, {"exit": 1, "blocked": 2}.get(result, 0), data, b"")
+
+    monkeypatch.setattr(inputs.subprocess, "run", run)
+    if error:
+        with pytest.raises(inputs.ClipboardError, match=error):
+            inputs.clipboard_image()
+    else:
+        assert inputs.clipboard_image() == (PNG if result == "png" else None)
+
+
+def test_wsl_screenshot_on_ctrl_v_and_an_empty_paste(tmp_path, monkeypatch):
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput())
+    clipboard_tools(monkeypatch, "powershell.exe")
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args[0])
+        return subprocess.CompletedProcess(args, 0, PNG, b"")
+
+    monkeypatch.setattr(inputs.subprocess, "run", run)
+    assert app.on_paste("ordinary text") == "ordinary text" and not calls
+    assert app.paste_image() == "[Image #1] "
+    assert app.on_paste("") == "[Image #2] "
+    assert calls == ["powershell.exe", "powershell.exe"]
+    assert app.images == {1: ("clipboard", PNG), 2: ("clipboard", PNG)}
+
+
+@pytest.mark.parametrize("wsl, tools, reader", [
+    (False, ["powershell.exe"], None),  # Finding the executable alone does not make this WSL.
+    (False, ["xclip", "powershell.exe"], "xclip"),
+    (False, ["wl-paste", "xclip", "powershell.exe"], "wl-paste"),
+    (True, [], None),
+    (True, ["wl-paste", "xclip"], "xclip"),
+    (True, ["wl-paste", "xclip"], "wl-paste"),
+])
+def test_linux_clipboard_without_interop_distinguishes_empty_from_missing(monkeypatch, wsl, tools, reader):
+    clipboard_tools(monkeypatch, *tools)
+    if wsl:
+        monkeypatch.setenv("WSL_INTEROP", "/mock")
+
+    def run(args, **kwargs):
+        if wsl and args[0] != reader:
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        assert args[0] == reader
+        return subprocess.CompletedProcess(args, 0, "text/plain", "")
+
+    monkeypatch.setattr(inputs.subprocess, "run", run)
+    if reader:
+        assert inputs.clipboard_image() is None
+    else:
+        with pytest.raises(inputs.ClipboardError, match="xclip"):
+            inputs.clipboard_image()
+
+
+@pytest.mark.parametrize("reader", ["wl-paste", "xclip"])
+@pytest.mark.parametrize("result", ["png", "text", "empty", "invalid", "probe error", "exit", "timeout"])
+def test_wsl_prefers_a_working_linux_reader_and_otherwise_tries_windows(monkeypatch, reader, result):
+    clipboard_tools(monkeypatch, reader, "powershell.exe")
+    monkeypatch.setenv("WSL_INTEROP", "/mock")
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args[0])
+        if args[0] == "powershell.exe":
+            return subprocess.CompletedProcess(args, 0, PNG, b"")
+        assert args[0] == reader
+        if result == "timeout":
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        if "image/png" not in args:
+            assert "--list-types" in args or "TARGETS" in args
+            types = "text/plain" if result == "text" else "image/png"
+            return subprocess.CompletedProcess(args, 1 if result == "probe error" else 0, types, "")
+        data = {"empty": b"", "invalid": b"not a PNG"}.get(result, PNG)
+        return subprocess.CompletedProcess(args, 1 if result == "exit" else 0, data, b"")
+
+    monkeypatch.setattr(inputs.subprocess, "run", run)
+    assert inputs.clipboard_image() == PNG
+    assert calls[0] == reader
+    assert calls.count("powershell.exe") == (0 if result == "png" else 1)
+
+
+@pytest.mark.parametrize("source", ["wl-paste", "powershell.exe"])
+def test_wsl_an_oversized_image_is_neither_empty_nor_replaced_by_a_fallback(monkeypatch, source):
+    clipboard_tools(monkeypatch, "wl-paste", "powershell.exe")
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+    monkeypatch.setattr(inputs.attachments, "INPUT_MAX", len(PNG) - 1)
+
+    def run(args, **kwargs):
+        if "--list-types" in args:
+            types = "image/png" if source == "wl-paste" else "text/plain"
+            return subprocess.CompletedProcess(args, 0, types, "")
+        assert args[0] == source
+        return subprocess.CompletedProcess(args, 0, PNG, b"")
+
+    monkeypatch.setattr(inputs.subprocess, "run", run)
+    with pytest.raises(inputs.ClipboardError, match="too large"):
+        inputs.clipboard_image()
+
+
+@pytest.mark.parametrize("source", ["xclip", "powershell.exe", None])
+def test_wsl_tries_xclip_before_powershell_when_wayland_times_out(monkeypatch, source):
+    tools = ["wl-paste", "xclip"]
+    if source is not None:
+        tools.append("powershell.exe")
+    clipboard_tools(monkeypatch, *tools)
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args[0])
+        if args[0] == "wl-paste":
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        if args[0] == "xclip" and "TARGETS" in args:
+            return subprocess.CompletedProcess(args, 0, "image/png", "")
+        if args[0] == "xclip" and source != "xclip":
+            raise OSError("Display disconnected")
+        assert args[0] == source
+        return subprocess.CompletedProcess(args, 0, PNG, b"")
+
+    monkeypatch.setattr(inputs.subprocess, "run", run)
+    if source:
+        assert inputs.clipboard_image() == PNG
+    else:
+        with pytest.raises(inputs.ClipboardError, match="Display disconnected"):
+            inputs.clipboard_image()
+    assert calls == ["wl-paste", "xclip", "xclip"] + (["powershell.exe"] if source == "powershell.exe" else [])
 
 
 @pytest.mark.skipif(os.name != "nt", reason="a native Windows path")
