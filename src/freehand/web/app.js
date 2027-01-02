@@ -7814,8 +7814,8 @@ async function openSettings(tab = null, adding = null) {
             + "the interface.",
         });
         const editors = el("select");
-        for (const [value, name] of [["code", "VS Code"], ["cursor", "Cursor"], ["windsurf", "Windsurf"],
-          ["zed", "Zed"]]) {
+        for (const [value, name] of [["code", "VS Code"], ["code-insiders", "VS Code Insiders"],
+          ["cursor", "Cursor"], ["windsurf", "Windsurf"], ["zed", "Zed"]]) {
           const option = el("option", "", name);
           option.value = value;
           editors.append(option);

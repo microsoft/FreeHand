@@ -63,7 +63,8 @@
   }
   addEventListener("freehand-changes", drawChangeCount);
   // The editor chosen in Settings, by name and, for VS Code, by its own blue mark.
-  const EDITORS = { code: "VS Code", cursor: "Cursor", windsurf: "Windsurf", zed: "Zed" };
+  const EDITORS = { code: "VS Code", "code-insiders": "VS Code Insiders",
+                    cursor: "Cursor", windsurf: "Windsurf", zed: "Zed" };
   function editorLabel() {
     const name = EDITORS[recall("freehand.editor", "code")];
     return name ? tr("Open in $1", name) : tr("Open in editor");

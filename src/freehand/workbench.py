@@ -838,7 +838,7 @@ class Workbench:
             return {"ok": True}
         if action == "editor":
             editor = data.get("editor") or "code"
-            require(editor in ("code", "cursor", "windsurf", "zed"), "Choose a supported editor.")
+            require(editor in ("code", "code-insiders", "cursor", "windsurf", "zed"), "Choose a supported editor.")
             target = inside(cwd, data.get("path") or ".")
             line = int(data.get("line") or 1)
             args: list[str] | str = [editor, str(target)]

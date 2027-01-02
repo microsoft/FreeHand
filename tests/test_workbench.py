@@ -549,6 +549,11 @@ def test_windows_folder_and_editor_share_the_system_launcher(client, monkeypatch
     assert post(client, 'open-folder', sid)[0] == 200
     assert post(client, 'editor', sid, path=file.name, line=4)[0] == 200
     assert calls == [str(cwd), f'"C:\\Tools\\code.cmd" --goto "{file}:4"']
+    monkeypatch.setattr(workbench.shutil, 'which', lambda app: rf'C:\Tools\{app}.CMD')
+    assert post(client, 'editor', sid, editor='code-insiders', path=file.name, line=4)[0] == 200
+    assert calls[-1] == f'"C:\\Tools\\code-insiders.CMD" --goto "{file}:4"'
+    assert post(client, 'editor', sid, editor='code-insiders', path='.')[0] == 200
+    assert calls[-1] == f'"C:\\Tools\\code-insiders.CMD" "{cwd}"'
     (cwd / '100%.py').touch()
     assert post(client, 'editor', sid, path='100%.py')[0] == 415
 
