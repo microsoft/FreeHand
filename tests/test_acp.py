@@ -515,6 +515,19 @@ def test_a_prompt_another_process_took_first_is_reported_as_not_sent(tmp_path):
         srv.close()
 
 
+@pytest.mark.parametrize("missing", [False, True])
+def test_writer_signals_stop_when_stdout_is_already_closed(monkeypatch, missing):
+    from freehand import acp
+    closed = open(os.devnull, "w")
+    closed.close()
+    # Python sets sys.stdout to None when the process starts without file descriptor 1.
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "stdout", None if missing else closed)
+        wire = acp.Stdio()
+        wire.thread.join(2)
+    assert wire.stopped.is_set()
+
+
 def test_a_sender_waiting_for_room_is_released_when_the_client_stops_reading(monkeypatch):
     from freehand import acp
     read_end, write_end = os.pipe()                    # a client that never reads: the pipe fills, then nothing moves
