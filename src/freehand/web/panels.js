@@ -534,9 +534,20 @@
     const starting = new Map();
     const live = (version, sid) => version === revision && sid === view.session && !dock.hidden;
     const screen = new T.Screen(24, 80, (reply) => send(reply));
-    const send = (text) => current && owner === view.session
-      && post("terminal", { action: "input", session: owner, id: current.id, text })
-      .catch((err) => { status.textContent = err.message; });
+    const inputs = new Map();
+    function send(text) {
+      if (!current || owner !== view.session) return;
+      const id = current.id, session = owner;
+      // Capture the destination now. If a write fails, don't submit a queued Enter on a partial line.
+      const previous = inputs.get(id) || Promise.resolve();
+      const next = previous.then(() => post("terminal", { action: "input", session, id, text }));
+      inputs.set(id, next);
+      const clear = () => { if (inputs.get(id) === next) inputs.delete(id); };
+      next.then(clear, (err) => {
+        clear();
+        if (current?.id === id && owner === session) status.textContent = err.message;
+      });
+    }
     const name = (t, i) => t.name || `${tr("Terminal")} ${i + 1}`;
     function drawTermTabs() {
       termTabs.replaceChildren(...list.map((t, i) => {
