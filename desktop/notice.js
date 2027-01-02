@@ -12,7 +12,7 @@ const GAP = 6;                                        // from the work area's co
 // and go, or moved to a screen of another scale, can show a stale frame for a while (a card cut off at the bottom and
 // the side). Where no card is, the pointer passes through to what is under it.
 function createNotices({ BrowserWindow, screen, platform = process.platform, onOpen = () => {} }) {
-  let win = null, ready = null;
+  let win = null, ready = null, shaped = false;
 
   function place() {                                  // only while hidden: on the screen the person is using
     if (!win || win.isDestroyed()) return;
@@ -41,7 +41,7 @@ function createNotices({ BrowserWindow, screen, platform = process.platform, onO
       win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     }
     if (win.setIgnoreMouseEvents) win.setIgnoreMouseEvents(true, { forward: true });
-    win.on("closed", () => { win = null; ready = null; });
+    win.on("closed", () => { win = null; ready = null; shaped = false; });
     ready = new Promise((resolve) => win.webContents.once("did-finish-load", resolve));
     win.loadFile(path.join(__dirname, "notice.html"));
     return ready;
@@ -55,15 +55,25 @@ function createNotices({ BrowserWindow, screen, platform = process.platform, onO
     },
     // from the notice page: whether it has cards (it says none only once it has painted itself empty), whether the
     // pointer is over one, and which one was clicked
-    resized(sender, value) {
+    resized(sender, value, cards) {
       if (!win || win.isDestroyed() || sender !== win.webContents) return;
       if (!Number(value)) { win.hide(); return; }
+      // On Windows a transparent click-through window can miss the first click before hover IPC arrives.
+      // Make only the cards part of the window, so the space between them still belongs to the app below.
+      if (platform === "win32" && win.setShape && Array.isArray(cards) && cards.length && cards.length <= 3
+          && cards.every(r => r && [r.x, r.y, r.width, r.height].every(Number.isInteger)
+            && r.x >= 0 && r.y >= 0 && r.width > 0 && r.height > 0
+            && r.x + r.width <= WIDTH && r.y + r.height <= HEIGHT)) {
+        win.setShape(cards);
+        if (!shaped) win.setIgnoreMouseEvents(false);
+        shaped = true;
+      }
       if (win.isVisible()) return;
       place();
       win.showInactive();
     },
     pointer(sender, over) {
-      if (!win || win.isDestroyed() || sender !== win.webContents || !win.setIgnoreMouseEvents) return;
+      if (shaped || !win || win.isDestroyed() || sender !== win.webContents || !win.setIgnoreMouseEvents) return;
       win.setIgnoreMouseEvents(!over, { forward: true });
     },
     clicked(sender, id) {

@@ -1498,6 +1498,7 @@ dialog.picture[open]::backdrop { background-color: rgba(10, 10, 14, .78); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.96); } }
 .toast.out { opacity: 0; transform: translateY(4px) scale(.98); }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; }
+.toast:has(.toast-mark) { cursor: pointer; }
 .toast.update-countdown { flex-wrap: wrap; justify-content: center; column-gap: 18px; }
 .toast button { flex: none; color: #9ec1ff; font-weight: 600; padding: 4px 9px; margin: -4px -9px -4px 2px;
   border-radius: var(--radius-m); background: transparent; transition: background var(--quick), color var(--quick); }

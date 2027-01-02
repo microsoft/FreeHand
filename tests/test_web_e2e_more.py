@@ -1065,3 +1065,28 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
         assert not page.exceptions, f"JS exceptions: {page.exceptions}"
     finally:
         stop(httpd, srv)
+
+
+def test_completion_click_opens_the_right_chat_and_waits_for_a_dialog(tmp_path, isolated_home, page):
+    srv = FakeResponses([])
+    httpd, hub = serve(tmp_path, srv.url, page, before=DESKTOP_NOTIFY)
+    try:
+        one, two = (hub.create(tmp_path).dir.name for _ in range(2))
+        page.eval(f"openSession({one!r})")
+        page.wait_for(f"view.session === {one!r}")
+        page.eval("document.hasFocus = () => true; view.notify = 'system'; input.value = 'draft'")
+        page.eval(f"ended({two!r}, 'Other chat', 'The model is done.')")
+        page.eval("document.querySelector('.toast .toast-message').click()")
+        page.wait_for(f"view.session === {two!r}")
+        page.eval("void confirmDialog('Question', 'Keep working?', 'OK')")
+        page.wait_for('dialog.open')
+        page.eval(f"__command('session', {two!r}); __command('session', {one!r})")
+        assert page.eval(f"dialog.open && view.session === {two!r}")
+        page.eval('dialog.close()')
+        page.wait_for(f"view.session === {one!r} && input.value === 'draft'")
+        page.eval("view.stuck = false; view.unseenContent = true")
+        page.eval(f"__command('session', {one!r})")
+        assert page.eval('view.stuck && !view.unseenContent')
+        assert not page.exceptions
+    finally:
+        stop(httpd, srv)

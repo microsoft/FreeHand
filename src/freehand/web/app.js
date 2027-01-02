@@ -318,7 +318,9 @@ function toast(text, action = null, mark = null, persistent = false) {
   if (action) {
     const button = el("button", "", action[0]);
     button.type = "button";
-    button.addEventListener("click", () => { pause(); node.remove(); action[1](); });
+    // Only completion notices are safe to activate by clicking anywhere. Keep Undo etc. button-only.
+    const target = mark === "done" ? node : button;
+    target.addEventListener("click", () => { pause(); node.remove(); action[1](); });
     node.append(button);
   }
   if (!toastObserver) {
@@ -2468,6 +2470,28 @@ function replyNotificationsEnabled(mode) {
   return mode === "system" || (mode === null && Boolean(desktop?.notify));
 }
 
+// A notification is a navigation request, not permission to dismiss an unanswered dialog.
+let pendingReplySession = null;
+function openReplySession(id) {
+  if (!id) return;
+  if (dialog.open) {
+    pendingReplySession = id;
+    return;
+  }
+  pendingReplySession = null;
+  $("app").classList.remove("nav");
+  drawSideButtons();
+  if (id !== view.session || historyRequest) {
+    if (historyRequest?.id !== id) guard(openSession)(id);
+  } else {
+    if (view.drawer && getComputedStyle($("drawer")).position === "fixed") closeDrawer();
+    toBottom();
+  }
+}
+dialog.addEventListener("close", () => {
+  if (pendingReplySession) openReplySession(pendingReplySession);
+});
+
 // A turn ended in session *id*: while the person is elsewhere the Dock (or taskbar) says so, and with notifications
 // on, the system does; a click on it brings the window up on that session.
 function ended(id, title, body) {
@@ -2476,7 +2500,7 @@ function ended(id, title, body) {
   if (!replyNotificationsEnabled(view.notify)) return;
   if (!away) {                                        // in sight: only one the person is not looking at is said
     if (id !== view.session) {
-      toast(`“${title || "a session"}” is done`, ["Open", () => guard(openSession)(id)], "done");
+      toast(`“${title || "a session"}” is done`, ["Open", () => openReplySession(id)], "done");
     }
     return;
   }
@@ -2492,7 +2516,7 @@ function ended(id, title, body) {
       window.focus();
       if (desktop && desktop.focus) desktop.focus();
       note.close();
-      if (id && id !== view.session) guard(openSession)(id);
+      openReplySession(id);
     };
   } catch { /* a browser that only shows them from a service worker */ }
 }
@@ -8839,6 +8863,7 @@ if (desktop && desktop.onCommand) {                   // the application menu's 
   window.addEventListener("focus", announceUpdate);
   dialog.addEventListener("close", announceUpdate);
   desktop.onCommand((name, value) => {
+    if (name === "session") return openReplySession(value);
     if (name === "cancel-update") return cancelUpdateNotice?.();
     if (name === "update-status" || name === "update-ready" || name === "update-available") {
       if (name === "update-status") pendingUpdate = null;
@@ -8865,7 +8890,6 @@ if (desktop && desktop.onCommand) {                   // the application menu's 
     else if (name === "folder" && value) addProject(value);
     else if (name === "sidebar") toggleSide();
     else if (name === "workbench") window.freehandWorkbench?.open(value);
-    else if (name === "session" && value && value !== view.session) guard(openSession)(value);   // its notification
   });
 }
 

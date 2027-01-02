@@ -495,7 +495,7 @@ ipcMain.on("notify", (event, title, body, id, look) => {
                       id: String(id || ""), ok: Boolean(look.ok), dark: Boolean(look.dark),
                       lang: String(look.lang || "en").slice(0, 16) });
 });
-ipcMain.on("notice-resize", (event, height) => notices.resized(event.sender, height));
+ipcMain.on("notice-resize", (event, height, cards) => notices.resized(event.sender, height, cards));
 ipcMain.on("notice-open", (event, id) => notices.clicked(event.sender, id));
 ipcMain.on("notice-pointer", (event, over) => notices.pointer(event.sender, over));
 ipcMain.on("attention", (event) => {                 // a turn ended while the person was looking elsewhere

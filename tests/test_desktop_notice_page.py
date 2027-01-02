@@ -10,7 +10,8 @@ NOTICE = (Path(__file__).parent.parent / "desktop" / "notice.html").resolve()
 BRIDGE = """window.__calls = [];
 window.freehandNotice = {
   onNotice: (fn) => { window.__notice = fn; }, onClear: (fn) => { window.__clear = fn; },
-  resize: (h) => __calls.push(["resize", h]), pointer: (over) => __calls.push(["pointer", over]),
+  resize: (h, cards) => { window.__cards = cards; __calls.push(["resize", h]); },
+  pointer: (over) => __calls.push(["pointer", over]),
   open: (id) => __calls.push(["open", id]) };"""
 LONG = "把这些论文都下载下来，然后翻译成中文，保持它们原有的 PDF 排版，再把图表里的文字也一起翻译好"
 
@@ -92,3 +93,18 @@ def test_notice_distinguishes_chinese_variants_and_localizes_controls(notice):
             done, now, close]
         show(notice, lang=lang, ok=False, body='Stopped')
         assert notice.eval("document.querySelector('.slot:not(.gone) .body').textContent") == stopped
+
+
+def test_first_click_on_second_card_uses_its_own_conversation(notice):
+    show(notice, id="first")
+    show(notice, id="second")
+    rects = notice.eval("window.__cards")
+    assert len(rects) == 2
+    assert rects[0]['y'] + rects[0]['height'] < rects[1]['y']
+    r = rects[1]
+    for kind in ("mousePressed", "mouseReleased"):
+        notice.call("Input.dispatchMouseEvent", {"type": kind, "x": r['x'] + r['width'] / 2,
+                    "y": r['y'] + r['height'] / 2, "button": "left", "clickCount": 1})
+    assert notice.eval("__calls.filter(c => c[0] === 'open')") == [["open", "first"]]
+    notice.eval("document.querySelector('.close').click()")
+    assert notice.eval("__calls.filter(c => c[0] === 'open')") == [["open", "first"]]

@@ -102,7 +102,14 @@ const CROSS = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke
 // Tells the app whether any card is left. "None" waits two frames, so the window hides with nothing painted in it
 // and never comes back showing a card that was leaving.
 function report() {
-  if (stack.children.length) { bridge.resize(1); return; }
+  if (stack.children.length) {
+    // Layout bounds, not the animated card's transform. A click need not be preceded by a mouse move.
+    const cards = [...stack.querySelectorAll(".slot:not(.gone)")].map(slot => ({
+      x: slot.offsetLeft, y: slot.offsetTop, width: slot.offsetWidth, height: slot.offsetHeight,
+    }));
+    if (cards.length) bridge.resize(1, cards);
+    return;
+  }
   requestAnimationFrame(() => requestAnimationFrame(() => { if (!stack.children.length) bridge.resize(0); }));
 }
 
@@ -178,7 +185,11 @@ function show(note) {
   close.innerHTML = CROSS;
   close.addEventListener("click", (event) => { event.stopPropagation(); remove(slot); });
   card.append(art, text, close);
-  card.addEventListener("click", () => { bridge.open(note.id || ""); remove(slot); });
+  card.addEventListener("click", () => {
+    if (slot.classList.contains("gone")) return;
+    bridge.open(note.id || "");
+    remove(slot);
+  });
   inner.append(card);
   slot.append(inner);
   stack.prepend(slot);                                // the newest on top, where the eye lands

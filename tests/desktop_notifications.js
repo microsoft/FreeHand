@@ -59,6 +59,7 @@ class FakeWindow extends EventEmitter {
   hide() { this.visible = false; }
   setBounds(bounds) { this.bounds = bounds; }
   setIgnoreMouseEvents(ignore, options) { this.ignoring = [ignore, { ...options }]; }
+  setShape(cards) { this.shape = cards; }
   setAlwaysOnTop() {}
   setVisibleOnAllWorkspaces(visible, options) { this.allWorkspaces = [visible, { ...options }]; }
 }
@@ -221,7 +222,19 @@ checkAttention(0);
   assert.equal(notices.length, 1, "later notices share the window");
   assert.equal(card.bounds.x, 1440 - 384 - 6,
     "a window that shows stays where it is: moving it can leave a stale frame");
+  if (platform === "win32") {
+    const rects = [{ x: 20, y: 8, width: 354, height: 68 }, { x: 20, y: 84, width: 354, height: 68 }];
+    listeners.get("notice-resize")({ sender: window.webContents }, 1, rects);
+    assert.equal(card.shape, undefined, "ignore unrelated senders");
+    listeners.get("notice-resize")({ sender: card.webContents }, 1, rects);
+    listeners.get("notice-pointer")({ sender: card.webContents }, false);
+    assert.deepEqual(card.shape, rects);
+    assert.equal(card.ignoring[0], false, "the first click works without a preceding hover");
+    window.minimized = true;
+    window.hide();
+  }
   listeners.get("notice-open")({ sender: card.webContents }, "s1");
+  assert.ok(window.visible && !window.minimized);
   assert.equal(window.isFocused(), true, "clicking the notice brings the app forward");
   assert.deepEqual(sent.filter(([to]) => to === window).at(-1).slice(1), ["command", "session", "s1"],
     "and opens the session it is about");
