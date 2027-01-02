@@ -33,12 +33,19 @@ def _journal_lines(d: Path) -> Iterator[bytes]:
         yield from stream
 
 
+def _journal_record(raw: bytes) -> dict[str, Any] | None:
+    try:
+        record = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) else None
+
+
 def journal(d: Path) -> Iterator[dict[str, Any]]:
     for raw in _journal_lines(d):
-        try:
-            yield json.loads(raw.decode("utf-8"))
-        except ValueError:
-            continue
+        record = _journal_record(raw)
+        if record is not None:
+            yield record
 
 
 def _args(raw: str, known: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -113,9 +120,8 @@ def asked_count(d: Path) -> int:
     for raw in _journal_lines(d):
         if journal_kind(raw) not in (None, b"user", b"rewind"):
             continue
-        try:
-            ev = json.loads(raw.decode("utf-8"))
-        except ValueError:
+        ev = _journal_record(raw)
+        if ev is None:
             continue
         kind = ev.get("kind")
         if kind == "user":
