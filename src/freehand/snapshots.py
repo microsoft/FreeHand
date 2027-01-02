@@ -908,10 +908,15 @@ class Snapshots(_Store):
             del self._worker.remaining
 
     def diff(self, commit: str, to: str | None = None, max_chars: int = 400_000, path: str = "",
-             paths: list[str] | None = None) -> dict[str, Any]:
+             paths: list[str] | None = None, *, only_file: str = "") -> dict[str, Any]:
         """What changed between *commit* and *to* (the files now when None): each file with its status and line
-        counts, and the unified diff (cut at *max_chars*). *path* narrows it to a file or a folder."""
-        spec = ["--", path] if path else ["--", *(f":(literal){p}" for p in paths)] if paths else []
+        counts, and the unified diff (cut at *max_chars*; zero skips it). *path* accepts a file or folder;
+        *only_file* is one exact name from a previous listing."""
+        if only_file:
+            # Even a literal path includes children if a file became a directory (or vice versa).
+            spec = ["--", f":(literal){only_file}", f":(exclude,literal){only_file}/"]
+        else:
+            spec = ["--", path] if path else ["--", *(f":(literal){p}" for p in paths)] if paths else []
         with self._locked():
             if not to:
                 to = self._capture_end(commit)

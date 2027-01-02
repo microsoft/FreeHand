@@ -106,6 +106,7 @@ sharing.
 | `/allow-dir` | allow file access to a folder for this project, or just this conversation without a project |
 | `/revoke-dir` | revoke file access without removing the folder from `@` completion (optional path argument) |
 | `/diff` | what the files changed since your last message (`/diff all`: the whole session; `/diff PATH` for one) |
+| `/diff --pick [all]` | type to filter changed files, Enter to view one, Esc to cancel; `all` uses the whole session |
 | `/undo` | restore the files to before one of your messages, one turn at a time |
 | `/suggestions` | turn [suggestions for your next message](config.md#optional-next-message-suggestions) on or off |
 | `/btw` QUESTION | ask a separate question without steering or interrupting the current turn |
