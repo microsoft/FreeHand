@@ -25,8 +25,19 @@ MAX_BYTES = 16 * 1024 * 1024
 
 
 class RpcError(Exception):
-    def __init__(self, code: int, message: str):
-        self.code, self.message = code, message
+    def __init__(self, code: int, message: str, data: Any = None):
+        self.code, self.message, self.data = code, message, data
+
+
+def unknown(sid: str) -> RpcError:
+    """ACP v1's answer for a well-formed session ID that names no session (Resource not found)."""
+    return RpcError(-32002, "Session not found.", {"sessionId": sid})
+
+
+def ended(event: dict[str, Any]) -> str:
+    """A finished tool call's output, with how a failed command ended ("exit 3 · 0.0s"), as the model is told."""
+    output, status = event.get("output", ""), event.get("status", "")
+    return output + ("\n" if output else "") + f"[{status}]" if status and not event.get("ok") else output
 
 
 def string(obj: dict[str, Any], key: str) -> str:
@@ -136,7 +147,7 @@ class Conversation:
                 self.output = (self.output + event.get("delta", ""))[:control.OUTPUT_MAX]
                 self.tool_update(self.output, "in_progress")
             elif kind == "tool_end":
-                self.tool_update(event.get("output", ""), "completed" if event.get("ok") else "failed")
+                self.tool_update(ended(event), "completed" if event.get("ok") else "failed")
                 self.tool = None
             elif kind == "turn_end":
                 self.status = event["status"]
@@ -213,7 +224,7 @@ class Conversation:
                                                                             "data": base64.b64encode(data).decode()})
             elif kind == "tool":
                 self.start_tool(event)
-                self.tool_update(event.get("output", ""), "completed" if event.get("ok") else "failed")
+                self.tool_update(ended(event), "completed" if event.get("ok") else "failed")
                 self.tool = None
 
     def close(self) -> None:
@@ -272,7 +283,8 @@ class Server:
                 return
             reply = {"result": result}
         except RpcError as exc:
-            reply = {"error": {"code": exc.code, "message": exc.message}}
+            reply = {"error": {"code": exc.code, "message": exc.message,
+                               **({"data": exc.data} if exc.data is not None else {})}}
         except ValueError:
             reply = {"error": {"code": -32602, "message": "Invalid session or MCP configuration."}}
         except control.ControlError:
@@ -305,7 +317,7 @@ class Server:
         sid = string(params, "sessionId")
         conv = self.sessions.get(sid)
         if conv is None:
-            raise RpcError(-32602, "Unknown sessionId; create or load the session first.")
+            raise unknown(sid)
         if method == "session/cancel":
             conv.cancel()
         else:
@@ -326,7 +338,7 @@ class Server:
                 raise RpcError(-32602, "Invalid sessionId.")
             directory = session.sessions_dir() / sid
             if directory.is_symlink() or not (directory / "config.json").is_file():
-                raise RpcError(-32602, "Session not found.")
+                raise unknown(sid)
             config = json.loads(osutil.read_text((directory / "config.json")))
             if Path(config["workdir"]).resolve() != cwd:
                 raise RpcError(-32602, "cwd does not match the saved session directory.")
