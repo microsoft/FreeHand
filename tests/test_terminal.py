@@ -348,12 +348,23 @@ def test_the_activity_line_names_the_running_command_and_times_it(tmp_path, monk
 
 
 # ---- the input area ---------------------------------------------------------------------------------------------- #
-def input_area(columns, footer, busy=False, commands=None):
+def input_area(columns, footer, busy=False, commands=None, inp=None):
     host = SimpleNamespace(busy=busy, palette=DARK, footer_parts=lambda: footer, activity=lambda: [],
                            interrupt=lambda: None, on_paste=lambda d: d, paste_image=lambda: None,
                            expand_last=lambda: None)
     return tui.InputArea(host, commands=commands or {}, files=None, history=InMemoryHistory(),
-                         style=style.pt_style(DARK), input=create_pipe_input().__enter__(), output=Sized(columns))
+                         style=style.pt_style(DARK), input=inp or create_pipe_input().__enter__(), output=Sized(columns))
+
+
+@pytest.mark.parametrize("keys, expected", [
+    ("\x1b[D" * 3, "one!\n\nx"),
+    ("\x1b[A" * 2 + "\x05" + "\x1b[C" * 2, "one\n\n!x"),
+])
+def test_horizontal_arrows_cross_newlines(keys, expected):
+    with create_pipe_input() as inp:
+        area = input_area(80, ("m", None, ""), inp=inp)
+        inp.send_text("one\n\nx" + keys + "!\r")
+        assert area.read() == expected
 
 
 def test_the_footer_gives_up_the_least_important_first_as_the_terminal_narrows():
