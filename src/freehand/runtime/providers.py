@@ -270,6 +270,15 @@ def stall_timeout(agent: Any) -> float:
 image_mime = imagefiles.image_mime
 
 
+def session_headers(api_base: Any, session_id: str) -> dict[str, str]:
+    """Headers that tie a call to its session at services that route by them. OpenCode Go refuses a call without
+    x-opencode-session (HTTP 400 MissingSessionID, 2026-12-06); OpenCode keeps a session's prompt cache by it."""
+    host = (urllib.parse.urlparse(str(api_base or "")).hostname or "").lower()
+    if host == "opencode.ai" or host.endswith(".opencode.ai"):
+        return {"x-opencode-session": str(uuid.UUID(session_id))}
+    return {}
+
+
 def _data_url(url: str) -> tuple[str, str] | None:
     """(media type, base64 data) from a data: URL."""
     if not url.startswith("data:") or ";base64," not in url:
@@ -458,6 +467,7 @@ class Responses:
             # Session affinity. Without this header the ChatGPT sign-in route sent each call to a different cache:
             # 0 of 4 calls hit it on a 8K-token prefix; with it, 98% of the prefix was cached (2026-10-11).
             headers["session_id"] = str(uuid.UUID(agent.meta["session_id"]))
+        headers.update(session_headers(cfg["api_base"], agent.meta["session_id"]))
         url = str(cfg["api_base"]).rstrip("/") + "/responses"
         agent.sending(body, "input")
         if self.steerable(agent):
@@ -1273,6 +1283,7 @@ class Chat:
             headers["Authorization"] = f"Bearer {token}"
         if "openrouter.ai" in (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower():
             headers["x-session-id"] = str(uuid.UUID(agent.meta["session_id"]))
+        headers.update(session_headers(agent.cfg["api_base"], agent.meta["session_id"]))
         url = str(agent.cfg["api_base"]).rstrip("/") + "/chat/completions"
         body = self.body(agent)
         agent.sending(body, "messages")
@@ -1447,7 +1458,7 @@ VERTEX = re.compile(r"(?P<root>https?://[^/]+/v1)/projects/(?P<project>[^/]+)/lo
 
 
 def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout: float = 300,
-                     google: bool = False) -> Any:
+                     google: bool = False, headers: dict[str, str] | None = None) -> Any:
     """An SDK client. Loopback addresses (a local gateway, a test double) never go through a proxy: the SDK mounts the
     system proxy for every host, and unlike urllib it ignores the macOS proxy exception list, so 127.0.0.1 would be
     sent to the proxy. A mount of None is httpx's own "no proxy" rule (the same one NO_PROXY produces).
@@ -1457,6 +1468,8 @@ def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout:
     the model in the path and the API version in the body."""
     import anthropic
     kwargs: dict[str, Any] = {"base_url": base_url, "max_retries": max_retries, "timeout": timeout}
+    if headers:
+        kwargs["default_headers"] = headers
     vertex = VERTEX.fullmatch(base_url) if google else None
     if google and not vertex:
         raise ValueError(f"{base_url} is not a Vertex AI address like "
@@ -1777,8 +1790,10 @@ class Anthropic:
             env = key_env(agent.cfg, self)
             need = f"set {env}" if env else 'name the variable that holds the key for this address ("api_key_env")'
             raise HTTPStatusError(401, json.dumps({"error": {"type": "authentication_error", "message": need}}))
-        client = anthropic_client(token, str(agent.cfg.get("api_base") or self.api_base),
-                                  timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google")
+        base = str(agent.cfg.get("api_base") or self.api_base)
+        client = anthropic_client(token, base, timeout=response_timeout(agent),
+                                  google=agent.cfg.get("auth") == "google",
+                                  headers=session_headers(base, agent.meta["session_id"]))
         params = self.params(agent)
         points = self.cache_points(agent.request_ends, params["messages"])
         agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)
@@ -1878,7 +1893,8 @@ class Anthropic:
         # The zero-output Messages API is non-streaming. Never fall back to generating a reply.
         url = str(agent.cfg.get("api_base") or self.api_base)
         google = agent.cfg.get("auth") == "google"
-        with anthropic_client(token, url, timeout=min(response_timeout(agent), 30), google=google) as client:
+        with anthropic_client(token, url, timeout=min(response_timeout(agent), 30), google=google,
+                              headers=session_headers(url, agent.meta["session_id"])) as client:
             _hook_httpx_sockets(client, tracker)
             msg = client.beta.messages.create(**{**wire, "max_tokens": 0})
             return self.usage(msg.to_dict())

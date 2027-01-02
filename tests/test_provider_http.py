@@ -5,15 +5,60 @@ import os
 import subprocess
 import sys
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-from fake_providers import FakeChat, _Server
+from fake_providers import FakeAnthropic, FakeChat, _Server, text
 from fakes import FakeResponses, make_session, meta, say, send_json
 from freehand import __version__, cli
 from freehand.runtime import agent as runtime, auth, providers
+
+
+def test_opencode_session_headers_only_for_opencode_hosts():
+    session_id = "0b6e0c56-6a1d-4c1e-9a1a-6f6c2f2c3d4e"
+    assert providers.session_headers("https://opencode.ai/inference/go/openai/v1", session_id) == {
+        "x-opencode-session": session_id}
+    assert providers.session_headers("https://api.opencode.ai/inference/go/openai/v1", session_id) == {
+        "x-opencode-session": session_id}
+    assert providers.session_headers("https://opencode.ai.example.com/inference/go/openai/v1", session_id) == {}
+    assert providers.session_headers("https://openrouter.ai/api/v1", session_id) == {}
+    assert providers.session_headers(None, session_id) == {}
+
+
+@pytest.mark.parametrize("provider", ["openai-chat", "openai-responses", "anthropic"])
+def test_providers_send_the_opencode_session_header(tmp_path, monkeypatch, provider):
+    # The real host is opencode.ai; a local fake service stands in for it, so the spy keeps the host rule out of the
+    # way and only checks that every provider path passes its api_base and session ID to session_headers.
+    seen = []
+    real = providers.session_headers
+
+    def spy(api_base, session_id):
+        seen.append((api_base, session_id))
+        return real("https://opencode.ai/inference/go/openai/v1", session_id)
+
+    monkeypatch.setattr(providers, "session_headers", spy)
+    monkeypatch.setenv("OPENCODE_API_KEY", "oc-test")
+    cfg = {"model": "fake", "api_key_env": "OPENCODE_API_KEY"}
+    if provider == "openai-chat":
+        srv = FakeChat([{"content": "ok"}])
+    elif provider == "openai-responses":
+        srv = FakeResponses([[say("ok")]])
+    else:
+        srv = FakeAnthropic([[text("ok")]])
+        cfg = {"model": "claude-opus-5-5", "api_key_env": "FH_ANTHROPIC_KEY"}
+        monkeypatch.setenv("FH_ANTHROPIC_KEY", "sk-ant-test")
+    try:
+        h = make_session(tmp_path, srv.url + "/v1", provider=provider, stream=False, **cfg)
+        assert runtime.Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert meta(h)["finish_summary"] == "ok"
+    headers = {k.lower(): v for k, v in srv.headers[0].items()}
+    assert headers["x-opencode-session"] == str(uuid.UUID(meta(h)["session_id"]))
+    assert seen and seen[0] == (srv.url + "/v1", meta(h)["session_id"])
 
 
 @pytest.mark.parametrize("provider", ["openai-chat", "openai-responses"])

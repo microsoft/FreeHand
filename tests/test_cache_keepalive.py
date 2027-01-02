@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import threading
 import time
+import uuid
 
 import pytest
 
 from fake_providers import FakeAnthropic, text, tool_use
 from fakes import FakeResponses, call, load_runtime, make_session, meta, say, transcript
+from freehand.runtime import providers
 
 PRICES = {"input": 1e-5, "cached_input": 1e-6, "cache_write": 1.25e-5, "output": 5e-5}
 
@@ -238,3 +240,14 @@ def test_user_can_disable_keepalives_for_new_sessions(tmp_path, monkeypatch):
     (tmp_path / "config.json").write_text(json.dumps(settings))
     config = session.new_config(tmp_path, interactive=True)
     assert config["cache_keepalive_s"] == 0 and config["cache_keepalive_max"] == 3
+
+
+def test_cache_keepalives_carry_the_opencode_session_header(tmp_path, monkeypatch):
+    monkeypatch.setattr(providers, "session_headers",
+                        lambda api_base, session_id: {"x-opencode-session": str(uuid.UUID(session_id))})
+    srv, h = run(tmp_path, monkeypatch, [[tool_use("bash", 1, command="sleep 1.4; echo ready")], [text("done")]])
+    expected = str(uuid.UUID(meta(h)["session_id"]))
+    assert srv.keepalives and len(srv.keepalive_headers) == len(srv.keepalives)
+    assert all(headers.get("x-opencode-session") == expected for headers in srv.keepalive_headers)
+    # The model calls that keep the cache warm are ordinary Anthropic calls and carry it as well.
+    assert all(headers.get("x-opencode-session") == expected for headers in srv.headers)

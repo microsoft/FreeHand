@@ -68,6 +68,7 @@ class FakeAnthropic(_Server):
         self.usage = usage or {"input_tokens": 100, "cache_creation_input_tokens": 50, "cache_read_input_tokens": 850}
         # Prompt-cache keep-alives (max_tokens 0) are answered beside the script and collected here.
         self.keepalives: list[dict] = []
+        self.keepalive_headers: list[dict] = []
         self.keepalive_usage = {"input_tokens": 5, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 995}
         self.refuse_empty = False             # answer max_tokens 0 with HTTP 400, as the API does for some settings
         self.keepalive_error = None           # (status, payload) for every keep-alive
@@ -75,7 +76,7 @@ class FakeAnthropic(_Server):
         def respond(handler, k, body):
             if body.get("max_tokens") == 0:
                 self.requests.pop()
-                self.headers.pop()
+                self.keepalive_headers.append(self.headers.pop())
                 self.paths.pop()
                 self.keepalives.append(body)
                 self.answer_keepalive(handler, body)
