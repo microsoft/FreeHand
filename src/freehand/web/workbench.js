@@ -2768,13 +2768,15 @@
           || file.name.replace(/\.md$/i, "").replace(/^SKILL$/i, "");
         upload.value = "";
       }));
-      const rows = data.items.map((skill) => card(skill.name, about(skill.text) || short(skill.path),
-        button(tr("Edit"), () => edit(skill)),
-        button(tr("Remove…"), async () => {
-          if (await danger("Remove skill?", skill.name, "Remove")) {
-            await post("skill", { name: skill.name, remove: true, confirm: true }); await open("skills");
-          }
-        }, "danger")));
+      const rows = data.items.map((skill) => card(skill.display_name || skill.name,
+        about(skill.text) || short(skill.path),
+        ...(skill.linked ? [el("span", "pill", tr("Linked"))]
+          : [button(tr("Edit"), () => edit(skill)),
+            button(tr("Remove…"), async () => {
+              if (await danger("Remove skill?", skill.name, "Remove")) {
+                await post("skill", { name: skill.name, remove: true, confirm: true }); await open("skills");
+              }
+            }, "danger")])));
       const nameRow = card(tr("Name"), tr("Letters, digits and dashes"), name);
       sheet.append(el("h3", "", tr("Write a skill")), nameRow, content.wrap,
         actions(tr("Review a skill before you save it: conversations follow it."),

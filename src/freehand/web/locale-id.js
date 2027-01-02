@@ -1947,4 +1947,5 @@ export default {
   "Shape": "Bentuk",
   "This document could not be previewed. Download it or open it with an app instead.":
     "Dokumen ini tidak dapat dipratinjau. Unduh atau buka dengan aplikasi.",
+  "Linked": "Ditautkan",
 };

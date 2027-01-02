@@ -1751,4 +1751,5 @@ export default {
   "Shape": "図形",
   "This document could not be previewed. Download it or open it with an app instead.":
     "このドキュメントはプレビューできませんでした。ダウンロードするか、アプリで開いてください。",
+  "Linked": "リンク済み",
 };

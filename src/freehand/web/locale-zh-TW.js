@@ -1696,4 +1696,5 @@ export default {
   "Embedded object": "內嵌物件",
   "Shape": "圖案",
   "This document could not be previewed. Download it or open it with an app instead.": "無法預覽此文件，可以下載或使用預設應用程式開啟。",
+  "Linked": "已連結",
 };

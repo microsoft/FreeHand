@@ -1946,4 +1946,5 @@ export default {
   "Shape": "Фігура",
   "This document could not be previewed. Download it or open it with an app instead.":
     "Не вдалося показати перегляд цього документа. Завантажте документ або відкрийте його в програмі.",
+  "Linked": "Пов’язано",
 };

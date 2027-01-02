@@ -1983,4 +1983,5 @@ export default {
   "This document could not be previewed. Download it or open it with an app instead.":
     "Für dieses Dokument konnte keine Vorschau erstellt werden. Lade das Dokument herunter oder öffne es "
       + "mit einer App.",
+  "Linked": "Verknüpft",
 };

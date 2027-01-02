@@ -1983,4 +1983,5 @@ export default {
   "Shape": "Forma",
   "This document could not be previewed. Download it or open it with an app instead.":
     "Impossibile mostrare l’anteprima di questo documento. Scaricalo o aprilo con un’app.",
+  "Linked": "Collegato",
 };
