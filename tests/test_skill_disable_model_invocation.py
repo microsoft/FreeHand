@@ -32,8 +32,8 @@ def test_disable_model_invocation_keeps_skill_out_of_context_but_in_slash_menu(t
 def test_disable_model_invocation_accepts_yes_and_case(tmp_path, isolated_home):
     _skill(isolated_home / "skills", "s1", "description: one\ndisable-model-invocation: yes")
     _skill(isolated_home / "skills", "s2", "description: two\ndisable-model-invocation: TRUE")
-    block = session.context_block(tmp_path)
-    assert "s1" not in block and "s2" not in block
+    listed = [(s["name"], s["model_invocation"]) for s in session.skills(tmp_path)]
+    assert listed == [("s1", False), ("s2", False)]
 
 
 def test_incomplete_skill_header_stays_manual_even_when_the_flag_is_beyond_the_limit(tmp_path, isolated_home):
