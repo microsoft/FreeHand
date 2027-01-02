@@ -6,8 +6,11 @@ packages/ai/src/utils/overflow.ts. See THIRD_PARTY_NOTICES.md for the full licen
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import io
 import json
+import wave
 from typing import Any
 
 DEFAULTS = {"enabled": False, "threshold_tokens": None, "reserve_tokens": 16384, "keep_recent_tokens": 20000}
@@ -113,6 +116,33 @@ def text(content: Any) -> str:
                    and p.get("type") in ("text", "input_text", "output_text"))
 
 
+def audio_tokens(part: dict[str, Any]) -> int:
+    """Responses uses ~10 context tokens/second (not the 20 billed). Never fetch a URL to estimate it."""
+    url = part.get("audio_url")
+    if not isinstance(url, str) or not url.startswith("data:audio/"):
+        return 12000  # unknown duration: the 20-minute per-clip ceiling
+    header, _, encoded = url.partition(",")
+    seconds = 0.0
+    try:
+        if header == "data:audio/wav;base64":
+            with wave.open(io.BytesIO(base64.b64decode(encoded, validate=True))) as wav:
+                seconds = wav.getnframes() / wav.getframerate()
+        elif header == "data:audio/ogg;base64":
+            # Ogg Opus granules count 48 kHz samples. Only read the first header and the final page.
+            start = base64.b64decode(encoded[:512], validate=True)
+            end = base64.b64decode(encoded[-90000:], validate=True)
+            head, page = start.find(b"OpusHead"), end.rfind(b"OggS")
+            if head >= 0 and head + 12 <= len(start) and page >= 0 and page + 14 <= len(end):
+                skip = int.from_bytes(start[head + 10:head + 12], "little")
+                seconds = (int.from_bytes(end[page + 6:page + 14], "little") - skip) / 48000
+    except (ValueError, EOFError, wave.Error, ZeroDivisionError):
+        pass
+    if seconds <= 0:
+        # A rough 128 kbps for other compressed clips. The next response supplies actual usage.
+        seconds = len(encoded) * 0.75 / 16000
+    return min(12000, max(1, round(seconds * 10)))
+
+
 def estimate(value: Any) -> int:
     def chars(v: Any) -> int:
         if isinstance(v, str):
@@ -120,6 +150,8 @@ def estimate(value: Any) -> int:
         if isinstance(v, list):
             return sum(chars(x) for x in v)
         if isinstance(v, dict):
+            if v.get("type") == "input_audio":
+                return 4 * audio_tokens(v)
             if v.get("type") in ("image", "input_image", "image_url"):
                 return 4800
             return sum(chars(x) for k, x in v.items()
