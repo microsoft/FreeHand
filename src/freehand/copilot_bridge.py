@@ -16,6 +16,15 @@ from freehand.runtime import auth
 from freehand.runtime.copilot import CopilotError, INSTALL, storage
 
 
+def _arguments(raw: Any) -> dict:
+    """A malformed historical call must not block later turns; treat it as no arguments."""
+    try:
+        parsed = json.loads(raw or "{}")
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def history(items: list[dict]) -> list[dict]:
     events = []
     for index, item in enumerate(items):
@@ -40,7 +49,7 @@ def history(items: list[dict]) -> list[dict]:
             events.append({"type": "user.message", "data": {"content": content, "attachments": attachments}})
         elif role == "assistant":
             calls = [{"toolCallId": c["id"], "name": c["function"]["name"],
-                      "arguments": json.loads(c["function"].get("arguments") or "{}")}
+                      "arguments": _arguments(c["function"].get("arguments"))}
                      for c in item.get("tool_calls") or []]
             events.append({"type": "assistant.message", "data": {"messageId": f"freehand-{index}",
                            "content": content, "toolRequests": calls}})
