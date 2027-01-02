@@ -6,6 +6,70 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.3] - 2027-01-02
+
+### Added
+- Ask a temporary side question with `/btw` in the terminal or an open web or desktop conversation. It uses the
+  current model context in a separate, potentially billable request without running tools, interrupting the task
+  or adding the exchange to the main conversation (#1499).
+- Enable **Next question** in Settings or use `/suggestions` in the terminal for optional follow-up suggestions.
+  Freehand checks for prompt cache reuse first. Tab or Right accepts a suggestion without sending it (#1500).
+- Preview Word, Excel and PowerPoint documents locally in the file panel. The read-only viewer shows pages,
+  worksheets and slides without fetching external content, running macros or recalculating formulas (#1572).
+- Browse project files before the first message, allow another folder from a blocked preview and copy images from
+  the conversation. The composer's **+** menu offers folders, side questions, skills and MCP servers
+  (#936, #1082, #1535, #1573).
+- **Send now** stops the current reply or command and sends messages waiting for the next step. In the terminal,
+  Ctrl-X Ctrl-S also includes the current draft. Previous command effects are not undone (#373, #1565, #1566).
+
+### Changed
+- Installed desktop apps check for updates every six hours while running unless checks are off. New Windows and
+  AppImage profiles default to **Automatic**; existing profiles keep their preference. Idle background windows can
+  restart after a verified download. In the foreground, choose **Later** during the 30-second countdown. Running
+  tasks, open terminals or a failed draft save defer installation (#1337).
+- Queued messages keep their own model and reasoning effort in the browser and desktop app. See the next message,
+  expand the rest and hover over a sent message to see when it was sent (#1003, #1013, #1189).
+- Rewind verifies the preview before touching files, including after **Revert anyway**. A changed list requires
+  another confirmation. If a preview cannot be verified, retry or uncheck the box to undo only the conversation.
+  Restart an older service to enable file rewind (#1424).
+- Search uses the full query. Finding text in long conversations is faster. Inactive chats use fewer resources,
+  and the Activity panel stays open for side-by-side review (#1322, #1330, #1375, #1387, #1404, #1428).
+- Desktop reads API key variables from the login shell. Gateways can use different APIs for individual models.
+  The connection form allows HTTP for local network servers. Use HTTPS to protect traffic in transit
+  (#1346, #1408, #1493).
+- Interactive `--resume` now exits with status 2 for unknown or ambiguous session IDs (#1436).
+
+### Fixed
+- Undo keeps files it cannot restore and rolls back partial changes after a restore failure. Rewind targets the
+  right message after transcript edits. Restoring context no longer brings back removed images
+  (#1295, #1376, #1492, #1528, #1532, #1568).
+- Saving a 41st draft no longer discards earlier text. Browsing sent messages, reopening a chat, editing an `@`
+  reference or clicking Send on `/new` preserves unsent text. Large image drafts no longer block startup
+  (#1123, #1377, #1468, #1470, #1472, #1563).
+- Reloading during a send keeps unsent text without offering a delivered message again. Queued follow-ups survive
+  restarting after stopping a background chat. Text attachments retain their selection order
+  (#1122, #1358, #1391, #1423, #1427, #1474).
+- File previews and downloads distinguish literal percent escapes from spaces. Relative links and images resolve
+  from the right folder. Closing the file drawer stops HTML previews. CSV row numbers scroll with their rows
+  (#1303, #1332, #1454, #1457, #1460, #1513).
+- The Git panel checks the branch, push target and unresolved conflicts before committing, preserves edited
+  commit messages on failure and shows staged renames and staged-only diffs. Git diff headers show Cyrillic names
+  and line numbers open review feedback (#1359, #1360, #1367, #1369, #1370, #1371, #1398, #1425, #1456, #1479).
+- Switching projects clears a pending worktree selection. Setup scripts run in the correct worktree after a
+  conversation switch (#1350, #1481).
+- Resizing the integrated terminal preserves more output and keeps the cursor on screen. Ctrl+C works again in
+  Windows PowerShell. Wide characters, line wrapping and underline controls render correctly
+  (#337, #1129, #1130, #1313, #1368, #1405, #1451, #1485).
+- Closing Settings cancels shortcut recording. Desktop reserves Ctrl+O for Open Folder and rejects unsupported
+  shortcuts before changing the native menu (#1429, #1430, #1432).
+- Freehand recognizes more context-limit errors and explains failed summaries so you can retry in the same turn.
+  Empty events and unusual usage reports no longer discard replies. Anthropic streams can retry after transient
+  errors or an empty response (#542, #549, #817, #1488, #1537).
+- Model pricing handles gateway prefixes and the Claude Mythos 5.2 alias. Advanced settings accept zero and
+  fractional retry budgets (#1293, #1347, #1401).
+- The desktop build uses js-yaml 4.3.3. Release notes use inline download links so they work on the Releases
+  list page (#1388, #1483).
+
 ## [0.2.2] - 2026-12-30
 
 ### Added
