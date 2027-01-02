@@ -777,13 +777,14 @@
               from: staged && file.index === "R" ? file.from : "",
               untracked: file.index === "?" ? "1" : "0" }, sid);
             if (id !== patchRequest || !active(list)) return;
+            const feedbackPath = diff.feedback_path || file.path;
             // coloured as the conversation's diffs are, and opened with the file rather than below the fold
             patch.innerHTML = diff.patch ? diffHtml(diff.patch) : "";
             patch.onclick = (event) => {
               const num = event.target.closest(".d-num");
               if (!num || Number(num.dataset.line) <= 0) return;
               const quote = num.parentElement.querySelector(".d-text")?.textContent || "";
-              feedback(file.path, num.dataset.line, quote);
+              feedback(feedbackPath, num.dataset.line, quote);
             };
             patch.onkeydown = (event) => {
               if (event.target.matches(".d-num") && (event.key === "Enter" || event.key === " ")) {
@@ -796,7 +797,7 @@
             list.querySelectorAll(".wb-row").forEach((r) => r.classList.toggle("on", r.dataset.path === file.path));
             detail.replaceChildren(row(text(staged ? "Staged" : "Working tree"),
               button("Preview", () => previewFile(sid, fileHref(data.root + "/" + file.path))),
-              button("Feedback", () => feedback(file.path)),
+              button("Feedback", () => feedback(feedbackPath)),
               button("Editor", () => editor(data.root + "/" + file.path, 1, sid))), patch);
           };
           for (const f of data.files) {

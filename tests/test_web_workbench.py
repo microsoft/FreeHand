@@ -192,6 +192,39 @@ def test_git_line_feedback_quotes_the_selected_line_in_the_draft(client, chrome_
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
 
 
+@pytest.mark.parametrize("path, reference", [
+    ("ui/entry.txt", "entry.txt"),
+    ("ui-kit/entry.txt", "../ui-kit/entry.txt"),
+])
+def test_git_feedback_is_relative_to_the_conversation_folder(client, chrome_page, path, reference):
+    page, root = chrome_page, client.hub.cwd
+    git(root, "init", "-b", "main")
+    (root / "ui").mkdir()
+    (root / "ui-kit").mkdir()
+    (root / path).write_text("old\n")
+    git(root, "add", path)
+    git(root, "commit", "-m", "initial")
+    (root / path).write_text("new\n")
+    session.set_trust(root / "ui", True)
+    status, data = client.request("/api/sessions", {"cwd": str(root / "ui")})
+    assert status == 200, data
+    start(page, client, data["id"])
+    page.eval("freehandWorkbench.open('git')")
+    page.wait_for("Boolean(document.querySelector('.git-patch .d-add .d-num'))")
+    assert page.eval("document.querySelector('.git-files .wb-row').dataset.path") == path
+
+    number = "document.querySelector('.git-patch .d-add .d-num')"
+    feedback = ("[...document.querySelectorAll('.wb-review button')]"
+                ".find(b => b.textContent === freehandI18n.translate('Feedback'))")
+    for target, suffix in [(number, ":1"), (feedback, "")]:
+        page.eval(target + ".click()")
+        page.eval("$('dialog').querySelector('input').value = 'Check this'; "
+                  "$('dialog').querySelector('form').requestSubmit()")
+        page.wait_for("input.value.includes('Check this')")
+        assert page.eval("input.value").splitlines()[0] == f"Review: {reference}{suffix}"
+        page.eval("setInput('')")
+
+
 def test_port_change_restores_text_attachments_preferences_and_session(client, chrome_page, tmp_path):
     sid = create(client, True)
     start(chrome_page, client, sid)

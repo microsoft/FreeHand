@@ -647,7 +647,9 @@ class Workbench:
                 patch = read_git(root, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv",
                                  "--no-color", "--ignore-submodules=dirty", *(["--cached"] if staged else []),
                                  "--", *paths)
-            return {"patch": patch[:400_000], "cut": len(patch) > 400_000, "path": path}
+            # Git paths start at the repository root, but the draft is read from the conversation's working folder.
+            return {"patch": patch[:400_000], "cut": len(patch) > 400_000, "path": path,
+                    "feedback_path": os.path.relpath(file, cwd).replace(os.sep, "/")}
         if action == "terminals":
             return {"items": [t.read(int(data.get("after") or 0)) for t in self.terminals.values()
                               if t.owner == c.dir.name and (not data.get("id") or data["id"] == t.id)]}
