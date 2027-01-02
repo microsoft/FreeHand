@@ -498,6 +498,17 @@ def test_transcripts_convert_between_responses_and_messages():
     ]
     assert providers.convert(back, providers.RESPONSES, "unknown") is None
 
+def test_an_image_part_with_no_payload_is_never_sent():
+    """An image written by hand or by an agent with an empty base64 payload would be refused by the service
+    (Splash: "only data: image URLs are supported"); it is dropped instead, as any other unusable image is."""
+    empty = "data:image/png;base64,"
+    for provider in (providers.Responses, providers.Chat, providers.Anthropic):
+        parts = provider().user([{"type": "input_text", "text": "look"}, {"type": "input_image", "image_url": empty}])
+        assert parts["content"][-1]["type"] != "input_image" and parts["content"][-1]["type"] != "image"
+    claude = [{"role": "user", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                                       "data": ""}}]}]
+    assert providers.convert(claude, providers.ANTHROPIC, providers.RESPONSES)[0]["content"][-1]["type"] == "input_text"
+
 
 def test_to_anthropic_sanitizes_tool_call_ids_that_violate_messages_api_pattern():
     bad_id = "call_abc|item_xyz_" + "0" * 80

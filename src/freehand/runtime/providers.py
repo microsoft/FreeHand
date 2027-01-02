@@ -271,11 +271,28 @@ image_mime = imagefiles.image_mime
 
 
 def _data_url(url: str) -> tuple[str, str] | None:
-    """(media type, base64 data) from a data: URL."""
+    """(media type, base64 data) from a data: URL with any payload; None when it carries none."""
     if not url.startswith("data:") or ";base64," not in url:
         return None
     head, data = url[5:].split(";base64,", 1)
-    return head, data
+    return (head, data) if data else None
+
+
+def _inline_image(part: dict[str, Any]) -> tuple[str, str] | None:
+    """The (media type, base64 data) of an image part carrying inline image bytes, else None. A part whose payload
+    is not usable is dropped by the callers rather than sent: an empty, non-data or unattached payload is refused,
+    and the Anthropic shape (`source.base64`) counts too, since a transcript edited by hand keeps that form."""
+    raw = part.get("image_url")
+    while isinstance(raw, dict):
+        raw = raw.get("url") or raw.get("image_url")
+    if isinstance(raw, str) and raw:
+        return _data_url(raw)
+    source = part.get("source")
+    if isinstance(source, dict) and source.get("type") == "base64":
+        data = str(source.get("data") or "")
+        media = str(source.get("media_type") or "")
+        return (media, data) if data and media else None
+    return None
 
 
 def _text(parts: Any) -> str:
@@ -299,7 +316,13 @@ class Responses:
     image_part = "an input_image part"
 
     def user(self, parts: list[dict[str, Any]]) -> dict[str, Any]:
-        return {"type": "message", "role": "user", "content": parts}
+        kept = []
+        for part in parts:
+            if isinstance(part, dict) and part.get("type") == "input_image" and _inline_image(part) is None:
+                kept.append({"type": "input_text", "text": IMAGE_REMOVED})   # an empty payload would be refused
+                continue
+            kept.append(part)
+        return {"type": "message", "role": "user", "content": kept}
 
     def note(self, text: str) -> dict[str, Any]:
         return {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]}
@@ -1110,6 +1133,10 @@ class Chat:
         content = []
         for p in parts:
             if p.get("type") == "input_image":
+                inline = _inline_image(p)
+                if inline is None:
+                    content.append({"type": "text", "text": IMAGE_REMOVED})
+                    continue
                 content.append({"type": "image_url", "image_url": {"url": p.get("image_url")}})
             else:
                 content.append({"type": "text", "text": p.get("text", "")})
@@ -1509,8 +1536,12 @@ class Anthropic:
     def user(self, parts: list[dict[str, Any]]) -> dict[str, Any]:
         content = []
         for p in parts:
-            if p.get("type") == "input_image" and _data_url(str(p.get("image_url", ""))):
-                media, data = _data_url(str(p["image_url"]))  # type: ignore[misc]
+            if p.get("type") == "input_image":
+                inline = _inline_image(p)
+                if inline is None:
+                    content.append({"type": "text", "text": IMAGE_REMOVED})
+                    continue
+                media, data = inline
                 content.append({"type": "image", "source": {"type": "base64", "media_type": media, "data": data}})
             else:
                 content.append({"type": "text", "text": p.get("text", "")})
@@ -1986,7 +2017,6 @@ PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Co
 
 # ---- switching APIs mid-session (/model across Responses, Anthropic Messages and Chat Completions) ----------------- #
 FORMAT_NAMES = {RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages", CHAT: "Chat Completions"}
-_OTHER_URL_IMAGE = "[harness] an image that was not inline data was left out when the transcript changed format"
 _ANTHROPIC_TOOL_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
 
@@ -2029,7 +2059,7 @@ def _anthropic_parts(content: Any) -> list[dict[str, Any]]:
                 continue
             data = _data_url(str(url or ""))
             out.append({"type": "image", "source": {"type": "base64", "media_type": data[0], "data": data[1]}}
-                       if data else {"type": "text", "text": _OTHER_URL_IMAGE})
+                       if data else {"type": "text", "text": IMAGE_REMOVED})
     return out
 
 
@@ -2080,14 +2110,13 @@ def _responses_parts(blocks: list[Any]) -> list[dict[str, Any]]:
             if src.get("type") == "url" and str(src.get("url")).startswith(imagefiles.PREFIX):
                 out.append({"type": "input_image", "image_url": src["url"]})
                 continue
-            out.append({"type": "input_image", "image_url": f"data:{src.get('media_type')};base64,{src.get('data')}"}
-                       if src.get("type") == "base64" else {"type": "input_text", "text": _OTHER_URL_IMAGE})
-        elif t == "image_url":
-            raw_url = b.get("image_url")
-            url = raw_url.get("url") if isinstance(raw_url, dict) else raw_url
-            if url:
-                out.append({"type": "input_image", "image_url": str(url)})
-        elif t == "input_image" and b.get("image_url"):
+            data = str(src.get("data") or "")
+            out.append({"type": "input_image", "image_url": f"data:{src.get('media_type')};base64,{data}"}
+                       if src.get("type") == "base64" and data else {"type": "input_text", "text": IMAGE_REMOVED})
+        elif t == "image_url" and _data_url(str((b.get("image_url") or {}).get("url") if isinstance(b.get("image_url"), dict) else b.get("image_url") or "") or ""):
+            url = b.get("image_url")
+            out.append({"type": "input_image", "image_url": str(url.get("url") if isinstance(url, dict) else url)})
+        elif t == "input_image" and _data_url(str(b.get("image_url") or "")):
             out.append({"type": "input_image", "image_url": str(b["image_url"])})
     return out
 
