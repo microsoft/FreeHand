@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from freehand import session
-from freehand.runtime import osutil
 from freehand.runtime.agent import PRICING, base_model, cached_pricing
 
 
@@ -30,14 +29,14 @@ class Totals:
     unpriced: int = 0       # input tokens of models without a price
 
     def add(self, sid: str, model: str | None, calls: int, inp: int, cached: int, written: int, out: int,
-            cost: float | None = None) -> None:
+            cost: float | None = None, *, estimate_if_missing: bool = True) -> None:
         self.sessions.add(sid)
         self.calls += calls
         self.input += inp
         self.cached += cached
         self.written += written
         self.output += out
-        if cost is None:
+        if cost is None and estimate_if_missing:
             cost = estimate(model, inp, cached, written, out)
         if cost is None:
             self.unpriced += inp
@@ -72,14 +71,26 @@ def freehand(since: float, by: dict[str, Totals]) -> None:
         if s["updated"] < since:
             continue
         m = s.get("meta") or {}
-        try:
-            model = json.loads(osutil.read_text((s["path"] / "config.json"))).get("model")
-        except (OSError, ValueError):
-            model = None
+        journal = list(_lines(s["path"] / "log" / "journal.jsonl"))
+        calls = [event for event in journal if event.get("kind") == "model_call"]
+        accounting = [event for event in journal if event.get("kind") in ("model_call", "cache_keepalive")]
+        if accounting and len(calls) >= int(m.get("model_calls") or 0):
+            for event in accounting:
+                call_model = str(event.get("request_model") or event.get("model") or "unknown")
+                recorded_cost = event.get("cost_usd")
+                cost = float(recorded_cost) if isinstance(recorded_cost, (int, float)) else None
+                by.setdefault(f"Freehand|{call_model}", Totals()).add(
+                    s["id"], call_model, int(event.get("kind") == "model_call"),
+                    int(event.get("input_tokens") or 0),
+                    int(event.get("cached_tokens") or 0), int(event.get("cache_write_tokens") or 0),
+                    int(event.get("output_tokens") or 0), cost, estimate_if_missing="cost_usd" not in event)
+            continue
+        model = "unknown"
         cost = float(m.get("cost_usd") or 0) if m.get("cost_known", True) else None
         by.setdefault(f"Freehand|{model}", Totals()).add(
             s["id"], model, int(m.get("model_calls") or 0), int(m.get("input_tokens") or 0),
-            int(m.get("cached_tokens") or 0), int(m.get("cache_write_tokens") or 0), int(m.get("output_tokens") or 0), cost)
+            int(m.get("cached_tokens") or 0), int(m.get("cache_write_tokens") or 0), int(m.get("output_tokens") or 0),
+            cost, estimate_if_missing=False)
 
 
 def codex(since: float, by: dict[str, Totals], root: Path | None = None) -> None:

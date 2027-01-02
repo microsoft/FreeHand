@@ -1569,8 +1569,9 @@ class Agent:
                 self._last_wire = None
             m["cache_keepalives"] = m.get("cache_keepalives", 0) + 1
             m["cache_keepalive_cost_usd"] = round(m.get("cache_keepalive_cost_usd", 0.0) + cost, 6)
-            self.journal("cache_keepalive", ok=True, hit=hit, input_tokens=inp, cached_tokens=cached,
-                         cache_write_tokens=written, output_tokens=out, cost_usd=round(cost, 6) if has_cost else None)
+            self.journal(
+                "cache_keepalive", ok=True, hit=hit, request_model=priced, input_tokens=inp, cached_tokens=cached,
+                cache_write_tokens=written, output_tokens=out, cost_usd=round(cost, 6) if has_cost else None)
             return
         m["model_calls"] += 1
         context = resp.get("_provider_context_tokens") if self.cfg.get("provider") == _providers.COPILOT else None
