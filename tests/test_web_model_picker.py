@@ -101,6 +101,29 @@ def test_settings_shows_the_conversations_connection_not_its_endpoint(client, ch
     assert page.eval("$('service-card').hidden")
 
 
+def test_switching_services_while_limits_load_fetches_the_latest_selection(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.wait_for("!serviceLimits.asking")
+    left = page.eval("""(async () => {
+      const original = api;
+      let release;
+      api = (path, body) => {
+        if (path !== '/api/workbench/limits') return original(path, body);
+        if (serviceLimits.name === 'A') return new Promise(resolve => { release = resolve; });
+        return {items: [{service: 'B', state: 'ok', windows: [{minutes: 300, used_percent: 21}]}]};
+      };
+      const pending = drawService('A');
+      drawService('B');
+      release({items: [{service: 'A', state: 'ok', windows: [{minutes: 300, used_percent: 90}]}]});
+      await pending;
+      api = original;
+      // Read before a session update redraws the button with the real service.
+      return $('service').querySelector('.quota-ring')?.style.getPropertyValue('--left');
+    })()""")
+    assert left == "79"
+
+
 @pytest.mark.parametrize("existing", [False, True], ids=["new", "existing"])
 @pytest.mark.parametrize("provider", ["anthropic", "openai-chat"])
 def test_favorites_follow_the_conversations_connection(client, chrome_page, monkeypatch, existing, provider):

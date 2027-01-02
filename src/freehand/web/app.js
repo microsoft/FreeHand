@@ -3783,7 +3783,10 @@ async function drawService(name, fresh = false) {
     serviceLimits.item = (found.items || []).find((item) => item.service === name) || null;
     serviceLimits.at = Date.now();
     paintService();
-  } catch { /* the name stays; a ring that cannot be read is not drawn */ } finally { serviceLimits.asking = false; }
+  } catch { /* the name stays; a ring that cannot be read is not drawn */ } finally {
+    serviceLimits.asking = false;
+    if (serviceLimits.name && name !== serviceLimits.name) drawService(serviceLimits.name, true);
+  }
 }
 
 function drawModel() {
