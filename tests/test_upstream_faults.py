@@ -263,3 +263,66 @@ def test_a_reply_in_another_format_says_so_after_one_retry(tmp_path, monkeypatch
 def test_a_responses_failure_given_as_text_reaches_the_person(tmp_path, monkeypatch, event):
     (status, summary), _, _ = ask(tmp_path, monkeypatch, "openai-responses", [(event["type"], event)])
     assert status == "error" and "model is overloaded" in summary
+
+
+def test_responses_ws_handles_non_dict_created_response_and_bad_output_index(monkeypatch):
+    from freehand.runtime import providers
+
+    class FakeWS:
+        def __init__(self, events):
+            self._events = list(events)
+
+        def send_json(self, obj):
+            pass
+
+        def recv_json(self):
+            return self._events.pop(0)
+
+        def close(self):
+            pass
+
+    class FakeWSMod:
+        class Closed(Exception):
+            pass
+
+        class HandshakeError(Exception):
+            pass
+
+        def __init__(self, events):
+            self._events = events
+
+        def WebSocket(self, *args, **kwargs):
+            return FakeWS(self._events)
+
+    class FakeAgent:
+        _resp = None
+        _steer = None
+        _response_started = False
+        _last_transport = None
+        cfg = {}
+
+        def _on_stream(self, kind, d):
+            pass
+
+        def _check_cancel(self):
+            pass
+
+        def account(self, last):
+            pass
+
+    item = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "hi"}]}
+    monkeypatch.setattr(providers, "_wsclient", lambda: FakeWSMod([
+        {"type": "response.created", "response": "not-a-dict"},
+        {"type": "response.output_item.done", "output_index": 0, "item": item},
+        {"type": "response.completed", "response": {"status": "completed", "output": []}},
+    ]))
+    out = providers.Responses().send_ws(FakeAgent(), "https://example.invalid/responses", {}, {"model": "m"})
+    assert out["output"] == [item]
+
+    monkeypatch.setattr(providers, "_wsclient", lambda: FakeWSMod([
+        {"type": "response.created", "response": {"id": "r1"}},
+        {"type": "response.output_item.done", "output_index": {}, "item": item},
+        {"type": "response.completed", "response": {"status": "completed", "output": []}},
+    ]))
+    with pytest.raises(providers.UnreadableReply):
+        providers.Responses().send_ws(FakeAgent(), "https://example.invalid/responses", {}, {"model": "m"})
