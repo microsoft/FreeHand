@@ -2003,17 +2003,19 @@ dialog.settings .card.conn-links { min-height: 48px; justify-content: flex-start
 dialog.settings .back-link { margin: 0 0 14px -10px; color: var(--muted); }
 dialog.settings .back-link + :is(.section-head, h3, .workbench) { margin-top: 4px; }
 dialog.settings .back-link .i { width: 15px; height: 15px; margin-right: 4px; }
-dialog.settings .service-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 10px;
-  margin-top: 14px; }
+dialog.settings .service-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 196px), 1fr));
+  gap: 14px; margin-top: 16px; }
 dialog.settings .service-tile { display: flex; align-items: center; gap: 12px; padding: 14px; text-align: left;
-  border: 1px solid var(--set-line); border-radius: var(--radius-l); background: var(--set-card); color: var(--ink);
+  border: 1px solid var(--set-line); border-radius: var(--radius-xl); background: var(--set-card); color: var(--ink);
+  box-shadow: 3px 3px 8px rgb(0 0 0 / .09), -3px -3px 8px rgb(255 255 255 / .05);
   transition: border-color .12s ease, background-color .12s ease, transform .12s ease; }
 dialog.settings .service-tile:hover { border-color: color-mix(in srgb, var(--ink) 22%, transparent);
   background: color-mix(in srgb, var(--ink) 3%, var(--set-card)); }
 dialog.settings .service-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-dialog.settings .service-tile .words { min-width: 0; }
-dialog.settings .service-tile b { display: block; font-size: var(--text-m); font-weight: 500; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; }
+dialog.settings .service-tile:active { box-shadow: inset 2px 2px 5px var(--press), inset -2px -2px 5px var(--bg); }
+/* A trailing region or endpoint can be the only difference between two connection choices. */
+dialog.settings .service-tile .words { min-width: 0; overflow-wrap: anywhere; }
+dialog.settings .service-tile b { display: block; font-size: var(--text-m); font-weight: 600; white-space: normal; }
 dialog.settings .service-tile .words span { display: block; margin-top: 2px; font-size: var(--text-s);
   color: var(--muted); }
 

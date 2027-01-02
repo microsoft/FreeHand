@@ -815,6 +815,27 @@ def test_models_rows_wear_brand_marks_and_keep_lesser_actions_out_of_sight(page)
     page.wait_for("getComputedStyle(document.activeElement).opacity === '1'")
 
 
+def test_connection_picker_keeps_full_provider_names_at_narrow_widths(page, monkeypatch):
+    monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
+    page.eval("void openSettings('account', 'pick')")
+    tile = '.service-tile[data-service=custom]'
+    page.wait_for(f"Boolean(dialog.querySelector('{tile}'))")
+    # The distinguishing part of a provider name can be a region suffix after a long word.
+    page.eval("dialog.querySelector('.service-tile[data-service=custom] b').textContent = "
+              "'CustomCompatibleServiceWithALongName (EU)'")
+    for width in (900, 320):
+        page.set_viewport(width, 800)
+        assert page.eval("""(() => {
+            const pane = dialog.querySelector('.settings-page');
+            return pane.scrollWidth <= pane.clientWidth && [...pane.querySelectorAll('.service-tile b')]
+              .every(title => title.clientWidth > 0 && title.scrollWidth <= title.clientWidth
+                           && title.scrollHeight <= title.clientHeight);
+        })()""")
+    page.eval(f"dialog.querySelector('{tile}').focus()")
+    ui.key(page, "Enter")
+    page.wait_for("Boolean(dialog.querySelector('input[aria-label=Address]'))")
+
+
 def test_a_newcomer_adds_a_service_by_picking_it_and_pasting_its_key(page, monkeypatch):
     from freehand import connections
     from freehand.runtime import auth
