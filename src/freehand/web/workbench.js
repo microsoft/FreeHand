@@ -773,12 +773,15 @@
           const detail = el("div", "wb-review");
           const show = async (file, staged = file.worktree === " ") => {
             const id = ++patchRequest;
+            const untracked = file.index === "?";
             const diff = await request("git-diff", { path: file.path, staged: staged ? "1" : "0",
               from: staged && file.index === "R" ? file.from : "",
-              untracked: file.index === "?" ? "1" : "0" }, sid);
+              untracked: untracked ? "1" : "0" }, sid);
             if (id !== patchRequest || !active(list)) return;
             // coloured as the conversation's diffs are, and opened with the file rather than below the fold
-            patch.innerHTML = diff.patch ? diffHtml(diff.patch) : "";
+            if (!diff.patch) patch.textContent = tr("No textual difference.", "没有文本差异。");
+            else if (untracked && !diff.patch.startsWith("+")) patch.textContent = diff.patch;
+            else patch.innerHTML = diffHtml(diff.patch, false, untracked ? file.path : "");
             patch.onclick = (event) => {
               const num = event.target.closest(".d-num");
               if (!num || Number(num.dataset.line) <= 0) return;
@@ -791,7 +794,6 @@
                 event.target.click();
               }
             };
-            if (!diff.patch) patch.textContent = "No textual difference.";
             if (diff.cut) patch.append(text("Diff truncated"));
             list.querySelectorAll(".wb-row").forEach((r) => r.classList.toggle("on", r.dataset.path === file.path));
             detail.replaceChildren(row(text(staged ? "Staged" : "Working tree"),
