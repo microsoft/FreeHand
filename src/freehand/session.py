@@ -10,6 +10,8 @@ import json
 import os
 import platform
 import re
+import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -1176,21 +1178,145 @@ def find(prefix: str) -> Path | None:
     return matches[0] if len(matches) == 1 else None
 
 
-def copy_journal(src: Path, new: Path) -> None:
-    """*src*'s journal into *new*, whole lines only and written in one step: another process may be appending to
-    it, and a trailing line caught mid-write would otherwise join the next record written here onto itself."""
+def _legacy_results(owner: Path) -> set[bytes]:
+    """Old branches copied the original journal verbatim. Verify inherited results against that journal."""
+    from freehand import export
+    journal = owner / "log" / "journal.jsonl"
     try:
-        data = (src / "log" / "journal.jsonl").read_bytes()
-    except FileNotFoundError:
-        return
-    end = data.rfind(b"\n") + 1                    # a line without its newline is one still being written
-    if not end:
-        return
+        safepath.check_within(sessions_dir(), journal)
+        if osutil.is_link(journal) or not stat.S_ISREG(journal.lstat().st_mode):
+            return set()
+        with journal.open("rb") as lines:
+            return {line for line in lines if export.journal_kind(line) in (None, b"tool_result")}
+    except OSError:
+        return set()
+
+
+def _branch_record(line: bytes, src: Path, legacy: dict[Path, set[bytes]]) -> dict[str, Any] | None:
+    """Only turn boundaries and Bash results matter for deciding which output files the branch keeps."""
+    from freehand import export
+    if export.journal_kind(line) not in (None, b"user", b"rewind", b"tool_result"):
+        return None
+    try:
+        event = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(event, dict):
+        return None
+    if event.get("kind") in ("user", "rewind"):
+        return event
+    if event.get("kind") != "tool_result" or event.get("tool") != "bash":
+        return None
+    if not isinstance(event.get("output"), str):
+        return None
+    path = Path(event["output"])
+    if len(path.parents) < 3 or not re.fullmatch(r"t[0-9]+_c[0-9]+(?:_[0-9]+)*\.txt", path.name):
+        return None
+    owner = path.parents[2]
+    if path.parent != owner / "log" / "outputs":
+        return None
+    if owner != src:
+        if owner.parent != sessions_dir() or not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{6}", owner.name):
+            return None
+        if owner not in legacy:
+            legacy[owner] = _legacy_results(owner)
+        if line not in legacy[owner]:
+            return None
+    return event
+
+
+def _branch_output(new: Path, path: Path, sources: dict[Path, Path]) -> Path:
+    # A legacy branch and its parent can both have a Bash result with the same turn and call number.
+    dest = new / "log" / "outputs" / path.name
+    suffix = 0
+    while dest in sources and sources[dest] != path:
+        suffix += 1
+        dest = dest.with_name(f"{path.stem}_{suffix}.txt")
+    sources[dest] = path
+    return dest
+
+
+def copy_journal(src: Path, new: Path, *, rewind_users: int | None = None, turn: int = 0) -> dict[str, str]:
+    """Copy whole records only: a trailing line caught mid-write would join the next record written in the branch.
+    Return the paths of copied outputs so the transcript can point to the same files as the journal."""
+    from freehand import export
     target = new / "log" / "journal.jsonl"
     target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        journal = (src / "log" / "journal.jsonl").open("rb")
+    except FileNotFoundError:
+        if rewind_users is None:
+            return {}
+        journal = contextlib.nullcontext(())
+    copied = {}
+    legacy = {}
+    sources = {}
     tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
-    tmp.write_bytes(data[:end])
-    os.replace(tmp, target)
+    try:
+        with journal as lines, tmp.open("wb") as out:
+            records = []
+            for line in lines:
+                if not line.endswith(b"\n"):
+                    break
+                event = _branch_record(line, src, legacy)
+                if event is not None:
+                    records.append(event)
+                    if event.get("kind") == "tool_result":
+                        event["output"] = str(_branch_output(new, Path(event["output"]), sources))
+                        line = (json.dumps(event) + "\n").encode()
+                out.write(line)
+            if rewind_users is not None:
+                rewind = {"ts": round(time.time(), 3), "turn": turn, "kind": "rewind", "users": rewind_users}
+                records.append(rewind)
+                out.write((json.dumps(rewind) + "\n").encode())
+        for event in export.after_rewinds(records):
+            if event.get("kind") != "tool_result":
+                continue
+            dest = Path(event["output"])
+            path = sources[dest]
+            try:
+                safepath.check_within(sessions_dir(), path)
+                if not osutil.is_link(path) and stat.S_ISREG(path.lstat().st_mode):
+                    dest.parent.mkdir(exist_ok=True)
+                    shutil.copyfile(path, dest)
+                    copied[str(path)] = str(dest)
+            except (FileNotFoundError, safepath.OutsideRoot):
+                pass                                # cleanup may already have removed an old output
+            except PermissionError as exc:
+                # A Windows lock can deny opening the source or interrupt a read after the copy has started.
+                if not osutil.WINDOWS or exc.filename not in (None, str(path)):
+                    raise
+                dest.unlink(missing_ok=True)
+        os.replace(tmp, target)
+        return copied
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def branch_items(items: list[dict[str, Any]], copied: dict[str, str]) -> list[dict[str, Any]]:
+    """Redirect Bash truncation notices in tool results without editing the live session's items."""
+    if not copied:
+        return list(items)
+    notice = re.compile(r"(…\[\d+ (?:chars truncated|bytes omitted here); full output: )([^\n]+?)\]…")
+
+    def redirect(item: dict[str, Any]) -> dict[str, Any]:
+        key = "output" if item.get("type") == "function_call_output" else "content"
+        text = item.get(key)
+        if isinstance(text, str) and "; full output: " in text:
+            text = notice.sub(lambda m: m[1] + copied.get(m[2], m[2]) + "]…", text)
+            return {**item, key: text}
+        return item
+
+    result = []
+    for item in items:
+        if item.get("type") == "function_call_output" or item.get("role") == "tool":
+            item = redirect(item)
+        elif item.get("role") == "user" and isinstance(item.get("content"), list):
+            blocks = [redirect(b) if isinstance(b, dict) and b.get("type") == "tool_result" else b
+                      for b in item["content"]]
+            item = {**item, "content": blocks}
+        result.append(item)
+    return result
 
 
 def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict[str, Any]] | None = None,
@@ -1199,8 +1325,6 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     the journal it is shown from (with a rewind of every message from number *rewind_users* on), the message
     records (or *messages*), the images and the file snapshots; titled "… (branch)". *d* is left as it is, and so
     are the files in the folder: both sessions work on them. (/fork in the terminal, `--resume ID --fork`.)"""
-    import shutil
-
     from freehand.runtime.agent import Agent
     if items is None:
         items = _transcript_items(d)
@@ -1213,18 +1337,13 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
         if (d / name).is_dir():
             shutil.copytree(d / name, new / name)
-    (new / "log").mkdir(exist_ok=True)
-    copy_journal(d, new)
-    rewinds.copy(d, new)
     meta = {}
     try:
         meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
     except (FileNotFoundError, ValueError):
         pass
-    if rewind_users is not None:                    # what came after, taken back as a rewind takes it back
-        with open(new / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
-            f.write(json.dumps({"ts": round(time.time(), 3), "turn": meta.get("turn", 0), "kind": "rewind",
-                                "users": rewind_users}) + "\n")
+    copied = copy_journal(d, new, rewind_users=rewind_users, turn=meta.get("turn", 0))
+    rewinds.copy(d, new)
     if messages is None:
         try:
             messages = json.loads(osutil.read_text((d / "messages.json")))
@@ -1237,7 +1356,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     copy = Agent(new)                               # writes the transcript with its hash and last good copy
     copy.log_to_stderr = False
     copy.start()
-    copy.items = list(items)
+    copy.items = branch_items(items, copied)
     copy.save_transcript()
     copy.save_meta()
     title = src.get("title") or "Untitled"
@@ -1297,7 +1416,6 @@ def trash(d: Path) -> Path:
 
 
 def _move_to_trash(d: Path) -> Path:
-    import shutil
     target = auth.home() / "trash" / d.name
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
@@ -1668,7 +1786,6 @@ def own_command() -> str:
     else this interpreter (a source checkout, or a PATH without the installation's directory). The desktop app's
     bundled CLI is the program itself, not a Python that takes `-m`."""
     import shlex
-    import shutil
     import sys
     found = shutil.which("freehand")
     if found and Path(found).resolve().parent == Path(sys.executable).parent:

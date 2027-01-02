@@ -61,6 +61,97 @@ def test_html_and_history_use_original_image_numbers_even_when_messages_share_a_
     assert embedded == ([images[3]] if missing else [images[0], images[3]])
 
 
+def test_fork_copies_only_recorded_bash_outputs_and_survives_missing_files(tmp_path):
+    original = session.create(tmp_path, interactive=True)
+    agent = Agent(original)
+    saved, missing, unused, later = (agent.out_path(k) for k in (1, 2, 3, 4))
+    saved.write_bytes(b"$ cat report\nfirst result\n")
+    unused.write_bytes(b"unreferenced")
+    later.write_bytes(b"$ cat report\nlater result\n")
+    outside = tmp_path / "t001_c4.txt"
+    outside.write_bytes(b"unrelated")
+    agent.journal("user", text="Read the report")
+    for path in (saved, missing, outside, later):
+        if path == later:
+            agent.journal("user", text="A later turn")
+        agent.journal("tool_call", tool="bash", args=json.dumps({"command": "cat report"}))
+        agent.journal("tool_result", tool="bash", output=str(path), exit_code=0)
+    journal = original / "log" / "journal.jsonl"
+    before = journal.read_bytes()
+
+    branch = session.fork(original, rewind_users=1)
+    assert journal.read_bytes() == before
+    outputs = branch / "log" / "outputs"
+    assert list(outputs.iterdir()) == [outputs / saved.name]
+    saved.write_bytes(b"$ cat report\nreplacement\n")
+    assert next(e for e in control.history(branch) if e.get("name") == "bash")["output"] == "first result"
+    nested = session.fork(branch)
+    session.trash(branch)
+    assert "first result" in session.export_markdown(nested)
+
+
+def test_fork_from_a_legacy_branch_keeps_inherited_and_local_outputs(tmp_path):
+    original = session.create(tmp_path, interactive=True)
+    legacy = session.create(tmp_path, interactive=True)
+    first, second = Agent(original), Agent(legacy)
+    saved, local = first.out_path(1), second.out_path(1)
+    saved.write_bytes(b"$ cat report\ninherited result\n")
+    local.write_bytes(b"$ cat report\nlocal result\n")
+    first.journal("user", text="Read the report")
+    first.journal("tool_call", tool="bash", args=json.dumps({"command": "cat report"}))
+    first.journal("tool_result", tool="bash", output=str(saved), exit_code=0)
+    # Old branches copied the journal verbatim, leaving the output in the original session.
+    journal = legacy / "log" / "journal.jsonl"
+    journal.write_bytes((original / "log" / "journal.jsonl").read_bytes())
+    second.journal("user", text="Read it again")
+    second.journal("tool_call", tool="bash", args=json.dumps({"command": "cat report"}))
+    second.journal("tool_result", tool="bash", output=str(local), exit_code=0)
+    before = journal.read_bytes()
+    marker = f"…[123 chars truncated; full output: {saved}]…"
+    branch = session.fork(legacy, items=[{"role": "tool", "content": marker}])
+    assert journal.read_bytes() == before
+    session.trash(original)
+    session.trash(legacy)
+    assert [e["output"] for e in control.history(branch) if e.get("name") == "bash"] == [
+        "inherited result", "local result"]
+    for text in (session.export_markdown(branch), export.export_html(branch)):
+        assert "inherited result" in text and "local result" in text
+    inherited = next(e["output"] for e in export.journal(branch) if e["kind"] == "tool_result")
+    assert session._transcript_items(branch)[0]["content"] == marker.replace(str(saved), inherited)
+    nested = session.fork(branch)
+    session.trash(branch)
+    assert "inherited result" in session.export_markdown(nested)
+
+
+def test_fork_skips_a_reference_to_another_sessions_unrecorded_output(tmp_path):
+    other = session.create(tmp_path, interactive=True)
+    path = Agent(other).out_path(1)
+    path.write_bytes(b"$ cat report\nunrelated result\n")
+    source = session.create(tmp_path, interactive=True)
+    Agent(source).journal("tool_result", tool="bash", output=str(path), exit_code=0)
+    branch = session.fork(source)
+    assert not (branch / "log" / "outputs" / path.name).exists()
+
+
+def test_fork_updates_truncation_paths_only_in_copied_tool_results(tmp_path):
+    original = session.create(tmp_path, interactive=True)
+    agent = Agent(original)
+    path = agent.out_path(1)
+    path.write_bytes(b"$ cat report\nfull report\n")
+    agent.journal("tool_result", tool="bash", output=str(path), exit_code=0)
+    marker = f"…[123 chars truncated; full output: {path}]…"
+    items = [{"role": "user", "content": marker}, {"role": "tool", "content": marker},
+             {"role": "user", "content": [{"type": "tool_result", "content": marker}]}]
+    before = json.dumps(items)
+    branch = session.fork(original, items=items)
+    copied = branch / "log" / "outputs" / path.name
+    expected = marker.replace(str(path), str(copied))
+    assert json.dumps(items) == before
+    user, tool, blocks = session._transcript_items(branch)
+    assert user["content"] == marker
+    assert tool["content"] == blocks["content"][0]["content"] == expected
+
+
 def test_rewind_to_start_discards_all_previous_turns(tmp_path):
     d = session.create(tmp_path, interactive=True)
     agent = Agent(d)

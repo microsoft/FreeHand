@@ -1539,13 +1539,9 @@ class Controller:
         for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
             if (self.dir / name).is_dir():
                 shutil.copytree(self.dir / name, d / name)
-        (d / "log").mkdir(exist_ok=True)
-        session.copy_journal(self.dir, d)
+        rewind_users = n + 1 if n + 1 < len(shown) else None
+        copied = session.copy_journal(self.dir, d, rewind_users=rewind_users, turn=self.agent.meta.get("turn", 0))
         rewinds.copy(self.dir, d)
-        if n + 1 < len(shown):                             # what came after, taken back as a rewind takes it back
-            with open(d / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
-                f.write(json.dumps({"ts": round(time.time(), 3), "turn": self.agent.meta.get("turn", 0),
-                                    "kind": "rewind", "users": n + 1}) + "\n")
         session._atomic_write_json(d / "messages.json", kept)
         (d / ".state").mkdir(exist_ok=True)
         meta = {**self.agent.meta, "status": "idle", "finish_summary": None}
@@ -1553,7 +1549,7 @@ class Controller:
         copy = Agent(d)                                    # writes the transcript with its hash and last good copy
         copy.log_to_stderr = False
         copy.start()
-        copy.items = items
+        copy.items = session.branch_items(items, copied)
         copy.save_transcript()
         copy.save_meta()
         title = session.info(self.dir).get("title") or "Untitled"
