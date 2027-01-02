@@ -690,9 +690,9 @@ class LogControl(UIControl):
     def mouse_handler(self, mouse_event: MouseEvent) -> Any:
         kind, at = mouse_event.event_type, mouse_event.position
         if kind == MouseEventType.SCROLL_UP:
-            self.log.scroll(3)
+            self.log.scroll(1)
         elif kind == MouseEventType.SCROLL_DOWN:
-            self.log.scroll(-3)
+            self.log.scroll(-1)
         elif kind == MouseEventType.MOUSE_DOWN and mouse_event.button == MouseButton.LEFT:
             if self.live() and at.y >= self.log.height:      # scrolled back, a line out of sight is behind these rows
                 self.log.unselect()
