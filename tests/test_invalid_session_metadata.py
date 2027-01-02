@@ -32,6 +32,18 @@ def test_invalid_runtime_metadata_keeps_the_session_available(tmp_path, bad):
     assert item["has_messages"] is True
 
 
+@pytest.mark.parametrize("bad", [None, [], "broken", 42])
+def test_invalid_runtime_metadata_does_not_stop_forking(tmp_path, bad):
+    saved = session.create(tmp_path, interactive=True)
+    session.set_title(saved, "Saved")
+    (saved / ".state").mkdir(exist_ok=True)
+    (saved / ".state" / "meta.json").write_text(json.dumps(bad))
+    branch = session.fork(saved)
+    assert branch != saved
+    assert session.info(branch)["title"] == "Saved (branch)"
+    assert json.loads((branch / ".state" / "meta.json").read_text())["status"] == "idle"
+
+
 def test_bare_list_transcript_keeps_title_and_forks(tmp_path):
     saved = session.create(tmp_path, interactive=True)
     (saved / "messages.json").write_text('[{"time": 1, "text": "hello"}]')
