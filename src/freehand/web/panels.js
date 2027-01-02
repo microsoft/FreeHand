@@ -131,22 +131,27 @@
     }[action] || "";
   }
 
+  async function refreshScripts(key, id, revision) {
+    if (scriptsFor === key) return;
+    const result = await get("scripts").catch(() => null);
+    if (!result || id !== summaryReq || revision !== scriptsRevision || key !== placeKey()) return;
+    scripts = result.items || [];
+    scriptsFor = key;
+    if (document.querySelector(".workspace-scripts")) { closeMenus(); showScriptsMenu(); }
+  }
+
   async function refresh({ pr = true } = {}) {
     const key = placeKey();
-    const id = ++summaryReq, revision = scriptsRevision;
+    const id = ++summaryReq;
     if (!key) { summary = null; scripts = []; drawAll(); return; }
-    try {
-      const [s, sc] = await Promise.all([get("git-summary", pr ? {} : { pr: "0" }),
-        scriptsFor === key ? Promise.resolve({ items: scripts }) : get("scripts")]);
-      if (id !== summaryReq) return;
-      summary = s; summaryFor = key;
-      // A background refresh must not replace scripts just saved through the workspace menu.
-      if (revision === scriptsRevision) { scripts = sc.items || []; scriptsFor = key; }
-    } catch {
-      if (id !== summaryReq) return;
-      summary = null;
-    }
+    // Saved commands are useful even if Git is slow or unavailable.
+    const commands = refreshScripts(key, id, scriptsRevision);
+    const result = await get("git-summary", pr ? {} : { pr: "0" }).catch(() => null);
+    if (id !== summaryReq || key !== placeKey()) return;
+    summary = result;
+    summaryFor = key;
     drawAll();
+    await commands;
   }
   let refreshTimer = 0;
   const soon = (delay = 250) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), delay); };

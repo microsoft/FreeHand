@@ -443,6 +443,38 @@ def test_sidebar_search_and_inbox_are_reachable_without_project_tabs(client, chr
     assert not chrome_page.exceptions
 
 
+def test_project_scripts_are_available_while_git_is_pending_and_after_it_fails(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("""const originalFetch = window.fetch;
+      const git = new Promise(resolve => window.finishGit = resolve);
+      const scripts = new Promise(resolve => window.finishScripts = resolve);
+      window.fetch = async (url, opts) => {
+        if (url.startsWith('/api/workbench/git-summary?folder=')) {
+          window.gitRequested = true;
+          await git;
+          return new Response('{}', {status: 500});
+        }
+        if (url.startsWith('/api/workbench/scripts?folder=')) {
+          await scripts;
+          return Response.json({items: [{name: 'Build', command: 'echo build', setup: false}]});
+        }
+        return originalFetch(url, opts);
+      };
+      clearSession()""")
+    page.wait_for("window.gitRequested")
+    workspace_menu(page)
+    menu_item(page, "Project scripts…")
+    page.eval("window.pendingRefresh = freehandPanels.refresh({pr: false}); finishScripts()")
+    page.wait_for("document.querySelector('.workspace-scripts')?.textContent.includes('Build')")
+    page.eval("finishGit(); window.pendingRefresh")
+    page.eval("closeMenus()")
+    workspace_menu(page)
+    menu_item(page, "Project scripts…")
+    assert "Build" in page.eval("document.querySelector('.workspace-scripts').textContent")
+    assert not page.exceptions
+
+
 def test_workspace_menu_retains_git_editor_scripts_and_panels(client, chrome_page):
     sid = wb.create(client)
     cwd = client.hub.cwd
