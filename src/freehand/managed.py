@@ -41,7 +41,8 @@ def allowed() -> bool:
         settings = session.read_settings()
     except session.SettingsError:
         return False
-    return settings.get('auto_update', True) is True and settings.get('update_check', True) is True
+    return (updates.channel(settings) == 'release' and settings.get('auto_update', True) is True
+            and settings.get('update_check', True) is True)
 
 
 def start(version: str) -> None:
@@ -59,7 +60,7 @@ def _link(target: Path, name: Path) -> None:
 
 
 def upgrade(version: str | None = None, *, rollback: bool = False) -> bool:
-    """Manual updates follow main as before; automatic ones install only the fresh release's Git tag."""
+    """Manual updates follow the configured channel; automatic ones require a fresh release version."""
     build = layout()
     if not build:
         return False
@@ -94,10 +95,15 @@ def _stage(build: Path, version: str | None) -> bool:
     try:
         uv = (build / 'uv').resolve(strict=True)
         (stage / 'uv').symlink_to(uv)
-        source = f'{cli.SOURCE}@v{version}' if version else cli.SOURCE
+        if version:
+            source = [f'{cli.SOURCE}@v{version}']
+        elif updates.channel() == 'main':
+            source = [cli.MAIN]
+        else:
+            source = ['--prerelease', 'disallow', cli.DIST]
         env = {'HOME': str(Path.home()), 'PATH': os.defpath, 'UV_TOOL_DIR': str(stage / 'tools'),
                'UV_TOOL_BIN_DIR': str(stage / 'bin'), 'GIT_TERMINAL_PROMPT': '0'}
-        subprocess.run([uv, 'tool', 'install', '--no-config', '--upgrade', '--python', '3.12', source],
+        subprocess.run([uv, 'tool', 'install', '--no-config', '--upgrade', '--python', '3.12', *source],
                        env=env, cwd=stage, check=True, timeout=600, stdin=subprocess.DEVNULL)
         candidate = stage / 'tools' / cli.DIST / 'bin/freehand'
         actual = subprocess.check_output([candidate, '--version'], cwd=stage, env=env, timeout=30, text=True).strip()

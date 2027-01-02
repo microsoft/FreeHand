@@ -462,6 +462,7 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
 | `notify` | `bell`, `system`, `off` | varies by interface | see below |
 | `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |
+| `update_channel` | `release`, `main` | `release` | [CLI updates](usage.md#updates); `main` is manual only |
 | `update_check` | `true`, `false` | `true` | terminal checks, notices and [updates](usage.md#updates) |
 | `auto_update` | `true`, `false` | `true` | eligible pip, uv tool, pipx, `install.sh`; `false` for notices only |
 | `status_line` | `{"command": "...", "timeout_s": 5, "refresh_s": 30}` | none | user-only shell command whose first stdout line is shown above the footer (ANSI colors kept, clipped to terminal width); runs in the background at session start, after each turn, on `/model` and `/effort`, and every `refresh_s` seconds while idle. `footer_command` is accepted as an alias |
@@ -522,7 +523,7 @@ numbers and usage totals remain cumulative. `max_cost_usd` still limits the tota
 | `FREEHAND_NO_UPDATE_CHECK` | set to `1`: no check, notice or automatic install |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | API keys; any other name can be set with `api_key_env` |
 | `VISUAL`, `EDITOR` | the editor `/context` and Ctrl-G open |
-| `FREEHAND_INSTALL_SPEC` | for `install.sh`: what to install instead of the GitHub source, such as a local checkout |
+| `FREEHAND_INSTALL_SPEC` | for `install.sh`: what to install instead of the PyPI release, such as a local checkout |
 
 An entry of `mcp_servers` is `{"command": "...", "args": [...], "env": {...}}` for a server started as a process,
 or `{"url": "...", "headers": {...}}` for one over HTTP. `${NAME}` in `env` and `headers` values is read from the

@@ -458,14 +458,32 @@ when the working directory is your home directory.
 
 ## Updates
 
-Interactive terminals check PyPI in the background at startup and during long sessions. Terminals sharing a
-Freehand home make at most one request every 24 hours, even if several are open. A check never interrupts the
-current session to announce or install a new version. The standalone web interface does not check separately.
+**The default channel is `release`.** A fresh `install.sh` install gets the latest final release from PyPI.
+With `update_channel` unset or set to `"release"` in `~/.freehand/config.json`, `freehand update`, automatic
+updates and terminal notices also follow final releases, not prereleases or GitHub `main`.
 
-**New default `install.sh` installations on macOS and Linux update automatically.** Freehand installs
-that release's matching GitHub tag in a separate directory, checks `freehand --version`, then switches the launcher
-for future sessions. Running sessions keep their version. An installation failure leaves the current launcher in
-place. An explicit `freehand update` still installs from GitHub `main`.
+**If you used `install.sh` and want to keep following `main`,** add this setting to `~/.freehand/config.json`
+and run `freehand update`. This advanced option is only available in the file, not on the settings page.
+
+```json
+{
+  "update_channel": "main"
+}
+```
+
+On `main`, `freehand update` installs the latest commit from GitHub. The terminal checks whether `main` has
+advanced beyond the Git commit recorded by the installer. If there's no commit ID (as with a PyPI wheel), run
+`freehand update` once to get a Git build. **Commits are never installed automatically**, even with
+`"auto_update": true`. To switch back, remove `update_channel` or set it to `"release"` and run `freehand update`.
+
+Interactive terminals check in the background at startup and during long sessions. Terminals sharing a Freehand
+home check at most once every 24 hours per channel. A notice appears at the next start, never in the middle of a
+session. The standalone web interface does not check separately.
+
+On the `release` channel, **new default `install.sh` installations on macOS and Linux update automatically.**
+Freehand installs the release's matching GitHub tag in a separate directory, checks `freehand --version`, then
+switches the launcher for future sessions. Running sessions keep their version. An installation failure leaves
+the current launcher in place.
 
 **Direct `pip install freehand-ai` installs in writable virtual environments or the Python user site also update
 by default.** Freehand downloads the exact release wheel from public PyPI and waits up to a day for CLI sessions
@@ -478,7 +496,9 @@ with `python -m pip install --force-reinstall freehand-ai` in the same environme
 sessions exit, Freehand confirms the manager still targets this installation and asks it to upgrade that tool to
 the exact release. The manager may update dependencies in the tool environment. These are in-place updates without
 `--rollback`. If a tool is pinned, its receipt is unrecognized, or the manager cannot confirm the target directory,
-use the original manager to update manually.
+use the original manager to update manually. Switching between a Git or archive install and a release can
+reinstall the tool. If you need a particular Python version or extra packages, use the original manager with
+those options when switching sources.
 
 Set `"auto_update": false` in `~/.freehand/config.json` for notices only, especially if using a private package
 index or pinned environment. pip does not record the index or the original version constraint. Older releases need
@@ -489,7 +509,8 @@ source installs stay manual. If an update is still available at the next start, 
 Freehand 0.2.2 is available: freehand update
 ```
 
-`"update_check": false` or `FREEHAND_NO_UPDATE_CHECK=1` disables checking, notices and automatic installation.
+`"update_check": false` or `FREEHAND_NO_UPDATE_CHECK=1` disables checking, notices and automatic installation
+on either channel. You can still run `freehand update` manually.
 Headless runs (`freehand -p`) and source checkouts never check. A repository cannot change these settings.
 
 For managed installs, `freehand update --rollback` restores the previous launcher offline without changing settings

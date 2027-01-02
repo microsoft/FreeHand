@@ -41,6 +41,10 @@ def installation() -> tuple[Path, str] | None:
             return None
         prefix = Path(sys.prefix)
         if (prefix / 'uv-receipt.toml').exists() or (prefix / 'pipx_metadata.json').exists():
+            from freehand import managed
+            # A script install from PyPI also has a plain uv receipt, but only its launcher should move.
+            if managed.layout():
+                return None
             name = tool_updates.manager()
             if name and root.is_relative_to(prefix.resolve()):
                 return root, name
@@ -49,11 +53,6 @@ def installation() -> tuple[Path, str] | None:
     except (OSError, PackageNotFoundError, ValueError):
         pass
     return None
-
-
-def location() -> Path | None:
-    current = installation()
-    return current[0] if current and current[1] == 'pip' else None
 
 
 @contextlib.contextmanager

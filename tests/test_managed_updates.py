@@ -50,8 +50,10 @@ ln -s "$app" "$UV_TOOL_BIN_DIR/freehand"
     return launcher
 
 
-def test_installer_defaults_to_managed_updates(installed, monkeypatch):
+@pytest.mark.parametrize('settings', [{}, {'update_channel': 'release'}])
+def test_installer_defaults_to_managed_updates(installed, monkeypatch, settings):
     from freehand import managed
+    session.write_settings(settings)
     before = installed.resolve()
     started = []
     monkeypatch.setattr(managed, 'start', started.append)
@@ -109,12 +111,25 @@ def test_rollback_does_not_call_the_installer(installed, monkeypatch):
     assert installed.resolve() == before and not calls.exists()
 
 
-def test_explicit_update_still_works_when_automatic_updates_are_off(installed):
-    session.write_settings({'auto_update': False})
+@pytest.mark.parametrize('settings,source', [
+    ({}, '--prerelease disallow freehand-ai'),
+    ({'update_channel': 'release'}, '--prerelease disallow freehand-ai'),
+    ({'update_channel': 'main'}, 'git+https://github.com/microsoft/FreeHand@main'),
+])
+def test_explicit_update_still_works_when_automatic_updates_are_off(installed, settings, source):
+    session.write_settings({'auto_update': False, **settings})
     old = installed.resolve()
     assert cli.main(['update']) == 0
     assert installed.resolve() != old and old.exists()
-    assert (installed.parent / 'calls').read_text().splitlines()[-1].endswith(cli.SOURCE)
+    assert (installed.parent / 'calls').read_text().splitlines()[-1].endswith(source)
+
+
+def test_switching_to_main_blocks_a_pending_release_install(installed):
+    from freehand import managed
+    session.write_settings({'update_channel': 'main', 'auto_update': True})
+    before = installed.resolve()
+    assert not managed.upgrade(LATEST)
+    assert installed.resolve() == before
 
 
 @pytest.mark.parametrize('reason', ['ordinary', 'env', 'setting', 'invalid', 'stale'])

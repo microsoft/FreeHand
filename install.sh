@@ -7,7 +7,11 @@
 # stay under uv's control; never silently enroll them in automatic updates.
 set -eu
 
-spec="${FREEHAND_INSTALL_SPEC:-git+https://github.com/microsoft/FreeHand}"
+if [ -n "${FREEHAND_INSTALL_SPEC:-}" ]; then
+    set -- "$FREEHAND_INSTALL_SPEC"
+else
+    set -- --prerelease disallow freehand-ai
+fi
 caller_path="$PATH"     # the PATH of the shell that ran this, which is where `freehand` is typed next
 
 if ! command -v uv >/dev/null 2>&1; then
@@ -39,7 +43,7 @@ case "$current" in
         exec "$launcher" update ;;
 esac
 if [ -n "${FREEHAND_INSTALL_SPEC:-}" ] || [ -e "$launcher" ] || [ -L "$launcher" ]; then
-    uv tool install --upgrade --python 3.12 "$spec"
+    uv tool install --upgrade --python 3.12 "$@"
 else
     mkdir -p "$versions"
     build="$(mktemp -d "$versions/build.XXXXXXXX")"
@@ -47,7 +51,7 @@ else
     uv_path="$(command -v uv)"
     case "$uv_path" in /*) ;; *) uv_path="$PWD/$uv_path" ;; esac
     ln -s "$uv_path" "$build/uv"
-    UV_TOOL_DIR="$build/tools" UV_TOOL_BIN_DIR="$bin_dir" uv tool install --upgrade --python 3.12 "$spec"
+    UV_TOOL_DIR="$build/tools" UV_TOOL_BIN_DIR="$bin_dir" uv tool install --upgrade --python 3.12 "$@"
     echo 'Automatic updates default to on. Set "auto_update": false in ~/.freehand/config.json for notices only.'
 fi
 echo

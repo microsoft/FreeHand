@@ -126,13 +126,64 @@ def test_the_bundled_cli_tells_the_model_a_command_that_reaches_its_mcp_servers(
 def test_update_uses_the_installer(tmp_path):
     pkg = tmp_path / "lib" / "python3.12" / "site-packages" / "freehand" / "__init__.py"
     pkg.parent.mkdir(parents=True)
-    pip = [sys.executable, "-m", "pip", "install", "--upgrade", "--force-reinstall"]
-    assert cli.update_command(tmp_path, pkg) == pip + ["git+https://github.com/microsoft/FreeHand"]
+    pip = [sys.executable, "-m", "pip", "install", "--upgrade"]
+    assert cli.update_command(tmp_path, pkg) == pip + ["freehand-ai"]
     (tmp_path / "pipx_metadata.json").write_text("{}")
     assert cli.update_command(tmp_path, pkg) == ["pipx", "upgrade", "freehand-ai"]
     (tmp_path / "uv-receipt.toml").write_text("")
-    assert cli.update_command(tmp_path, pkg) == ["uv", "tool", "upgrade", "freehand-ai"]
+    assert cli.update_command(tmp_path, pkg) == ["uv", "tool", "upgrade", "freehand-ai", "--prerelease", "disallow"]
     assert cli.update_command(tmp_path, Path(freehand.__file__)) is None     # this source checkout
+
+
+@pytest.mark.parametrize("installer", ["pip", "uv", "pipx"])
+@pytest.mark.parametrize("channel,origin_kind", [
+    (None, "vcs_info"), ("release", "vcs_info"), (None, "archive_info"), ("release", "archive_info"), ("main", None),
+])
+def test_manual_update_switches_source_even_if_the_package_version_did_not_change(
+        tmp_path, monkeypatch, capsys, installer, channel, origin_kind):
+    from importlib import metadata
+    from types import SimpleNamespace
+
+    package = tmp_path / "site-packages" / "freehand" / "__init__.py"
+    monkeypatch.setattr(freehand, "__file__", str(package))
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    if installer != "pip":
+        (tmp_path / {"uv": "uv-receipt.toml", "pipx": "pipx_metadata.json"}[installer]).touch()
+    settings = {"update_check": False}
+    if channel:
+        settings["update_channel"] = channel
+    session.write_settings(settings)
+    monkeypatch.setenv("FREEHAND_NO_UPDATE_CHECK", "1")
+    monkeypatch.setenv("PIP_PRE", "1")
+    monkeypatch.setenv("UV_PRERELEASE", "allow")
+    origin = None
+    if origin_kind == "archive_info":
+        origin = json.dumps({"url": "https://github.com/microsoft/FreeHand/archive/refs/heads/main.zip",
+                             "archive_info": {}})
+    elif origin_kind == "vcs_info":
+        origin = json.dumps({"vcs_info": {"vcs": "git", "commit_id": "a" * 40}})
+    monkeypatch.setattr(metadata, "distribution", lambda name: SimpleNamespace(read_text=lambda path: origin))
+    monkeypatch.setattr(cli.shutil, "which", lambda name: name)
+    calls = []
+    monkeypatch.setattr(cli.subprocess, "call", lambda cmd, env: calls.append((cmd, env)) or 0)
+    assert cli.cmd_update(None) == 0
+    source = "git+https://github.com/microsoft/FreeHand@main" if channel == "main" else "freehand-ai"
+    if sys.platform == "win32":
+        assert not calls
+        command = capsys.readouterr().out.strip()
+        if channel != "main" and installer != "uv":
+            assert "$env:PIP_PRE='0'" in command and "$env:UV_PRERELEASE='disallow'" in command
+            command = command.removesuffix(" }")
+    else:
+        cmd, env = calls[0]
+        if channel != "main" and installer != "uv":
+            assert env["PIP_PRE"] == "0" and env["UV_PRERELEASE"] == "disallow"
+        command = " ".join(cmd)
+    if channel != "main" and installer == "uv":
+        assert "--prerelease disallow" in command
+    assert command.endswith(" " + source)
+    assert {"pip": "-m pip install --upgrade --force-reinstall", "uv": "uv tool install --upgrade --reinstall",
+            "pipx": "pipx install --force"}[installer] in command
 
 
 @pytest.mark.skipif(os.name == "nt", reason="install.sh is for macOS and Linux; Windows has install.ps1")
@@ -157,8 +208,7 @@ def test_install_sh_says_how_to_reach_freehand_when_its_directory_is_not_on_path
 
 
 @pytest.mark.skipif(os.name == "nt", reason="install.sh is for macOS and Linux; Windows has install.ps1")
-def test_install_sh_builds_from_the_github_source_unless_told_otherwise(tmp_path):
-    # Freehand is not on PyPI yet, so the one-line install must not ask uv for a package it cannot find there.
+def test_install_sh_uses_final_releases_unless_told_otherwise(tmp_path):
     import os
     import subprocess
     fake = tmp_path / "fake-bin"
@@ -172,7 +222,7 @@ def test_install_sh_builds_from_the_github_source_unless_told_otherwise(tmp_path
     run = lambda **extra: subprocess.run(["/bin/sh", str(script)], capture_output=True, text=True, check=True,
                                          env={**env, "PATH": f"{fake}:/usr/bin:/bin", **extra})
     run()
-    assert "tool install --upgrade --python 3.12 git+https://github.com/microsoft/FreeHand" in log.read_text()
+    assert log.read_text().splitlines()[-1] == "tool install --upgrade --python 3.12 --prerelease disallow freehand-ai"
     log.unlink()
     run(FREEHAND_INSTALL_SPEC=str(tmp_path / "checkout"))
     assert f"tool install --upgrade --python 3.12 {tmp_path / 'checkout'}" in log.read_text()
@@ -234,6 +284,10 @@ def test_windows_update_respects_installer_without_replacing_a_running_exe(tmp_p
     if installer == "checkout":
         assert "upgrade" not in message and "file:///" not in message
     assert expected[installer] in message
+    if installer in ("pip", "pipx"):
+        assert "$env:PIP_PRE='0'" in message and "$env:UV_PRERELEASE='disallow'" in message
+    if installer == "uv":
+        assert "--prerelease disallow" in message
     assert "--force-reinstall" not in message
 
 

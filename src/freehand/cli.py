@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from freehand.runtime import auth, osutil, providers
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DIST = "freehand-ai"                 # the distribution name; the command and the package are called freehand
 SOURCE = "git+https://github.com/microsoft/FreeHand"
+MAIN = f"{SOURCE}@main"
 CHECK_MODEL = "gpt-6.1-sol"          # live checks use this model by default, not the benchmark model (gpt-6-astra)
 # `freehand login <service>` saves an API key under the variable the provider reads it from.
 KEY_SERVICES = {
@@ -1265,23 +1267,37 @@ def cmd_stats(args: argparse.Namespace) -> int:
     return 0
 
 
-def update_command(prefix: Path, package_file: Path) -> list[str] | None:
+def install_origin() -> dict[str, Any]:
+    from importlib import metadata
+    try:
+        origin = json.loads(metadata.distribution(DIST).read_text("direct_url.json") or "{}")
+    except (metadata.PackageNotFoundError, OSError, ValueError):
+        return {}
+    return origin if isinstance(origin, dict) else {}
+
+
+def update_command(prefix: Path, package_file: Path, *, reinstall: str | None = None) -> list[str] | None:
     """How to upgrade this installation, judged by what installed it; None for a source checkout."""
     if "site-packages" not in package_file.resolve().parts:
         return None
     if (prefix / "uv-receipt.toml").exists():
-        return ["uv", "tool", "upgrade", DIST]
+        policy = [] if reinstall == MAIN else ["--prerelease", "disallow"]
+        if reinstall:
+            return ["uv", "tool", "install", "--upgrade", "--reinstall", *policy, reinstall]
+        return ["uv", "tool", "upgrade", DIST, *policy]
     if (prefix / "pipx_metadata.json").exists():
+        if reinstall:
+            return ["pipx", "install", "--force", "--pip-args=--force-reinstall", reinstall]
         return ["pipx", "upgrade", DIST]
-    # pip keeps an installation from a Git URL whose version has not changed, which is most new commits
-    return [sys.executable, "-m", "pip", "install", "--upgrade", "--force-reinstall", SOURCE]
+    pip = [sys.executable, "-m", "pip", "install", "--upgrade"]
+    return [*pip, "--force-reinstall", reinstall] if reinstall else [*pip, DIST]
 
 
 def cmd_update(args: argparse.Namespace) -> int:
     if sys.platform == "win32" and getattr(sys, "frozen", False):
         print("This CLI ships with Freehand Desktop. Check for updates in Desktop, or rebuild a local build.")
         return 0
-    from freehand import managed, pip_updates
+    from freehand import managed, updates
     rollback = getattr(args, "rollback", False)
     if managed.layout() is not None:
         if managed.upgrade(rollback=rollback):
@@ -1293,34 +1309,42 @@ def cmd_update(args: argparse.Namespace) -> int:
         print("Rollback requires a managed install.sh installation.", file=sys.stderr)
         return 1
     import freehand
-    cmd = update_command(Path(sys.prefix), Path(freehand.__file__))
-    if pip_updates.location():
-        cmd = [sys.executable, "-m", "pip", "install", "--upgrade", DIST]
+    origin = install_origin()
+    # An upgrade can reuse a Git or archive URL, or keep an installed prerelease with a higher version.
+    reinstall = None
+    if updates.channel() == "main":
+        reinstall = MAIN
+    elif "vcs_info" in origin or "archive_info" in origin or not updates._version(__version__):
+        reinstall = DIST
+    cmd = update_command(Path(sys.prefix), Path(freehand.__file__), reinstall=reinstall)
     if cmd is None:
         print(f"Freehand {__version__} runs from a source checkout at {Path(freehand.__file__).resolve().parents[2]}; "
               "update it with git pull.")
         return 0
+    # pip has no --no-pre flag. Override user defaults for this command only, including both pipx backends.
+    policy = {} if reinstall == MAIN or cmd[0] == "uv" else {"PIP_PRE": "0", "UV_PRERELEASE": "disallow"}
     if sys.platform == "win32":
-        from importlib import metadata
         # install.ps1 installs the checkout into site-packages, with a uv receipt just like an index install.
-        with contextlib.suppress(metadata.PackageNotFoundError, OSError, ValueError):
-            origin = json.loads(metadata.distribution(DIST).read_text("direct_url.json") or "{}")
-            if isinstance(origin, dict) and "dir_info" in origin:
-                print(r"Close running Freehand sessions, update your checkout and rerun .\install.ps1 in PowerShell.")
-                return 0
+        if "dir_info" in origin:
+            print(r"Close running Freehand sessions, update your checkout and rerun .\install.ps1 in PowerShell.")
+            return 0
         # Windows locks the running launcher. Let PowerShell replace it after this process exits.
         if cmd[0] == sys.executable:
             python = sys.executable.replace("'", "''")
-            command = f"& '{python}' -m pip install --upgrade {DIST}"
+            command = f"& '{python}' {' '.join(cmd[1:])}"
         else:
             command = " ".join(cmd)
+        if policy:
+            env = " ".join(f"$env:{k}='{v}';" for k, v in policy.items())
+            command = f"powershell -NoProfile -Command {{ {env} {command} }}"
         print(f"Close running Freehand sessions, then run in PowerShell:\n  {command}")
         return 0
+    command = shlex.join([*(f"{k}={v}" for k, v in policy.items()), *cmd])
     if not shutil.which(cmd[0]) and not Path(cmd[0]).is_absolute():
-        print(f"Freehand was installed with {cmd[0]}, which is not on PATH. Run: {' '.join(cmd)}", file=sys.stderr)
+        print(f"Freehand was installed with {cmd[0]}, which is not on PATH. Run: {command}", file=sys.stderr)
         return 1
-    print(f"Freehand {__version__}: {' '.join(cmd)}")
-    return subprocess.call(cmd)
+    print(f"Freehand {__version__}: {command}")
+    return subprocess.call(cmd, env={**os.environ, **policy})
 
 
 # Git Bash's own window (mintty) hands a program pipes rather than a console, and the interface needs a console.

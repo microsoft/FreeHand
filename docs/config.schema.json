@@ -68,11 +68,15 @@
       "description": "Use a model call to name new sessions after the first exchange.",
       "enum": ["auto", "off"], "default": "auto"
     },
+    "update_channel": {
+      "description": "Follow final releases or GitHub main. Commits on main are never installed automatically.",
+      "enum": ["release", "main"], "default": "release"
+    },
     "update_check": {
-      "description": "Check for newer releases at terminal startup.", "type": "boolean", "default": true
+      "description": "Check the selected channel for updates at terminal startup.", "type": "boolean", "default": true
     },
     "auto_update": {
-      "description": "Install updates in the background on eligible pip, uv tool, pipx or install.sh installs.",
+      "description": "Install releases in the background on eligible pip, uv tool, pipx or install.sh installs.",
       "type": "boolean", "default": true
     },
     "progress_updates": {

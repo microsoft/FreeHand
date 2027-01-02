@@ -39,7 +39,7 @@ def test_index_pip_is_automatic_by_default(pip_install, monkeypatch):
     monkeypatch.setattr(pip, 'start', calls.append)
     updates.check_later().join(10)
     assert calls == ['999.0.0']
-    assert pip.location() == site
+    assert pip.installation() == (site, 'pip')
     assert not updates.check_later()
 
 
@@ -71,7 +71,7 @@ def test_manual_pip_update_keeps_the_distribution(pip_install, monkeypatch):
     if sys.platform == 'win32':
         pytest.skip('Windows prints the separate PowerShell command, covered in test_packaging')
     calls = []
-    monkeypatch.setattr(cli.subprocess, 'call', lambda cmd: calls.append(cmd) or 0)
+    monkeypatch.setattr(cli.subprocess, 'call', lambda cmd, env: calls.append(cmd) or 0)
     assert cli.cmd_update(None) == 0
     assert calls == [[sys.executable, '-m', 'pip', 'install', '--upgrade', cli.DIST]]
 
@@ -136,12 +136,12 @@ def tool_install(pip_install, request):
 
 
 def test_tool_update_by_default(tool_install, monkeypatch):
-    pip, _, _ = tool_install
+    pip, manager, prefix = tool_install
     calls = []
     monkeypatch.setattr(pip, 'start', calls.append)
     updates.check_later().join(10)
     assert calls == ['999.0.0']
-    assert pip.location() is None  # Don't replace the manager with a direct pip install.
+    assert pip.installation() == (prefix / 'lib' / 'site-packages', manager)
 
 
 @pytest.mark.parametrize('case', ['ok', 'wrong_home', 'disabled', 'busy', 'pinned', 'missing', 'changed'])
@@ -191,3 +191,78 @@ def test_tool_updates_preserve_manager_and_target(tool_install, monkeypatch, cas
             return
     assert pip.install('999.0.0') == (case == 'ok')
     assert len(calls) == (1 if case == 'ok' else 0)
+
+
+def test_switching_to_main_blocks_a_pending_pip_update(pip_install, monkeypatch):
+    pip, _, _ = pip_install
+    session.write_settings({'update_channel': 'main', 'auto_update': True})
+    monkeypatch.setattr(pip.subprocess, 'run', lambda *args, **kwargs: pytest.fail('unexpected pip command'))
+    assert not pip.install('999.0.0')
+
+
+def test_script_install_from_pypi_is_not_an_in_place_tool_update(pip_install, monkeypatch):
+    from freehand import managed
+    pip, _, _ = pip_install
+    receipt = Path(sys.prefix) / 'uv-receipt.toml'
+    receipt.write_text('[tool]\nrequirements = [{ name = "freehand-ai" }]\n')
+    assert pip.installation()
+    monkeypatch.setattr(managed, 'layout', lambda: receipt.parents[2])
+    assert not pip.installation()
+
+
+@pytest.mark.parametrize('settings', [{}, {'update_channel': 'release'}])
+def test_manual_pip_installs_final_even_with_pre_enabled_and_replaces_same_version_archive(
+        tmp_path, monkeypatch, settings):
+    import os
+    import subprocess
+    import venv
+    import zipfile
+
+    def wheel(directory, version, contents):
+        directory.mkdir(exist_ok=True)
+        path = directory / f'freehand_ai-{version}-py3-none-any.whl'
+        info = f'freehand_ai-{version}.dist-info'
+        with zipfile.ZipFile(path, 'w') as archive:
+            archive.writestr('freehand/__init__.py', contents)
+            archive.writestr(f'{info}/METADATA', f'Metadata-Version: 2.1\nName: freehand-ai\nVersion: {version}\n')
+            archive.writestr(f'{info}/WHEEL', 'Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
+            archive.writestr(f'{info}/RECORD', '')
+        return path
+
+    index = tmp_path / 'index'
+    wheel(index, '998.0.0', 'release')
+    wheel(index, '999.0.0rc1', 'prerelease')
+    direct = wheel(tmp_path, '998.0.0', 'archive')
+    prefix = tmp_path / 'venv'
+    venv.create(prefix, with_pip=True)
+    python = prefix / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    site = Path(subprocess.check_output([python, '-c', 'import sysconfig;print(sysconfig.get_path("purelib"))'],
+                                        text=True).strip())
+    package = site / 'freehand' / '__init__.py'
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setattr(freehand, '__file__', str(package))
+    # Run the installation even on Windows: this disposable interpreter has no locked launcher.
+    monkeypatch.setattr(cli, 'sys', SimpleNamespace(platform='linux', executable=str(python), prefix=str(prefix)))
+    session.write_settings(settings)
+    config = tmp_path / 'pip.conf'
+    config.write_text('[install]\npre = true\n')
+    monkeypatch.setenv('PIP_CONFIG_FILE', str(config))
+    monkeypatch.setenv('PIP_NO_INDEX', '1')
+    monkeypatch.setenv('PIP_FIND_LINKS', str(index))
+    monkeypatch.setenv('PIP_PRE', '1')
+    assert cli.cmd_update(None) == 0
+    assert package.read_text() == 'release'
+
+    # A previously installed higher candidate must not count as satisfying the release request.
+    subprocess.run([python, '-m', 'pip', 'install', '--upgrade', cli.DIST], check=True)
+    assert package.read_text() == 'prerelease'
+    monkeypatch.setattr(cli, '__version__', '999.0.0rc1')
+    assert cli.cmd_update(None) == 0
+    assert package.read_text() == 'release'
+
+    monkeypatch.setattr(cli, '__version__', '998.0.0')
+    subprocess.run([python, '-m', 'pip', 'install', '--force-reinstall', direct], check=True)
+    assert package.read_text() == 'archive' and 'archive_info' in cli.install_origin()
+    assert cli.cmd_update(None) == 0
+    assert package.read_text() == 'release' and not cli.install_origin()
+    assert os.environ['PIP_PRE'] == '1'

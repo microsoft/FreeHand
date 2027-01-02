@@ -1,6 +1,7 @@
-"""The daily check for a newer release and its line in the terminal."""
+"""Daily release and main checks and their notices in the terminal."""
 from __future__ import annotations
 
+import io
 import json
 import threading
 import time
@@ -140,9 +141,9 @@ def test_sessions_that_start_together_check_once(publish, monkeypatch):
     barrier = threading.Barrier(4)
     claim = updates._claim_check
 
-    def together():                                          # every session has passed the first look by now
+    def together(path):                                      # every session has passed the first look by now
         barrier.wait(10)
-        return claim()
+        return claim(path)
     monkeypatch.setattr(updates, "_claim_check", together)
     monkeypatch.setattr(updates, "_checked_today", lambda state, real=updates._checked_today:
                         threading.current_thread() is not threading.main_thread() and real(state))
@@ -221,3 +222,81 @@ def test_a_headless_run_does_not_check(publish, isolated_home, tmp_path, monkeyp
     monkeypatch.setattr(ui, "run_headless", lambda *args, **kwargs: (0, "done"))
     assert cli.run_print("hello", tmp_path, {"auth": "none"}, True) == 0
     assert not (isolated_home / "update.json").exists()
+
+
+@pytest.fixture
+def main_build(publish, monkeypatch):
+    from importlib import metadata
+    from types import SimpleNamespace
+
+    session.write_settings({"update_channel": "main", "auto_update": True})
+    origin = {"url": "https://github.com/microsoft/FreeHand.git",
+              "vcs_info": {"vcs": "git", "commit_id": "a" * 40}}
+    dist = SimpleNamespace(read_text=lambda name: json.dumps(origin) if name == "direct_url.json" else None)
+    monkeypatch.setattr(metadata, "distribution", lambda name: dist)
+    return origin
+
+
+def test_main_checks_ancestry_not_versions_and_only_notifies_for_the_build_checked(main_build, monkeypatch):
+    from freehand import managed, pip_updates
+
+    started, asked = [], []
+    monkeypatch.setattr(managed, "start", started.append)
+    monkeypatch.setattr(pip_updates, "start", started.append)
+    monkeypatch.setattr(pip_updates, "installation", lambda: True)
+
+    def compare(url, timeout):
+        asked.append(url)
+        return io.BytesIO(json.dumps({"status": "ahead", "commits": [{"sha": "b" * 40}]}).encode())
+
+    session.write_settings({"update_channel": "release", "auto_update": False})
+    assert check() and NEWER in updates.notice()
+    session.write_settings({"update_channel": "main", "auto_update": True})
+    assert updates.notice() is None
+    monkeypatch.setattr(updates.urllib.request, "urlopen", compare)
+    assert check() and not check()
+    assert asked == [f"https://api.github.com/repos/microsoft/FreeHand/compare/{'a' * 40}...main"]
+    assert updates.newer() == "b" * 40
+    notice = updates.notice()
+    assert "main" in notice and "bbbbbbb" in notice and "freehand update" in notice
+    assert not started
+    main_build["vcs_info"]["commit_id"] = "b" * 40
+    assert updates.notice() is None
+    main_build["vcs_info"]["commit_id"] = "c" * 40
+    assert updates.notice() is None  # a different build might be even newer
+    session.write_settings({})
+    assert not check() and NEWER in updates.notice()
+
+
+@pytest.mark.parametrize("status,sha", [("identical", "a" * 40), ("behind", "b" * 40), ("diverged", "b" * 40),
+                                        ("ahead", "a" * 40), ("ahead", "bad\x1b[31m"), ("offline", None)])
+def test_main_does_not_offer_a_commit_without_evidence_it_is_newer(main_build, monkeypatch, status, sha):
+    asked = []
+
+    def compare(url, timeout):
+        asked.append(url)
+        if status == "offline":
+            raise OSError("offline")
+        return io.BytesIO(json.dumps({"status": status, "commits": [{"sha": sha}]}).encode())
+
+    monkeypatch.setattr(updates.urllib.request, "urlopen", compare)
+    assert check() and not check()
+    assert len(asked) == 1 and updates.notice() is None
+
+
+@pytest.mark.parametrize("how", ["setting", "env", "missing", "invalid", "fork"])
+def test_main_skips_checks_when_disabled_or_the_commit_is_unknown(main_build, monkeypatch, how):
+    if how == "setting":
+        session.write_settings({"update_channel": "main", "update_check": False})
+    elif how == "env":
+        monkeypatch.setenv("FREEHAND_NO_UPDATE_CHECK", "1")
+    elif how == "missing":
+        main_build.clear()
+    elif how == "fork":
+        main_build["url"] = "https://example.org/private/FreeHand.git"
+    else:
+        main_build["vcs_info"]["commit_id"] = "not-a-commit"
+    asked = []
+    monkeypatch.setattr(updates.urllib.request, "urlopen", lambda url, timeout: asked.append(url))
+    check()
+    assert not asked and updates.notice() is None

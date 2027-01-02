@@ -53,9 +53,11 @@ boundary around Freehand, and inside it every decision is the model's.
   - at most once a day when it starts, and when you run `freehand models --sync`, Freehand reads `model_catalog_url`
     (default `https://models.dev/api.json`) for model prices and limits: a plain GET that carries nothing about you
     or your sessions beyond the `freehand/<version>` user agent (set it to `null` in `config.json` to disable);
-  - an interactive terminal session asks PyPI (`https://pypi.org/pypi/freehand-ai/json`) for the latest release, at most
-    once a day (`"update_check": false` or `FREEHAND_NO_UPDATE_CHECK=1` turns it off; headless runs and source checkouts
-    never ask). New default `install.sh` installs also use uv to install the matching GitHub tag and its dependencies
+  - an interactive terminal session asks PyPI (`https://pypi.org/pypi/freehand-ai/json`) for the latest release.
+    With `"update_channel": "main"` it instead sends the installed Freehand commit ID to GitHub's compare API
+    (`api.github.com`) to check for newer commits, without installing them. Checks run at most once a day per
+    channel (`"update_check": false` or `FREEHAND_NO_UPDATE_CHECK=1` turns them off; headless runs and source checkouts
+    never ask). On `release`, default `install.sh` installs use uv to install the matching GitHub tag and dependencies
     in the background. Eligible direct pip installs download a matching wheel from public PyPI and install only
     Freehand after CLI sessions exit. Plain uv tool and pipx installs use the original tool manager to upgrade the
     selected release and its dependencies in that environment after sessions exit.
