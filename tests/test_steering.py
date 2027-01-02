@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import threading
 
+import fake_ws
 from fake_ws import FakeResponsesWS
 from fakes import call, load_runtime, make_session, say, transcript
 
@@ -40,6 +41,34 @@ def test_a_message_sent_while_the_model_writes_steers_the_running_response(tmp_p
     assert agent.take_inbox() == [] and agent.meta["model_calls"] == 2
     journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
     assert any(e["kind"] == "user" and e.get("steered") and e["text"] == "stop, say steered" for e in journal)
+
+
+def test_failed_continuation_keeps_completed_response_usage(tmp_path, monkeypatch):
+    events = fake_ws.stream_events
+
+    def fail_second(response):
+        if response["id"] == "resp2":
+            yield {"type": "response.created", "response": {"id": "resp2"}}
+            yield {"type": "response.failed", "response": {"error": {"code": "invalid_request_error",
+                                                                     "message": "continuation failed"}}}
+            return
+        response["usage"]["input_tokens_details"] = {"cached_tokens": 80}
+        yield from events(response)
+
+    monkeypatch.setattr(fake_ws, "stream_events", fail_second)
+    srv = FakeResponsesWS([{"output": [say("First reply.")], "hold": True, "continue": []}])
+    try:
+        h, agent = steerable_agent(tmp_path, srv.url)
+        status, _ = run_and_steer(agent, srv, "write a poem", "stop")
+    finally:
+        srv.close()
+    assert status == "error" and len(srv.steers) == 1
+    assert agent.meta["model_calls"] == 1
+    assert agent.meta["input_tokens"] == 100 and agent.meta["cached_tokens"] == 80
+    assert agent.meta["output_tokens"] == 5
+    log = (h / "log" / "journal.jsonl").read_text().splitlines()
+    recorded = [row for line in log if (row := json.loads(line))["kind"] == "model_call"]
+    assert len(recorded) == 1 and recorded[0]["cached_tokens"] == 80
 
 
 def test_a_message_steered_at_a_tool_call_waits_for_the_next_call(tmp_path):
