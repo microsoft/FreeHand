@@ -63,6 +63,7 @@ own `config.json`.
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
+| `max_turns` | positive integer or `null` | `1000` | turns per headless (`-p`) run; `null` = no cap |
 | `cache_keepalive_s` | seconds | `240` | Anthropic cache refresh interval during commands; `0` or `null` disables it |
 | `cache_keepalive_max` | count or `null` | `null` | optional cap on refreshes per command |
 | `instruction_fallbacks` | list of file names | `["CLAUDE.md"]` | in a trusted folder, a directory with no `AGENTS.md` reads the first of these that exists instead; never both. `[]` turns it off |
@@ -511,8 +512,13 @@ created. Its keys, with one line each, are under `_doc` in `DEFAULT_CONFIG`
 one session only.
 
 `max_turns` limits agent loop iterations per run or user message, not across the whole session. Headless sessions
-(default `1000`) get a fresh budget on each resume; interactive sessions default to `null` (no cap). Session turn
-numbers and usage totals remain cumulative. `max_cost_usd` still limits the total cost of the session.
+get a fresh turn budget on each resume. Interactive sessions ignore the global setting and default to `null`
+(no cap). Session turn numbers and usage totals remain cumulative. `max_cost_usd` still limits the total cost of
+the session.
+
+If you already set `max_turns` in `~/.freehand/config.json`, new headless sessions now honor it. Reaching the
+limit still gives exit code `0`. To detect this in a script, use `--json` and check the final `result` event for
+`"status": "stopped_max_turns"`.
 
 ## Environment variables
 
