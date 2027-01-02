@@ -171,12 +171,21 @@ def test_making_a_connection_the_default_moves_its_badge_and_says_so(page, monke
     hero = "document.querySelector('#dialog .models-hero .status').textContent"
     assert page.eval(hero).startswith("OpenRouter")
     assert page.eval(f"Boolean({openrouter}.querySelector('.svc-default'))")
-    assert page.eval(f"{deepseek}.querySelector('button').textContent") == "Make default"
-    page.eval(f"{deepseek}.querySelector('button').click()")
+    assert not page.eval(f"{deepseek}.matches('[role=button]')")
+    toggle = f"{deepseek}.querySelector('[aria-expanded]')"
+    assert page.eval(f"{toggle}.tabIndex === 0 && !{toggle}.contains({deepseek}.querySelector('.reveal'))")
+    page.eval(f"{toggle}.focus()")
+    ui.key(page, "Enter")
+    page.wait_for(f"{toggle}.getAttribute('aria-expanded') === 'true'")
+    assert page.eval(f"document.activeElement === {toggle}")
+    ui.key(page, "Tab")
+    assert page.eval(f"document.activeElement === {deepseek}.querySelector('.reveal')")
+    assert page.eval(f"{deepseek}.querySelector('.reveal').textContent") == "Make default"
+    page.eval(f"{deepseek}.querySelector('.reveal').click()")
     page.wait_for(f"{hero}.startsWith('DeepSeek')")
     page.wait_for("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('will use DeepSeek'))")
     assert page.eval(f"Boolean({deepseek}.querySelector('.svc-default'))")
-    assert page.eval(f"{openrouter}.querySelector('button').textContent") == "Make default"
+    assert page.eval(f"{openrouter}.querySelector('.reveal').textContent") == "Make default"
     assert "deepseek" in sessions.read_settings()["api_base"]
 
 
