@@ -1022,20 +1022,27 @@ def _header(d: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def info(d: Path, *, include: Callable[[dict[str, Any]], bool] | None = None) -> dict[str, Any]:
+def info(d: Path, *, include: Callable[[dict[str, Any]], bool] | None = None,
+         defer_details: bool = False) -> dict[str, Any]:
     data = _header(d)
-    return _details(d, data) if data and (not include or include(data)) else {}
+    if not data or (include and not include(data)):
+        return {}
+    if not defer_details:
+        return _details(d, data)
+    try:
+        _activity(d, data)
+    except FileNotFoundError:  # Moved to trash during the scan.
+        return {}
+    return data
 
 
 def _details(d: Path, data: dict[str, Any]) -> dict[str, Any]:
-    try:
-        meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
-    except (FileNotFoundError, ValueError):
-        meta = {}
-    if not isinstance(meta, dict):
-        meta = {}
-    data["turns"] = meta.get("turn", 0)
-    data["updated"] = (d / ".state" / "meta.json").stat().st_mtime if meta else (d / "session.json").stat().st_mtime
+    _activity(d, data)
+    complete_row(data)
+    return data
+
+
+def _activity(d: Path, data: dict[str, Any]) -> None:
     # when the person last sent a message: what lists are ordered by, so a session does not move while it works
     try:
         records = json.loads(osutil.read_text((d / "messages.json")))
@@ -1043,11 +1050,38 @@ def _details(d: Path, data: dict[str, Any]) -> dict[str, Any]:
         data["has_messages"] = bool(records)
     except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
         data["asked"], data["has_messages"] = 0.0, False
-    data["asked"] = data["asked"] or data["updated"]
-    data["title"] = data.get("title") or first_user_text(d)
     data["path"] = d
+    if not data.get("title"):
+        data.pop("title", None)  # Distinguish an unresolved fallback from one that returned an empty title.
+    # An actual message time is enough for inclusion and ordering. The picker needs the cost and call
+    # count only when drawing a row. Sessions without a timestamp still sort by metadata as before.
+    if data["asked"]:
+        data.pop("meta", None)
+    else:
+        _metadata(data)
+        data["asked"] = data["updated"]
+
+
+def _metadata(data: dict[str, Any]) -> None:
+    d = data["path"]
+    try:
+        meta = json.loads(osutil.read_text(d / ".state" / "meta.json"))
+    except (FileNotFoundError, ValueError):
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    data["turns"] = meta.get("turn", 0)
+    path = d / ".state" / "meta.json" if meta else d / "session.json"
+    data["updated"] = path.stat().st_mtime
     data["meta"] = meta
-    return data
+
+
+def complete_row(data: dict[str, Any]) -> None:
+    """Fill in any deferred fields once, even if the fallback title is empty."""
+    if "meta" not in data:
+        _metadata(data)
+    if "title" not in data:
+        data["title"] = first_user_text(data["path"])
 
 
 def _transcript_items(d: Path) -> list[dict[str, Any]]:
@@ -1090,13 +1124,27 @@ def clip_title(line: str, limit: int = 80) -> str:
     return cut.rstrip(" ,;:-") + "…"
 
 
-def all_sessions() -> list[dict[str, Any]]:
-    """Every session the person has sent a message in, or that has run a model call; the one they wrote to last
-    first."""
+def _session_dirs(exclude: Path | None) -> Iterator[Path]:
     root = sessions_dir()
-    if not root.is_dir():
-        return []
-    found = [info(d) for d in root.iterdir() if d.is_dir() and (d / "session.json").exists()]
+    if root.is_dir():
+        for d in root.iterdir():
+            if d != exclude and d.is_dir():
+                yield d
+
+
+def has_other_sessions(current: Path) -> bool:
+    """Should an empty folder offer Ctrl+A? No need to sort or open transcripts to find out."""
+    for d in _session_dirs(current):
+        data = info(d, defer_details=True)
+        if data.get("has_messages") or data.get("turns"):
+            return True
+    return False
+
+
+def all_sessions(*, exclude: Path | None = None, defer_details: bool = False,
+                 include: Callable[[dict[str, Any]], bool] | None = None) -> list[dict[str, Any]]:
+    """Most recently written to first. With defer_details, call complete_row before displaying a session."""
+    found = (info(d, include=include, defer_details=defer_details) for d in _session_dirs(exclude))
     return sorted((s for s in found if s.get("turns") or s.get("has_messages")), key=lambda s: s["asked"],
                   reverse=True)
 
@@ -1446,14 +1494,15 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     return "\n".join(out)
 
 
-def for_cwd(cwd: Path, interactive_only: bool = True) -> list[dict[str, Any]]:
+def for_cwd(cwd: Path, interactive_only: bool = True, *, exclude: Path | None = None,
+            defer_details: bool = False) -> list[dict[str, Any]]:
     """Sessions started in *cwd* (the interactive ones, unless told otherwise), most recently used first."""
-    root = sessions_dir()
-    if not root.is_dir():
-        return []
-    found = [info(d) for d in root.iterdir() if d.is_dir()]
-    return sorted((s for s in found if s.get("cwd") == str(cwd) and (s.get("turns") or s.get("has_messages"))
-                   and (s.get("interactive") or not interactive_only)), key=lambda s: s["asked"], reverse=True)
+    folder = str(cwd)
+
+    def here(header: dict[str, Any]) -> bool:
+        return header.get("cwd") == folder and (not interactive_only or bool(header.get("interactive")))
+
+    return all_sessions(exclude=exclude, include=here, defer_details=defer_details)
 
 
 # ---- context for the first message ------------------------------------------------------------------------------- #

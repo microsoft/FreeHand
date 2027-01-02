@@ -564,8 +564,8 @@ def test_resume_across_folders_pairs_hooks_with_each_directory(tmp_path: Path) -
     second = session.create(other, interactive=True)
     with patch.object(ui.hooks, "run_event", autospec=True) as events:
         app = ui.Interactive(first, tmp_path, console=Console(file=io.StringIO()))
-        with patch.object(session, "all_sessions", return_value=[session.info(second)]), \
-                patch.object(app, "select", side_effect=[("all", None), 0]):
+        (second / "messages.json").write_text('[{"time": 1}]')
+        with patch.object(app, "select", side_effect=[("all", None), 0]):
             app.resume()
         app.end_session()
     assert [(call.args[0], call.args[1], call.kwargs["cwd"]) for call in events.call_args_list] == [
@@ -620,3 +620,21 @@ def test_instruction_fallbacks_ignores_paths_hidden_names_and_duplicates(tmp_pat
     assert session.project_files(sub) == []
     session.save_setting("instruction_fallbacks", [*bad, "RULES.md", "RULES.md"])
     assert [f.name for f in session.project_files(sub)] == ["RULES.md"]
+
+
+@pytest.mark.parametrize("pick", [0, ("rename", 0)])
+def test_resume_keeps_current_session_when_another_window_trashes_the_choice(tmp_path, pick):
+    current = session.create(tmp_path, interactive=True)
+    saved = session.create(tmp_path, interactive=True)
+    (saved / "messages.json").write_text('[{"time": 1}]', encoding="utf-8")
+    app = ui.Interactive(current, tmp_path, console=Console(file=io.StringIO()))
+
+    def select(title, rows, **kwargs):
+        assert rows[0][0] == "(no title)"
+        session.trash(saved)
+        return pick
+
+    with patch.object(app, "select", select), patch.object(app, "ask", return_value="renamed"):
+        app.resume()
+    assert app.dir == current and not saved.exists()
+    app.end_session()

@@ -15,7 +15,7 @@ import sys
 import textwrap
 import threading
 import time
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Iterator, Protocol
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.buffer import Buffer
@@ -2119,6 +2119,32 @@ def wrap(text: str, width: int) -> list[str]:
     return lines + [line] if line or not lines else lines
 
 
+class LazyRows:
+    """Resolve expensive rows once per picker, when drawn or searched."""
+
+    def __init__(self, count: int, load: Callable[[int], tuple[str, str]], *,
+                 label_width: int = 80, detail_width: int = 32) -> None:
+        self.label_width = label_width
+        self.detail_width = detail_width
+        self._rows: list[tuple[str, str] | None] = [None] * count
+        self._load = load
+
+    def __len__(self) -> int:
+        return len(self._rows)
+
+    def __iter__(self) -> Iterator[tuple[str, str]]:
+        return (self[i] for i in range(len(self)))
+
+    def __getitem__(self, i: int) -> tuple[str, str]:
+        row = self._rows[i]
+        if row is None:
+            self._rows[i] = row = self._load(i)
+        return row
+
+
+PickerRows = list[tuple[str, str]] | LazyRows
+
+
 def tab_line(names: list[str], at: int, width: int) -> Fragments:
     """The lists a picker moves between: the one in view on a band, and as many of its neighbours as fit, with a
     mark at an edge that hides more."""
@@ -2138,7 +2164,7 @@ def tab_line(names: list[str], at: int, width: int) -> Fragments:
     return out + [("class:dim", "›" if hi < len(cells) - 1 else ""), ("", "\n")]
 
 
-def picker_body(title: str, rows: list[tuple[str, str]], shown: list[int], at: int, width: int, *,
+def picker_body(title: str, rows: PickerRows, shown: list[int], at: int, width: int, *,
                 subtitle: str = "", hint: str = "", height: int | None = None,
                 tabs: tuple[list[str], int | None, str] | None = None, empty: str = "") -> Fragments:
     """What a picker draws: the question, what it is about, the rows (the chosen one marked, in the accent, on a
@@ -2159,13 +2185,23 @@ def picker_body(title: str, rows: list[tuple[str, str]], shown: list[int], at: i
     pos = shown.index(at) if at in shown else 0
     start = max(0, min(pos - PICKER_ROWS // 2, len(shown) - PICKER_ROWS))
     room = max(width - 4, 12)                                 # after the mark, and a cell free at the right edge
-    label_max = max([get_cwidth(rows[i][0]) for i in shown] or [0])
-    detail_max = max([get_cwidth(rows[i][1]) for i in shown] or [0])
+    page = shown[start:start + PICKER_ROWS]
+    # Avoid loading a full page of histories if even single-line rows cannot fit in a split terminal.
+    if height is not None and isinstance(rows, LazyRows):
+        if len(out) + len(page) + (len(shown) > PICKER_ROWS) + 2 > height:
+            return _compact_picker(title, rows, shown, at, pos, width, height, subtitle, hint, tabs, nothing)
+    measure = page if isinstance(rows, LazyRows) else shown
+    if isinstance(rows, LazyRows) and len(shown) > PICKER_ROWS:
+        # Keep details aligned across pages without measuring off-screen titles.
+        label_max = min(rows.label_width, max(room // 3, room - rows.detail_width - 2))
+    else:
+        label_max = max([get_cwidth(rows[i][0]) for i in measure] or [0])
+    detail_max = max([get_cwidth(rows[i][1]) for i in measure] or [0])
     short = len(rows) <= PICKER_SHORT
     stacked = bool(detail_max) and short and (label_max + 2 + detail_max > room or label_max > PICKER_LABEL)
     label_w = min(label_max, room if stacked or not detail_max else max(room - 14, 10))
     detail_w = 0 if stacked else max(min(detail_max, room - label_w - 2), 0)
-    for i in shown[start:start + PICKER_ROWS]:
+    for i in page:
         sel = i == at
         label, detail = rows[i]
         band = " class:band" if sel else ""
@@ -2188,24 +2224,31 @@ def picker_body(title: str, rows: list[tuple[str, str]], shown: list[int], at: i
     out.append(("class:dim", "\n " + fit(hint, max(width - 2, 8))))
     if height is not None and sum(text.count("\n") for _, text in out) + 1 > height:
         # A compact page keeps the selected choice and cancel key visible even in a split terminal.
-        out = [("class:title", f" {fit(title, max(width - 2, 1))}\n")]
-        if tabs and height >= 6:                             # which list this is matters more than what it is for
-            names, tab, across = tabs
-            where = across if tab is None else f"{names[tab]} ({tab + 1}/{len(names)})"
-            out.append(("class:dim", " " + fit(where, max(width - 2, 1)) + "\n"))
-        elif subtitle and height >= 6:
-            out.append(("class:dim", " " + fit(" ".join(subtitle.split()), max(width - 2, 1)) + "\n"))
-        count = max(1, height - len(out) - 2)
-        start = max(0, min(pos - count // 2, len(shown) - count))
-        for i in shown[start:start + count]:
-            selected = i == at
-            out += [("class:suggest.mark" if selected else "", " ❯ " if selected else "   "),
-                    ("class:suggest.selected" if selected else "class:suggest",
-                     fit(rows[i][0], max(width - 4, 1))), ("", "\n")]
-        if not shown:
-            out.append(("class:dim", nothing))
-        out.append(("class:dim", f" {pos + 1 if shown else 0} of {len(shown)}\n"))
-        out.append(("class:dim", " " + fit(hint, max(width - 2, 1))))
+        return _compact_picker(title, rows, shown, at, pos, width, height, subtitle, hint, tabs, nothing)
+    return out
+
+
+def _compact_picker(title: str, rows: PickerRows, shown: list[int], at: int, pos: int, width: int,
+                    height: int, subtitle: str, hint: str,
+                    tabs: tuple[list[str], int | None, str] | None, nothing: str) -> Fragments:
+    out = [("class:title", f" {fit(title, max(width - 2, 1))}\n")]
+    if tabs and height >= 6:                             # which list this is matters more than what it is for
+        names, tab, across = tabs
+        where = across if tab is None else f"{names[tab]} ({tab + 1}/{len(names)})"
+        out.append(("class:dim", " " + fit(where, max(width - 2, 1)) + "\n"))
+    elif subtitle and height >= 6:
+        out.append(("class:dim", " " + fit(" ".join(subtitle.split()), max(width - 2, 1)) + "\n"))
+    count = max(1, height - len(out) - 2)
+    start = max(0, min(pos - count // 2, len(shown) - count))
+    for i in shown[start:start + count]:
+        selected = i == at
+        out += [("class:suggest.mark" if selected else "", " ❯ " if selected else "   "),
+                ("class:suggest.selected" if selected else "class:suggest",
+                 fit(rows[i][0], max(width - 4, 1))), ("", "\n")]
+    if not shown:
+        out.append(("class:dim", nothing))
+    out.append(("class:dim", f" {pos + 1 if shown else 0} of {len(shown)}\n"))
+    out.append(("class:dim", " " + fit(hint, max(width - 2, 1))))
     return out
 
 
@@ -2235,7 +2278,7 @@ def _columns(app: Application[Any]) -> int:
         return 80
 
 
-def select(title: str, rows: list[tuple[str, str]], *, style: Any, subtitle: str | list[str] = "", initial: int = 0,
+def select(title: str, rows: PickerRows, *, style: Any, subtitle: str | list[str] = "", initial: int = 0,
            filterable: bool = True, input: Any = None, output: Any = None, log: ScreenLog | None = None,
            typed: tuple[str, str] | None = None, actions: dict[str, str] | None = None, keys: str = "",
            tabs: list[str] | None = None, tab_of: list[int] | None = None, tab: int = 0, across: str = "",
@@ -2261,7 +2304,7 @@ def select(title: str, rows: list[tuple[str, str]], *, style: Any, subtitle: str
         q = state["filter"].strip()
         return bool(typed and q and q not in [label for i, (label, _) in enumerate(rows) if here(i)])
 
-    def every() -> list[tuple[str, str]]:
+    def every() -> PickerRows:
         named = rows
         if tabs and state["filter"]:                         # a search result says which list it is from
             named = [(label, " · ".join(filter(None, (tabs[tab_of[i]], detail))))
@@ -2269,11 +2312,11 @@ def select(title: str, rows: list[tuple[str, str]], *, style: Any, subtitle: str
         if not (typed and offered()):
             return named
         detail = " · ".join(filter(None, (tabs[state["tab"]] if tabs else "", typed[1])))
-        return named + [(typed[0].format(state["filter"].strip()), detail)]
+        return [*named, (typed[0].format(state["filter"].strip()), detail)]
 
     def shown() -> list[int]:
         q = state["filter"].lower()
-        if tabs and not q:
+        if not q:
             found = [i for i in range(len(rows)) if here(i)]
         else:
             found = [i for i, (label, detail) in enumerate(rows) if q in label.lower() or q in detail.lower()

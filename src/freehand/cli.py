@@ -12,11 +12,14 @@ import tempfile
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from freehand import __version__, safepath
 from freehand.runtime import agent as runtime
 from freehand.runtime import auth, osutil, providers
+
+if TYPE_CHECKING:
+    from freehand.tui import PickerRows
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DIST = "freehand-ai"                 # the distribution name; the command and the package are called freehand
@@ -562,7 +565,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0 if ok and rc == 0 else 1
 
 
-def startup_select(title: str, rows: list[tuple[str, str]], **options: Any) -> int | None:
+def startup_select(title: str, rows: PickerRows, **options: Any) -> int | None:
     """A picker shown before the session's own screen exists, in the colours of the terminal it is drawn on."""
     from freehand import session, style, tui
     setting = session.load_settings().get("theme")
@@ -721,15 +724,22 @@ def pick_session(cwd: Path, wanted: str | None, latest: bool) -> Path | None:
             print(f"No single session matches {wanted!r}." if not matches else f"{wanted!r} is ambiguous.", file=sys.stderr)
             return None
         return matches[0]
-    found = session.for_cwd(cwd)
+    found = session.for_cwd(cwd, defer_details=True)
     if not found:
         print("No earlier session in this directory; starting a new one.", file=sys.stderr)
         return None
     if latest:
-        return found[0]["path"]
-    from freehand import ui
-    pick = startup_select("Resume a session", ui.session_rows(found), subtitle="Esc starts a new session")
-    return found[pick]["path"] if pick is not None else None
+        pick = 0
+    else:
+        from freehand import ui
+        pick = startup_select("Resume a session", ui.session_rows(found), subtitle="Esc starts a new session")
+        if pick is None:
+            return None
+    chosen = found[pick]["path"]
+    if not (chosen / "session.json").is_file():
+        print("That session is no longer available; starting a new one.", file=sys.stderr)
+        return None
+    return chosen
 
 
 def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, Any]) -> int:

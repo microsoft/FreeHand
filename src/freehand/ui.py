@@ -2567,7 +2567,7 @@ class Interactive:
         if key in self.overrides:                       # picked since --model/--effort: /new keeps the pick
             self.overrides[key] = value
 
-    def select(self, title: str, rows: list[tuple[str, str]], initial: int = 0, subtitle: str = "",
+    def select(self, title: str, rows: tui.PickerRows, initial: int = 0, subtitle: str = "",
                filterable: bool = True, **more: Any) -> Any:
         self.asking = title
         try:
@@ -3605,9 +3605,9 @@ class Interactive:
         it to the trash (asked first)."""
         everywhere = False
         while True:
-            found = [s for s in (session.all_sessions() if everywhere else session.for_cwd(self.cwd))
-                     if s["path"] != self.dir]
-            if not found and not everywhere and not [s for s in session.all_sessions() if s["path"] != self.dir]:
+            found = (session.all_sessions(exclude=self.dir, defer_details=True) if everywhere
+                     else session.for_cwd(self.cwd, exclude=self.dir, defer_details=True))
+            if not found and not everywhere and not session.has_other_sessions(self.dir):
                 self.say("No earlier sessions.", "dim")
                 return
             keys = ("ctrl+a this folder" if everywhere else "ctrl+a every folder") + " · ctrl+r rename · ctrl+d delete"
@@ -3622,11 +3622,14 @@ class Interactive:
                 if what == "all":
                     everywhere = not everywhere
                 elif at is not None and what == "rename":
-                    title = self.ask("Rename the session", default=str(found[at].get("title") or ""))
+                    title = self.ask("Rename the session", default=_session_title(found[at]))
                     if title:
-                        session.set_title(found[at]["path"], title)
+                        try:
+                            session.set_title(found[at]["path"], title)
+                        except FileNotFoundError:
+                            self.say("That session is no longer available.", "dim")
                 elif at is not None and what == "delete":
-                    title = tui.fit(str(found[at].get("title") or found[at]["path"].name), 50)
+                    title = tui.fit(_session_title(found[at]) or found[at]["path"].name, 50)
                     trash = short_path(auth.home() / "trash")
                     sure = self.select(f"Delete “{title}”?", [("No, keep it", ""), (
                         "Yes, delete it", f"moved to {trash}, from where it can come back")], filterable=False)
@@ -3637,6 +3640,9 @@ class Interactive:
                             self.say(f"Not deleted: {exc}", "err")
                 continue
             chosen = found[pick]
+            if not (chosen["path"] / "session.json").is_file():
+                self.say("That session is no longer available.", "dim")
+                continue
             where = Path(str(chosen.get("cwd") or self.cwd))
             moved = where != self.cwd and where.is_dir()
             self.open(chosen["path"], cwd=where if moved else self.cwd)
@@ -4012,22 +4018,34 @@ def code_blocks(text: str) -> list[tuple[str, str]]:
             for m in re.finditer(r"^ {0,3}(```|~~~)[ \t]*([^\n`]*)\n(.*?)^ {0,3}\1[ \t]*$", text, re.M | re.S)]
 
 
-def session_rows(found: list[dict[str, Any]], folders: bool = False) -> list[tuple[str, str]]:
-    rows = []
-    for s in found:
+def _session_title(s: dict[str, Any]) -> str:
+    try:
+        session.complete_row(s)
+    except FileNotFoundError:  # Moved to trash while the picker was open. Check again on selection.
+        return ""
+    return str(s["title"])
+
+
+def session_rows(found: list[dict[str, Any]], folders: bool = False) -> tui.LazyRows:
+    def row(i: int) -> tuple[str, str]:
+        s = found[i]
+        title = _session_title(s) or "(no title)"
         m = s.get("meta") or {}
         cost = ""
         if m.get("cost_known", True) and float(m.get("cost_usd") or 0) >= 0.01:
             cost = f" · {'≈' if m.get('auth') == 'chatgpt' else ''}${float(m.get('cost_usd') or 0):.2f}"
-        calls = f"{s['turns']} call{'s' * (s['turns'] != 1)}"
-        title = s["title"] or "(no title)"
+        turns = s.get("turns", 0)
+        calls = f"{turns} call{'s' * (turns != 1)}"
         if folders:                                  # the folder first, and a title short enough to leave it room
             where = short_path(Path(str(s.get("cwd") or "?")))
             where = where if len(where) <= 40 else "…" + where[-39:]          # its end tells folders apart
-            rows.append((tui.fit(title, 44), f"{where} · {tui.ago(s['asked'])} · {calls}{cost}"))
-        else:
-            rows.append((title, f"{tui.ago(s['asked'])} · {calls}{cost}"))
-    return rows
+            return tui.fit(title, 44), f"{where} · {tui.ago(s['asked'])} · {calls}{cost}"
+        return title, f"{tui.ago(s['asked'])} · {calls}{cost}"
+
+    if folders:
+        # Leave room for the folder and separator even if the date and cost have to be cut.
+        return tui.LazyRows(len(found), row, label_width=44, detail_width=43)
+    return tui.LazyRows(len(found), row)
 
 
 class JsonEvents:
