@@ -393,6 +393,7 @@ class Hub:
         self.controllers: OrderedDict[str, Controller] = OrderedDict()
         # Put back may still be visible (hover pauses the toast) when its chat leaves the idle cache.
         self.file_reverts: OrderedDict[str, dict[str, tuple[str, list[str]]]] = OrderedDict()
+        self.receipts: OrderedDict[str, str] = OrderedDict()      # see Controller.receipts
         self._requests: dict[int, set[Controller]] = {}
         self._seq_floor = 0
         self.sidebar_index = session.SidebarIndex()
@@ -540,6 +541,7 @@ class Hub:
                 c.seq = max(self._seq_floor, c.seq)
                 self.controllers[sid] = c
                 c.file_reverts = self.file_reverts.pop(sid, {})
+                c.receipts = self.receipts
             self.controllers.move_to_end(sid)
             c = self.controllers[sid]
             held = self._requests.get(threading.get_ident())
@@ -1761,9 +1763,12 @@ class Handler(BaseHTTPRequestHandler):
                 if mode not in ("steer", "queue"):
                     raise ApiError(400, "Message mode must be steer or queue.")
                 return {"result": c.send(hub.expand(c, str(data.get("text") or "")),
-                                         images[:IMAGES_MAX], mode=mode)}
+                                         images[:IMAGES_MAX], mode=mode, key=str(data.get("id") or "")[:64])}
+            if action == "fate":
+                return {"result": c.fate(str(data.get("id") or "")[:64])}
             if action == "shell":
-                return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
+                return c.shell(str(data.get("command") or ""), share=data.get("share") is not False,
+                               key=str(data.get("id") or "")[:64])
             if action == "revert-files":
                 paths = data.get("paths")
                 if not (isinstance(paths, list) and paths and all(isinstance(p, str) for p in paths)):

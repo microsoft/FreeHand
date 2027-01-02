@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
@@ -30,6 +30,7 @@ OUTPUT_MAX = 20000            # characters of a command's output sent to an inte
 TAIL_EVERY_S = 0.2            # how often a running command's output file is read for the interface
 WATCH_EVERY_S = 0.5           # how often the journal is looked at for what another Freehand process does
 IMAGES_MAX = attachments.IMAGES_MAX
+RECEIPTS_MAX = 1000           # messages whose fate a page can still ask for after a lost connection
 
 
 def doing(event: dict[str, Any], was: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -336,6 +337,9 @@ class Controller:
         # A tab can leave before a follow-up is returned. Keep it until the draft save succeeds.
         self._returns = self.dir / ".state" / "returns"
         self.pending_returns = self._read_returns()
+        # What became of each message, by the id the page gave it: "started", "queued", or "" once given back.
+        # The hub shares its own, which outlives a controller that leaves the idle cache.
+        self.receipts: OrderedDict[str, str] = OrderedDict()
         self.seq = max((event["seq"] for event in self.pending_returns.values()), default=0)
         self.titling = False
         self.asked_at = 0.0                               # when the person last sent a message that started a turn
@@ -792,9 +796,30 @@ class Controller:
         threading.Thread(target=read, name="freehand-tail", daemon=True).start()
 
     # ---- turns ---------------------------------------------------------------------------------------------------- #
-    def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None, mode: str = "steer") -> str:
+    def fate(self, key: str) -> str:
+        """What became of a message whose answer the page never got. One that has not arrived goes back to the
+        person, so a copy still on its way is refused from now on."""
+        with self.lock:
+            return self.receipts[key] if key in self.receipts else self._receipt(key, "")
+
+    def _receipt(self, key: str, result: str) -> str:
+        if key:
+            self.receipts[key] = result
+            while len(self.receipts) > RECEIPTS_MAX:
+                self.receipts.popitem(last=False)
+        return result
+
+    def _repeated(self, key: str) -> str:
+        """Under the lock: how a message that is here already was taken, or "" for a new one."""
+        if self.receipts.get(key) == "":
+            raise ControlError("Message not sent. It is kept as a draft where you wrote it.")
+        return self.receipts.get(key, "")
+
+    def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
+             key: str = "") -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
-        Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
+        Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with.
+        *key*: the page's id for this message. The same one again is the same message, not a second one."""
         if mode not in ("steer", "queue"):
             raise ControlError("Message mode must be steer or queue.")
         if isinstance(text, str):
@@ -803,6 +828,8 @@ class Controller:
                 raise ControlError("The message is empty.")
             text = text or "(see the image)"
         with self.lock:
+            if taken := self._repeated(key):
+                return taken
             if isinstance(text, Resume):
                 self.idle()  # A second click must never be queued as user input.
                 self.agent.sync()
@@ -834,6 +861,7 @@ class Controller:
                     self.deferred.append((text, list(images or [])))
                 else:
                     self.agent.queue_message(text, [p for p in parts if p])
+                self._receipt(key, "queued")
                 self.emit({"type": "queue_changed", "state": self.state()})
                 return "queued"
             if self.locked_elsewhere():
@@ -850,6 +878,7 @@ class Controller:
             self.stopping = False
             self.busy = True
             self.asked_at = time.time()
+            self._receipt(key, "started")
         if isinstance(text, str):
             self.emit({"type": "user", "text": text, "images": len(images or []), "n": self.asked_count()})
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
@@ -1305,7 +1334,7 @@ class Controller:
             raise ControlError("This waits until the model is done.")
 
     # ---- the person's own commands -------------------------------------------------------------------------------- #
-    def shell(self, command: str, share: bool = True) -> dict[str, Any]:
+    def shell(self, command: str, share: bool = True, key: str = "") -> dict[str, Any]:
         """`!command`: run in the person's shell, in the working directory; the model gets the output with the next
         message unless *share* is off. The words the model reads are the terminal interface's."""
         command = command.strip()
@@ -1314,8 +1343,11 @@ class Controller:
         box: list[Any] = []
         cancel = threading.Event()
         with self.lock:
+            if taken := self._repeated(key):
+                return {"result": taken}
             if self.shell_proc is not None:
                 raise ControlError("A shell command is already running. Stop it before starting another.")
+            self._receipt(key, "started")
             self.invalidate_suggestion()
             self.shell_proc, self.shell_cancel = box, cancel
 
@@ -1329,6 +1361,10 @@ class Controller:
             self.emit({"type": "shell_start", "command": command})
             rc, output = inputs.run_shell(command, self.cwd, int(self.agent.cfg.get("tool_output_max_chars") or 40000),
                                           started=started)
+        except BaseException:
+            with self.lock:
+                self._receipt(key, "")                    # it failed: the page shows why and gives it back
+            raise
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None
