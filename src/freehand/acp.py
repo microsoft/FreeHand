@@ -273,6 +273,8 @@ class Server:
             reply = {"result": result}
         except RpcError as exc:
             reply = {"error": {"code": exc.code, "message": exc.message}}
+        except acp_mcp.SessionBusy as exc:
+            reply = {"error": {"code": -32000, "message": str(exc)}}
         except ValueError:
             reply = {"error": {"code": -32602, "message": "Invalid session or MCP configuration."}}
         except control.ControlError:
