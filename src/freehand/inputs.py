@@ -29,20 +29,31 @@ GENERATED = re.compile(r"(^|/)(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_ca
 # names screenshots "Screenshot 2026-11-03 at 11.27.37\u202fAM.png", and a terminal escapes the plain spaces of a
 # dragged-in file but not that one.
 IMAGE_EXT_RE = re.compile(r"\.(?:png|jpe?g|gif|webp)", re.I)
-_UNQUOTED_EXT_RE = re.compile(r"\.(?:png|jpe?g|gif|webp)(?=$|[\s,.;:)!?])", re.I)
+_IMAGE_TRAILERS = ",.;:)!?"                           # may follow an unquoted path, as may a space or the end
+_FULLWIDTH_TRAILERS = "，。；：！？、（）「」『』"
 _BARRIER_RE = re.compile(r"\n|(?<!\\)(?:['\"]|(?:(?!\u00a0|\u202f)\s))")
 _WS_RE = re.compile(r"[^\S\u00a0\u202f]+")
-_IMAGE_TRAILERS = frozenset(",.;:)!?")
 
 
 def _iter_image_candidates(text: str) -> Iterable[tuple[str, bool]]:
+    found = _scan_images(text, _IMAGE_TRAILERS)
+    if any(c in text for c in _FULLWIDTH_TRAILERS):
+        # Added to the first scan, not instead of it: a path runs to its last possible end, so in "a.png,b.png。" the
+        # full-width stop makes one long name of what was a.png.
+        found = sorted({*found, *_scan_images(text, _IMAGE_TRAILERS + _FULLWIDTH_TRAILERS)})
+    for _, path, unquoted in found:
+        yield path, unquoted
+
+
+def _scan_images(text: str, trailers: str) -> Iterable[tuple[int, str, bool]]:
     """Scan image paths in O(n) while keeping left-to-right quoted and unquoted matching exact."""
+    unquoted_ext = re.compile(rf"\.(?:png|jpe?g|gif|webp)(?=$|[\s{trailers}])", re.I)
     if not IMAGE_EXT_RE.search(text):
         return
     n = len(text)
     pos = 0
     next_q = {"'": text.find("'"), '"': text.find('"')}
-    next_ext = _UNQUOTED_EXT_RE.search(text)
+    next_ext = unquoted_ext.search(text)
     seg_start = seg_end = 0
     best: list[int] | None = None
 
@@ -68,7 +79,7 @@ def _iter_image_candidates(text: str) -> Iterable[tuple[str, bool]]:
             if close - pos >= 6:
                 ext = IMAGE_EXT_RE.search(text, max(pos + 2, close - 5), close)
                 if ext and ext.end() == close:
-                    yield text[pos + 1:close], False
+                    yield pos, text[pos + 1:close], False
                     pos = close + 1
                     continue
             pos += 1
@@ -78,7 +89,7 @@ def _iter_image_candidates(text: str) -> Iterable[tuple[str, bool]]:
             pos = ws.end() if ws else pos + 1
             continue
         if next_ext is not None and next_ext.start() < pos:
-            next_ext = _UNQUOTED_EXT_RE.search(text, pos)
+            next_ext = unquoted_ext.search(text, pos)
         if next_ext is None:
             pos = next_any_q(pos, n)
             continue
@@ -98,7 +109,7 @@ def _iter_image_candidates(text: str) -> Iterable[tuple[str, bool]]:
             best = [0] * (seg_end - seg_start + 1)
             for ext in IMAGE_EXT_RE.finditer(text, seg_start, seg_end):
                 e = ext.end()
-                if e == n or text[e].isspace() or text[e] in _IMAGE_TRAILERS:
+                if e == n or text[e].isspace() or text[e] in trailers:
                     best[ext.start() - seg_start] = e
             for i in range(seg_end - 1, seg_start - 1, -1):
                 c = text[i]
@@ -113,7 +124,7 @@ def _iter_image_candidates(text: str) -> Iterable[tuple[str, bool]]:
         nxt = (pos + 2 if pos + 1 < seg_end else -1) if ch == "\\" else pos + 1
         end = best[nxt - seg_start] if nxt != -1 else 0
         if end:
-            yield text[pos:end], True
+            yield pos, text[pos:end], True
             pos = end
             continue
         pos += 1

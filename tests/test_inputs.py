@@ -144,6 +144,31 @@ def test_a_macos_screenshot_name_with_its_narrow_no_break_space_is_found(tmp_pat
     assert inputs.image_path(f"{tmp_path}/Screenshot\\ 2026-11-03\\ at\\ 11.27.37\u202fAM.png", tmp_path) is not None
 
 
+@pytest.mark.parametrize("trailing", [
+    ", what is this", "，这是什么", "。", "？", "！", "；下一张", "：说明", "、另一张",
+    "（看看）", "）", "「标注」", "」", "『标注』", "』",
+])
+def test_images_followed_by_fullwidth_punctuation_are_found(tmp_path, trailing):
+    path = tmp_path / "shot.png"
+    path.write_bytes(PNG)
+    images, problems = inputs.find_images(f"look at {path}{trailing}", tmp_path)
+    assert [p for p, _ in images] == [path] and problems == []
+
+
+@pytest.mark.parametrize("stop", "，。；：！？、（）「」『』")
+def test_fullwidth_punctuation_keeps_an_image_found_before_a_comma(tmp_path, stop):
+    for name in ("a.png", "b.png", "截图（1）.png"):
+        (tmp_path / name).write_bytes(PNG)
+
+    def found(text):
+        images, problems = inputs.find_images(text, tmp_path)
+        assert problems == []
+        return [p.name for p, _ in images]
+
+    assert found(f"a.png,b.png{stop}") == ["a.png"]
+    assert found(f"截图（1）.png{stop} b.png") == ["截图（1）.png", "b.png"]
+
+
 @pytest.mark.skipif(os.name != "nt", reason="a native Windows path")
 @pytest.mark.parametrize("quote", ["", '"'])
 def test_a_native_windows_path_names_an_image(tmp_path, quote):
