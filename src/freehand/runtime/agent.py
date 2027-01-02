@@ -582,11 +582,12 @@ def truncate_middle(text: str, limit: int, full_path: str | None) -> str:
 class ModelError(Exception):
     """An API call that failed for good. *status* 0: no answer at all (the connection, not the service)."""
 
-    def __init__(self, status: int, body: str):
+    def __init__(self, status: int, body: str, request_id: str | None = None):
         super().__init__(f"HTTP {status}: {body[:2000]}" if status else body[:2000])
         self.status = status
         self.body = body
         self.code = _auth.error_code(body)
+        self.request_id = request_id
         self.retried_s = 0.0
 
     def rejects_transcript_edit(self) -> bool:
@@ -1348,7 +1349,7 @@ class Agent:
     def _gave_up(self, last: Exception | None, local: bool = False) -> ModelError:
         waited = f"after retrying for {self._retry_waited:.0f}s"
         if isinstance(last, ModelError):
-            err = ModelError(last.status, last.body)
+            err = ModelError(last.status, last.body, last.request_id)
         elif local:
             from urllib.parse import urlparse
             where = urlparse(str(self.cfg.get("api_base") or ""))
@@ -1368,6 +1369,8 @@ class Agent:
         from urllib.parse import urlparse
         host = urlparse(str(self.cfg.get("api_base") or "")).hostname or "the service"
         detail = error_detail(exc.body) if exc.status else exc.body
+        if exc.request_id:
+            detail += f" (request ID: {exc.request_id})"
         # a sentence ends with a full stop, unless it ends with a link, which the stop would break when clicked
         detail = detail if detail.endswith((".", "!", "?")) or re.search(r"https?://\S+$", detail) else detail + "."
         chatgpt = self.meta.get("auth") == "chatgpt"
@@ -1448,7 +1451,7 @@ class Agent:
                 reason, status = "the response could not be read", 200
             except _providers.HTTPStatusError as exc:
                 self._check_cancel()
-                last = ModelError(exc.status, exc.body)
+                last = ModelError(exc.status, exc.body, exc.request_id)
                 if exc.status == 401 and kind in ("chatgpt", "google") and not refreshed:
                     refreshed = force_refresh = True
                     continue
@@ -1463,7 +1466,7 @@ class Agent:
                 reason, detail = f"HTTP {status}", error_detail(exc.body)
             except StreamFailure as exc:
                 self._check_cancel()
-                last = ModelError(429 if exc.code == USAGE_LIMIT_CODE else 200, exc.body)
+                last = ModelError(429 if exc.code == USAGE_LIMIT_CODE else 200, exc.body, exc.request_id)
                 if (exc.code in NON_RETRYABLE_CODES or image_input_error(exc.body) or _compaction.overflow(last)
                         or (self.edited_pending and last.rejects_transcript_edit())):
                     raise last from None

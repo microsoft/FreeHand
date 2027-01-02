@@ -277,6 +277,47 @@ def test_anthropic_in_stream_permanent_error_is_not_retried(tmp_path, monkeypatc
     assert len(srv.requests) == 1
 
 
+def test_responses_stream_failure_shows_request_id_and_can_resume(tmp_path, monkeypatch):
+    srv, h, _head = responses(tmp_path, monkeypatch)
+    srv.script.append([say("Recovered.")])
+    handler = srv.httpd.RequestHandlerClass
+    scripted = handler.do_POST
+    seen = [0]
+
+    def do_POST(self):
+        seen[0] += 1
+        if seen[0] == 1:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+            srv.requests.append(body)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("x-request-id", "req_blocked_123")
+            self.end_headers()
+            failure = {"type": "response.failed", "response": {"status": "failed", "error": {
+                "code": "invalid_request_error", "message": "Request blocked"}}}
+            self.wfile.write(_event("response.failed", failure))
+            self.wfile.flush()
+            return
+        scripted(self)
+
+    handler.do_POST = do_POST
+    try:
+        runtime = load_runtime(h)
+        agent = runtime.Agent(h)
+        agent.start()
+        status, summary = agent.submit("Continue the saved task.")
+        assert status == "error"
+        assert "Request blocked" in summary and "req_blocked_123" in summary
+        assert seen[0] == 1 and len(srv.requests) == 1
+
+        resumed = runtime.Agent(h)
+        assert resumed.start()
+        assert resumed.submit(runtime.Resume(resumed.meta["turn"])) == ("replied", "Recovered.")
+        assert len(srv.requests) == 2
+    finally:
+        srv.close()
+
+
 def test_anthropic_in_stream_errors_stop_at_the_stream_retry_limit(tmp_path, monkeypatch):
     srv, h, head = anthropic(tmp_path, monkeypatch)
     config = json.loads((h / "config.json").read_text())

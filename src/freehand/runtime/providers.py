@@ -62,11 +62,13 @@ def context_exhausted(resp: dict[str, Any]) -> bool:
 class StreamFailure(Exception):
     """The stream reported a failure (`response.failed` or an `error` event) after the HTTP 200."""
 
-    def __init__(self, code: str | None, body: str, retry_after: float | None = None):
+    def __init__(self, code: str | None, body: str, retry_after: float | None = None,
+                 request_id: str | None = None):
         super().__init__(f"{code or 'error'}: {body[:2000]}")
         self.code = code
         self.body = body
         self.retry_after = retry_after
+        self.request_id = request_id
         if retry_after is None:
             try:
                 data = json.loads(body)
@@ -230,9 +232,10 @@ _REDIRECT_ERROR = "The API returned a redirect. Configure the final API address 
 class HTTPStatusError(Exception):
     """An API answered with an error status. call_model turns it into a ModelError and decides on retries."""
 
-    def __init__(self, status: int, body: str, retry_after: float | None = None) -> None:
+    def __init__(self, status: int, body: str, retry_after: float | None = None,
+                 request_id: str | None = None) -> None:
         super().__init__(f"HTTP {status}")
-        self.status, self.body, self.retry_after = status, body, retry_after
+        self.status, self.body, self.retry_after, self.request_id = status, body, retry_after, request_id
 
 
 def _retry_after(headers: Any) -> float | None:
@@ -796,6 +799,7 @@ def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], r
                         except StreamFailure as exc:
                             if exc.retry_after is None:
                                 exc.retry_after = _retry_after(resp.headers)
+                            exc.request_id = resp.headers.get("x-request-id")
                             raise
                     return json.loads(resp.read().decode("utf-8"))
                 finally:
@@ -804,7 +808,8 @@ def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], r
         if 300 <= exc.code < 400:
             exc.close()
             raise HTTPStatusError(exc.code, _REDIRECT_ERROR) from None
-        raise HTTPStatusError(exc.code, exc.read().decode("utf-8", "replace"), _retry_after(exc.headers)) from None
+        raise HTTPStatusError(exc.code, exc.read().decode("utf-8", "replace"), _retry_after(exc.headers),
+                              exc.headers.get("x-request-id")) from None
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
