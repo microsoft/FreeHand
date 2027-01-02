@@ -16,6 +16,7 @@ signed in; its numbers are those of the account Codex is signed in to.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -125,16 +126,20 @@ def _rpc(command: list[str], calls: list[tuple[str, dict[str, Any] | None]], tim
         proc.wait()
 
 
+def _finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def _codex_windows(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     windows = []
     for key in ("primary", "secondary"):
         w = snapshot.get(key)
-        if not isinstance(w, dict) or not isinstance(w.get("usedPercent"), (int, float)):
+        if not isinstance(w, dict) or not _finite_number(w.get("usedPercent")):
             continue
         resets, minutes = w.get("resetsAt"), w.get("windowDurationMins")
         windows.append({"id": key, "used_percent": max(0.0, min(100.0, float(w["usedPercent"]))),
-                        "minutes": int(minutes) if isinstance(minutes, (int, float)) and minutes > 0 else None,
-                        "resets_at": float(resets) if isinstance(resets, (int, float)) and resets > 0 else None})
+                        "minutes": int(minutes) if _finite_number(minutes) and minutes > 0 else None,
+                        "resets_at": float(resets) if _finite_number(resets) and resets > 0 else None})
     return windows
 
 

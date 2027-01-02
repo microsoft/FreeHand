@@ -138,3 +138,20 @@ def test_usage_rows_say_which_service_and_whether_a_plan_paid(client):
     config.update(provider="openai-responses", api_base="https://api.openai.com/v1")
     (c.dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
     assert (row()["service"], row()["plan"]) == ("ChatGPT plan", True)
+
+
+def test_codex_windows_ignores_booleans_and_non_finite_numbers():
+    snapshot = {
+        "primary": {"usedPercent": True, "windowDurationMins": 300, "resetsAt": 1796487151},
+        "secondary": {"usedPercent": float("nan"), "windowDurationMins": 10080, "resetsAt": 1797074431},
+    }
+    assert limits._codex_windows(snapshot) == []
+    snapshot = {
+        "primary": {"usedPercent": 25, "windowDurationMins": float("inf"), "resetsAt": float("inf")},
+        "secondary": {"usedPercent": 50, "windowDurationMins": True, "resetsAt": False},
+    }
+    assert limits._codex_windows(snapshot) == [
+        {"id": "primary", "used_percent": 25.0, "minutes": None, "resets_at": None},
+        {"id": "secondary", "used_percent": 50.0, "minutes": None, "resets_at": None},
+    ]
+
