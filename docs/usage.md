@@ -241,6 +241,18 @@ context before that, and a session without servers starts as it always did.
 A server is started (or connected to) for each call, with your permissions, like any other command. Tools are all
 this client asks a server for; a server's own requests (sampling, roots, elicitation) are declined. A repository cannot add servers.
 
+As an optional web search and fetch recipe (for interactive use; nothing in the model's prompt or tools changes):
+
+```bash
+freehand mcp add tinyfish --url https://agent.tinyfish.ai/mcp
+freehand mcp tools tinyfish       # first call: the browser opens to sign in to TinyFish, then the tools are listed
+```
+
+[TinyFish](https://tinyfish.ai) offers web search, page fetching as clean markdown, and a web agent that completes
+multi-step tasks in a real browser. The server uses OAuth, so no header is needed: sign in with a TinyFish account
+when the browser opens. A TinyFish API key can be sent instead with `--header 'X-API-Key=${TINYFISH_API_KEY}'`.
+See the [TinyFish MCP docs](https://docs.tinyfish.ai/mcp-integration) for setup in other clients.
+
 ## In a browser, and the desktop app
 
 ```bash
