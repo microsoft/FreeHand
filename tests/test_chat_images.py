@@ -201,6 +201,60 @@ def test_rejected_image_data_is_removed_even_when_transcript_uses_another_shape(
     assert len([e for e in journal(h) if e["kind"] == "image_strip"]) == 1
 
 
+def run_with_image(tmp_path, replies, edited=False):
+    """The image is attached by the user, or added by the model through a transcript edit."""
+    additions = messages(copy.deepcopy(NATIVE))
+    edit = {"tool_calls": [("bash", {"command": edit_command(additions)})]}
+    srv = FakeChat(([edit] if edited else []) + replies)
+    try:
+        h = make_session(tmp_path, srv.url, provider="openai-chat", model="fake", auth="none")
+        agent = load_runtime(h).Agent(h)
+        waits = []
+        agent._sleep = waits.append
+        agent.start()
+        if not edited:
+            agent.items.extend(additions)
+            agent.save_transcript()
+            agent.save_meta()
+        code = agent.run()
+    finally:
+        srv.close()
+    return code, h, srv.requests, waits
+
+
+@pytest.mark.parametrize("edited", [False, True], ids=["attached", "edited"])
+@pytest.mark.parametrize("status, message", [
+    (500, "This model does not support images."),
+    (403, "Image inputs are not supported by this model."),
+    (404, "No endpoints found that support image input"),
+    (500, "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj"),
+    (500, "example-model is not a multimodal model"),
+    (422, "Invalid content type. image_url is only supported by certain models."),
+    (422, "unknown variant `image_url`, expected `text`"),
+])
+def test_a_model_without_image_input_does_not_end_the_run(tmp_path, status, message, edited):
+    error = ("error", status, {"error": {"code": status, "message": message}})
+    code, h, requests, waits = run_with_image(tmp_path, [error, {"content": "recovered"}], edited)
+    assert code == 0 and meta(h)["finish_summary"] == "recovered"
+    assert len(requests) == (3 if edited else 2) and not waits
+    requests = requests[-2:]
+    assert NATIVE in parts(requests[0]["messages"]) and NATIVE not in parts(requests[1]["messages"])
+    assert message in json.dumps(requests[1]["messages"])
+    assert NATIVE not in parts(transcript(h))
+    assert len([e for e in journal(h) if e["kind"] == "image_strip"]) == 1
+
+
+@pytest.mark.parametrize("message", [
+    "image encoder is overloaded", "example-vision-instruct is overloaded", "image generation is not supported",
+])
+def test_another_500_that_mentions_images_is_retried_with_the_image(tmp_path, message):
+    error = ("error", 500, {"error": {"message": message, "type": "server_error"}})
+    code, h, requests, waits = run_with_image(tmp_path, [error, {"content": "described"}])
+    assert code == 0 and len(requests) == 2 and len(waits) == 1
+    assert all(NATIVE in parts(request["messages"]) for request in requests)
+    assert not [e for e in journal(h) if e["kind"] == "image_strip"]
+
+
 @pytest.mark.parametrize("rejection", [
     MISSING_URL, "messages[1].content: unknown variant `unsupported_attachment`",
 ])

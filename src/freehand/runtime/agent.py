@@ -616,6 +616,17 @@ def image_input_error(body: str) -> bool:
                           r"\binvalid image\b|\bimage data\b.*\b(?:invalid|valid image|decode)\b", body, re.I))
 
 
+def image_input_unsupported(body: str) -> bool:
+    """The service says the model takes no images. Match the message: the status differs (400, 404, 422, 500)."""
+    # Naming an image or a vision model is not enough: an overloaded service does that too, and a retry can help there.
+    return bool(re.search(r"\b(?:images?|image inputs?|image content|vision|multimodal inputs?) (?:is|are) "
+                          r"(?:not supported|unsupported)\b|"
+                          r"(?:\bnot|n't) support (?:images|image inputs?|image content|image_url|vision|multimodal)\b|"
+                          r"\bno endpoints found that support image inputs?\b|\bnot a multimodal model\b|"
+                          r"\bimage_url is only supported by\b|\bunknown variant `image_url`",
+                          error_detail(body), re.I))
+
+
 def _connection_problem(exc: BaseException | None) -> str:
     """What went wrong with a connection, in words rather than an exception's repr."""
     if isinstance(exc, StreamInterrupted):
@@ -1320,7 +1331,8 @@ class Agent:
             except _providers.HTTPStatusError as exc:
                 err = ModelError(exc.status, exc.body)
                 # Some servers (Apple's `fm serve`) report an overflow as a 5xx; resending cannot make it fit.
-                if exc.status < 500 or err.code in NON_RETRYABLE_CODES or _compaction.overflow(err) or attempt == limit:
+                if (exc.status < 500 or err.code in NON_RETRYABLE_CODES or _compaction.overflow(err)
+                        or image_input_unsupported(exc.body) or attempt == limit):
                     raise
                 wait = exc.retry_after if exc.retry_after is not None else retry_delay(attempt)
                 if not self._backoff(wait, f"HTTP {exc.status}", attempt, exc.status, error_detail(exc.body),
@@ -1452,7 +1464,8 @@ class Agent:
                 if exc.status == 401 and kind in ("chatgpt", "google") and not refreshed:
                     refreshed = force_refresh = True
                     continue
-                if last.code in NON_RETRYABLE_CODES or _compaction.overflow(last):
+                if (last.code in NON_RETRYABLE_CODES or _compaction.overflow(last)
+                        or image_input_unsupported(last.body)):
                     raise last from None
                 # HTTP 5xx has already used its request retries. Only server advice permits another batch.
                 rate_limit = last.code in ("rate_limit_exceeded", "rate_limit_error")
@@ -2198,12 +2211,13 @@ class Agent:
                 image_rejected = ((exc.status in (400, 422)
                                    and (re.search(r"\b(?:image|vision|multimodal)\b", exc.body, re.I)
                                         or image_input_error(exc.body)))
-                                  or (exc.status == 200 and image_input_error(exc.body)))
+                                  or (exc.status == 200 and image_input_error(exc.body))
+                                  or image_input_unsupported(exc.body))
                 if image_rejected and self.provider.strip_images(self.items):
                     # A rejected image part poisons every later request, including crash resumes: drop the attachments
                     # and keep going rather than losing the run.
                     # strip_images already leaves the existing rejection marker in place of each image.
-                    if exc.status in (400, 422):
+                    if exc.status != 200:
                         self.append_note(f"[harness] the API rejected an attached image (HTTP {exc.status}), "
                                          "so every image attached so far was removed from your transcript. "
                                          "Inspect such files with bash before viewing them. Error: " + exc.body[:1000])
