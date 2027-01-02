@@ -63,6 +63,13 @@ def test_chat_stream_handles_split_tool_args_gemini_thought_sig_and_openrouter_c
     assert out["usage"]["cost_usd"] == pytest.approx(0.0042)
 
 
+@pytest.mark.parametrize("nested", [0, None])
+def test_chat_usage_prefers_explicit_nested_cache_count(nested):
+    usage = {"prompt_tokens": 7, "prompt_cache_hit_tokens": 3,
+             "prompt_tokens_details": {"cached_tokens": nested}}
+    assert providers.Chat.usage(usage)["input_tokens_details"]["cached_tokens"] == (0 if nested == 0 else 3)
+
+
 def test_chat_stream_raises_on_mid_stream_vendor_error_or_truncated_eof():
     agent = _dummy_agent("deepseek-v4-pro", "https://api.deepseek.com/v1")
     with pytest.raises(providers.StreamFailure):
