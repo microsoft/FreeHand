@@ -104,6 +104,16 @@ def ping(state: dict[str, Any]) -> dict[str, Any] | None:
 def ensure(cwd: Path) -> dict[str, Any]:
     """The address of a background server of this build, started when there is none. {"url", "version", "reused",
     "stale"}: stale when an older build is kept because something is running in it."""
+    # Two launchers can both see a missing state file before either server publishes it. Hold a cross-process
+    # lock through discovery and startup, not just the spawn, so the next launcher reuses the published daemon.
+    home = auth.home()
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with os.fdopen(os.open(home / "web-start.lock", os.O_CREAT | os.O_RDWR, 0o600), "r+") as lock:
+        osutil.lock(lock)
+        return _ensure(cwd)
+
+
+def _ensure(cwd: Path) -> dict[str, Any]:
     from freehand import __version__
     build = service_id()
     state = read_state()

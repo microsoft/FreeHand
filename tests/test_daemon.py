@@ -259,3 +259,49 @@ def test_shutdown_keeps_server_when_a_terminal_starts_after_ping(tmp_path, monke
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_concurrent_background_requests_share_one_server(tmp_path, monkeypatch):
+    import subprocess
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from freehand import session
+
+    monkeypatch.setenv("FREEHAND_WEB_BUILD", "concurrent-start")
+    session.save_setting("model_catalog_url", None)
+    start = threading.Barrier(2)
+    children = []
+    real_launch = daemon.osutil.popen_detached
+
+    def launch(*args, **kwargs):
+        # Make the ordinary interval before the daemon publishes web.json visible to both callers.
+        time.sleep(0.25)
+        proc = real_launch(*args, **kwargs)
+        children.append(proc)
+        return proc
+
+    def ensure(_):
+        start.wait(timeout=5)
+        return daemon.ensure(tmp_path)
+
+    monkeypatch.setattr(daemon.osutil, "popen_detached", launch)
+    try:
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(ensure, range(2)))
+        assert len(children) == 1
+        assert results[0]["url"] == results[1]["url"]
+        assert sorted(result["reused"] for result in results) == [False, True]
+        state = daemon.read_state()
+        assert state["url"] == results[0]["url"]
+        assert daemon.ping(state)["build"] == "concurrent-start"
+    finally:
+        for proc in children:
+            if proc.poll() is None:
+                # On Windows a venv python.exe is a launcher stub; kill the tree so its interpreter child exits too.
+                daemon.osutil.kill_tree(proc)
+        for proc in children:
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                daemon.osutil.kill_tree(proc)
+                proc.wait()
