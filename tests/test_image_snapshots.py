@@ -1,3 +1,4 @@
+# not Bend: upstream Freehand uses pytest to exercise the Python runtime.
 """An explicit local image is a snapshot of what was seen, not a live link to a changing file."""
 from __future__ import annotations
 
@@ -251,3 +252,35 @@ def test_storage_refuses_directory_reparse_points_and_retries_replace(tmp_path, 
     monkeypatch.setattr(os, 'replace', temporarily_locked)
     assert imagefiles._store(tmp_path, PNG).startswith(imagefiles.PREFIX)
     assert len(calls) == 2 and calls[0].read_bytes() == PNG
+
+
+@pytest.mark.parametrize("empty", ["data:image/jpeg;base64,", "DATA:image/png;base64, \n", "data:image/gif;base64"])
+def test_empty_inline_image_stays_off_the_wire_across_restart_and_api_switch(tmp_path, empty):
+    chat = FakeChat([{"content": "ok"}] * 2)
+    responses = FakeResponses([[say("ok")]])
+    try:
+        h = make_session(tmp_path, chat.url, provider="openai-chat", auth="none")
+        good = "data:image/png;base64," + base64.b64encode(PNG).decode()
+        a = Agent(h)
+        a.start()
+        add(h, picture(empty), picture(good))
+        assert a.submit("inspect") == ("replied", "ok")
+        resumed = Agent(h)
+        resumed.start()
+        assert resumed.submit("continue") == ("replied", "ok")
+        assert len(chat.requests) == 2
+        for request in chat.requests:
+            assert sent_images(request) == [{"url": good, "detail": "low"}]
+            assert "image not sent" in json.dumps(request["messages"])
+        assert any(picture(empty) in m.get("content", []) for m in transcript(h) if m.get("role") == "user")
+
+        resumed.switch_api("demo", providers.RESPONSES, api_base=responses.url)
+        assert resumed.submit("continue") == ("replied", "ok")
+        assert len(responses.requests) == 1
+        parts = next(m["content"] for m in responses.requests[0]["input"] if m.get("role") == "user")
+        assert parts[0] == {"type": "input_text", "text": "inspect"}
+        assert parts[1]["type"] == "input_text" and "image not sent" in parts[1]["text"]
+        assert parts[2]["image_url"] == good
+    finally:
+        chat.close()
+        responses.close()
