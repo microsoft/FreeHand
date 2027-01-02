@@ -1062,3 +1062,24 @@ def test_terminal_wait_by_id_displays_the_original_titles_and_no_tool_json(tmp_p
         drv.quit()
     finally:
         srv.close()
+
+
+@pytest.mark.parametrize('kind', ['html', 'markdown'])
+def test_export_preserves_answers_to_blocking_questions(tmp_path, kind):
+    from freehand import export
+
+    srv = FakeResponses([[ask(wait=True)], [say('Done.')]])
+    try:
+        ctl = start(tmp_path, srv)
+        wait_until(lambda: ctl.state()['questions'])
+        request, = ctl.state()['questions']
+        ctl.answer(request['id'], ['JSON', 'unique-export-answer.json'])
+        ctl.worker.join(5)
+        assert not ctl.busy
+        drawn = next(e for e in control.history(ctl.dir) if e['type'] == 'tool')
+        assert drawn['answers'][-1]['answer'] == 'unique-export-answer.json'
+        rendered = export.export_html(ctl.dir) if kind == 'html' else session.export_markdown(ctl.dir)
+        assert 'File name?' in rendered
+        assert 'unique-export-answer.json' in rendered
+    finally:
+        srv.close()

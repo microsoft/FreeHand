@@ -147,3 +147,35 @@ def test_html_has_the_colours_of_the_app():
         for name, value in palette.items():
             found = link if name == "link" else re.search(rf"--{name}: (#[0-9a-f]{{6}})", block).group(1)
             assert found == value, name
+
+
+@pytest.mark.parametrize('status', ['pending', 'skipped'])
+def test_question_exports_keep_question_status(tmp_path, status):
+    d = session.create(tmp_path, interactive=True)
+    agent = Agent(d)
+    agent.journal('user', text='Add export')
+    agent.journal('tool_call', tool='request_user_input', args=json.dumps({
+        'questions': [{'title': 'Which file?'}], 'wait': status != 'pending'}))
+    agent.journal('tool_result', tool='request_user_input', result=json.dumps({
+        'status': status, 'request_id': 'fixture-question'}))
+    agent.journal('assistant', text='Done.')
+    page = export.export_html(d)
+    md = session.export_markdown(d)
+    assert 'Which file?' in page and 'Which file?' in md
+    expected = 'Asked' if status == 'pending' else 'Skipped'
+    assert expected in page and expected in md
+    if status == 'pending':
+        assert 'fixture-question' in page
+
+
+@pytest.mark.parametrize('questions_arg', [None, 123, {'title': 'Which file?'}, 'Which file?'])
+def test_html_export_skips_malformed_question_arguments_without_result(tmp_path, questions_arg):
+    d = session.create(tmp_path, interactive=True)
+    agent = Agent(d)
+    agent.journal('user', text='Add export')
+    agent.journal('tool_call', tool='request_user_input', args=json.dumps({'questions': questions_arg}))
+    agent.journal('assistant', text='Recovered after rejected question.')
+    page = export.export_html(d)
+    assert 'Questions' in page and 'No result' in page
+    assert 'Recovered after rejected question.' in page
+    assert 'Recovered after rejected question.' in session.export_markdown(d)

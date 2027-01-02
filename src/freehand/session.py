@@ -1425,6 +1425,10 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
             status = "killed (timeout)" if ev.get("killed") else f"exit {ev.get('exit_code')}"
             out += [*body, f"[{status}, {ev.get('duration_s')}s]", fence, ""]
             open_console = False
+        elif kind == "tool_result" and ev.get("tool") == "request_user_input" and isinstance(ev.get("result"), str):
+            from freehand import questions
+            status, text = questions.receipt(ev["result"])
+            out += [f"**{status}:**" if status else "**Question result:**", "", text, ""]
         elif kind == "transcript_edit" and ev.get("viewed"):
             from freehand.ui import viewed_note
             out += [f"> ◉ The model viewed {viewed_note(ev['viewed'])}", ""]
