@@ -145,7 +145,20 @@ def linked_file(c: Controller, raw: str, *, purpose: Literal["access", "menu", "
     elif (re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", raw)
           and not (os.name == "nt" and re.match(r"^[a-zA-Z]:[/\\]", raw))):
         raise ApiError(400, "That is not a local file path.")
-    raw = urllib.parse.unquote(raw)
+    decoded = urllib.parse.unquote(raw)
+    # A literal "%20" in a name would decode to a different file, so the verbatim path is the fallback.
+    last = None
+    for candidate in ([decoded] if decoded == raw else [decoded, raw]):
+        try:
+            return _resolve_linked(c, candidate, purpose)
+        except ApiError as exc:
+            if exc.status != 404:
+                raise
+            last = exc
+    raise last
+
+
+def _resolve_linked(c: Controller, raw: str, purpose: Literal["access", "menu", "reveal", "preview"]) -> Path:
     if raw.startswith(("//", "\\")) or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
     try:
