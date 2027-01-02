@@ -32,7 +32,8 @@ Without a ChatGPT sign-in, the OpenAI API key is used: `OPENAI_API_KEY`, or the 
 `freehand login openai`. With nothing to sign in with, an interactive session opens on the choices (continue with
 ChatGPT, paste an OpenAI or an Anthropic API key, or how to set up a gateway or a local server) and sends nothing
 until one is there; a pasted key is typed unseen and kept in `~/.freehand/auth.json` only. `/login` brings the same
-list back at any time.
+list back at any time. Signing out keeps the ChatGPT account's registration: to sign in with a different account
+afterwards, choose that in `/login`, or run `freehand login --new-account`.
 
 ## Providers
 
