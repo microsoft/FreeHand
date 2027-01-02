@@ -790,9 +790,20 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 }
 #composer .bar #model .effort { color: var(--muted); white-space: nowrap; }
 #composer .bar #model .i { width: 14px; height: 14px; color: var(--faint); }
-#thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 2px 0 8px; }
-/* Keep the input reachable when images wrap, with room for the floating remove buttons and focus rings. */
-#thumbs:has(.image-thumb) { max-height: 40vh; overflow-y: auto; margin: -4px -6px 0 -4px; padding: 6px 6px 8px 4px; }
+/* Neither of the two independent 40vh caps leaves room for the other on a short screen. Let both
+   areas shrink, keeping a row of each. If a terminal uses the remaining room, allow the column to scroll. */
+main:has(#thumbs:not([hidden])) { overflow-y: auto; }
+main:has(#thumbs:not([hidden])) #log:has(> .welcome) { flex-shrink: 100; }
+#dock:has(#thumbs:not([hidden])) { display: flex; flex-direction: column; min-height: 182px; }
+#dock:has(#thumbs:not([hidden])) > :is(#outbox, #questions, #hint) { width: 100%; }
+#composer:has(#thumbs:not([hidden])) { width: 100%; display: flex; flex-direction: column; min-height: 0; }
+#composer:has(#thumbs:not([hidden])) #input-wrap { display: flex; flex-direction: column; min-height: 40px; }
+#composer:has(#thumbs:not([hidden])) #input { min-height: 0; }
+#composer:has(#thumbs:not([hidden])) .bar { flex: none; }
+#thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 2px 0 8px;
+          min-height: 38px; max-height: 40vh; overflow-y: auto; }
+/* Leave room for the floating remove buttons and focus rings. */
+#thumbs:has(.image-thumb) { margin: -4px -6px 0 -4px; padding: 6px 6px 8px 4px; }
 #thumbs .image-thumb { position: relative; flex: none; align-self: center; max-width: min(226px, 100%); margin: 0; }
 #thumbs .image-preview { display: grid; place-items: center; width: 100%; min-width: 36px; min-height: 36px;
                         padding: 2px; border: 1px solid var(--hair); border-radius: var(--radius-m);
