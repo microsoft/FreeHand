@@ -3749,15 +3749,15 @@ function paintService() {
     mark.style.setProperty("--left", String(n));
     return mark;
   };
+  // the shortest window is the one a long task runs into first: of five hours and a week, the five hours
+  const first = [...windows].sort((a, b) => (a.minutes || Infinity) - (b.minutes || Infinity))[0];
   // the button is rebuilt only when what it shows changed: one rebuilt under the pointer loses the click in progress
-  const drawn = JSON.stringify([name, label, windows.map(left)]);
+  const drawn = JSON.stringify([name, label, first ? left(first) : null]);
   if (drawn !== serviceLimits.drawn) {
     serviceLimits.drawn = drawn;
     $("service-wrap").hidden = !name;
     node.replaceChildren(el("span", "name raw", label || ""));
     node.title = windows.length ? "" : label !== name ? `${label} · ${name}` : "The service this conversation uses";
-    // the shortest window is the one a long task runs into first: of five hours and a week, the five hours
-    const first = [...windows].sort((a, b) => (a.minutes || Infinity) - (b.minutes || Infinity))[0];
     if (first) node.prepend(ring(left(first)));
   }
   card.hidden = !windows.length;
