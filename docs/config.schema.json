@@ -274,6 +274,14 @@
       "description": "Default shell command timeout in seconds.", "type": "number",
       "minimum": 1, "maximum": 86400, "default": 120
     },
+    "bash_max_foreground_s": {
+      "description": "Background interactive Bash commands after this many seconds. Null disables the limit.",
+      "type": ["number", "null"], "minimum": 0, "default": null
+    },
+    "bash_background_on_steer_after_s": {
+      "description": "Minimum command age to background Bash when a steer is pending. Null disables it.",
+      "type": ["number", "null"], "minimum": 0, "default": null
+    },
     "shell_environment_policy": {
       "description": "Environment passed to subprocesses.", "type": "object",
       "properties": {

@@ -237,9 +237,9 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
             if k == "bash" and r:
                 took = f"{float(r.get('duration_s') or 0):.1f}s"
                 ok = r.get("exit_code") == 0 and not r.get("killed")
-                entry.update(output=clip(export.bash_output(e).rstrip("\n")), ok=ok,
+                entry.update(output=clip(export.bash_output(e).rstrip("\n")), ok=ok or bool(r.get("background_pid")),
                              status=(f"killed after {took}" if r.get("killed") else took if ok
-                                     else f"exit {r.get('exit_code')} · {took}"))
+                                     else f"{session.bash_status(r)} · {took}"))
             elif k == "request_user_input" and r:
                 entry["status"], entry["output"] = questions.receipt(r["result"])
                 entry["answers"] = questions.answered(r["result"])
@@ -651,12 +651,14 @@ class Controller:
     def closed(self, value: bool) -> None:
         if value:
             self._closed.set()  # wake the watcher now, even when many histories are opened in one polling interval
+            self.agent.close_background_commands()
         else:
             self._closed.clear()
 
     def can_evict(self) -> bool:
         """Under the controller lock: the hub retains file recoveries separately from the controller."""
         return not (self.busy or self.elsewhere or self.listeners or self.pending_returns
+                    or self.agent.has_background_commands
                     or self.questions.pending or (self._last_snap and not self._last_snap.is_set())
                     or self.suggestions.saved.get("status") == "pending")
 
@@ -1338,7 +1340,7 @@ class Controller:
             shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"
             with self.lock:
                 if self.busy:
-                    self.agent.queue_message(shared)
+                    self.agent.queue_message(shared, shared=True)
                 else:
                     try:
                         self.agent.add_user_context(shared)

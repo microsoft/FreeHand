@@ -223,6 +223,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "compaction": dict(_compaction.DEFAULTS),
     "workdir": "/app",
     "bash_timeout_s": 120,
+    "bash_max_foreground_s": None,
+    "bash_background_on_steer_after_s": None,
     "cache_keepalive_s": 240,
     "cache_keepalive_max": None,
     "tool_output_max_chars": 40000,
@@ -261,6 +263,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "keep_reasoning_items": "keep encrypted reasoning items in the transcript (continuity of reasoning across turns)",
         "workdir": "cwd of bash and the base for relative paths",
         "bash_timeout_s": "default seconds before a bash command is killed (bash may pass timeout_s per call)",
+        "bash_max_foreground_s": "interactive: background a running command after this many seconds; null = never",
+        "bash_background_on_steer_after_s": "interactive: minimum command age in seconds to background it when "
+                                            "a steer is waiting; null = never",
         "cache_keepalive_s": "anthropic: while a command runs, refresh the prompt cache this many seconds after the "
                              "last request began, so that a wait longer than the cache's five-minute lifetime does "
                              "not make the next call write the whole context again; null or 0 = never",
@@ -345,6 +350,13 @@ TOOLS: list[dict[str, Any]] = tool_specs("root")
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
+def validate_foreground_limits(cfg: dict[str, Any]) -> None:
+    for key in ("bash_max_foreground_s", "bash_background_on_steer_after_s"):
+        value = cfg.get(key)
+        if value is not None and (type(value) not in (int, float) or not 0 <= value < float("inf")):
+            raise ValueError(f"{key} must be a non-negative number of seconds or null")
+
+
 def now() -> float:
     return time.time()
 
@@ -796,14 +808,16 @@ class Agent:
         self._cancel = threading.Event()     # set by cancel() from another thread; checked at every step
         self._cancel_lock = threading.Lock() # synchronizes cancel() with _proc / _abort registration
         self._lock_held = False              # this process holds the session lock right now (see _session_lock)
-        self._proc: subprocess.Popen | None = None    # the running bash command, so cancel() can kill it
+        self._proc: subprocess.Popen | None = None    # the foreground command, so cancel() can kill it
+        self._background: dict[subprocess.Popen, threading.Thread] = {}
+        self._closing = False
         self._resp: Any = None                         # the open model response, so cancel() can cut it
         self._abort: Callable[[], None] | None = None  # cuts the active network socket even before headers arrive
         self._steer: Any = None                        # while a steerable call runs: sends a message into it
         self.tools_gate: Any = None                    # an Event set once the files' snapshot is taken (see ui)
         self.steerable = False                         # set by an interface someone types into (see Responses)
         self._ws_off = False                           # the service refused WebSocket mode: HTTP for the session
-        self._inbox: list[tuple[str, list[dict[str, Any]]]] = []  # keep each message paired with its images
+        self._inbox: list[tuple[str, list[dict[str, Any]], bool]] = []  # text, images, shared shell output
         self._inbox_lock = threading.Lock()
         self.trace = _trace.Trace(_trace.trace_dir(root))   # what each call sent and got back; out of the model's view
         self._req: int | None = None                    # the request being sent in this attempt (trace number)
@@ -905,12 +919,12 @@ class Agent:
         if self._cancel.wait(seconds):
             raise Cancelled()
 
-    def queue_message(self, text: str, images: list[dict[str, Any]] | None = None) -> None:
-        """Keep a whole message for the next call. Only text-only messages use the live steering transport."""
+    def queue_message(self, text: str, images: list[dict[str, Any]] | None = None, *, shared: bool = False) -> None:
+        """Keep a whole message for the next call. Shared ! output must not background a running command."""
         with self._inbox_lock:
-            self._inbox.append((text, list(images or [])))
+            self._inbox.append((text, list(images or []), shared))
             # Do not let a later text steer overtake an image waiting for the next call.
-            steer = self._steer if not any(parts for _, parts in self._inbox) else None
+            steer = self._steer if not any(parts for _, parts, _ in self._inbox) else None
         if steer is not None:
             steer(text)
 
@@ -918,8 +932,10 @@ class Agent:
         """Messages the running response took in mid-turn: out of the inbox, into the journal where they went in."""
         with self._inbox_lock:
             for text in texts:
-                if (text, []) in self._inbox:
-                    self._inbox.remove((text, []))
+                for i, (queued, images, _) in enumerate(self._inbox):
+                    if text == queued and not images:
+                        del self._inbox[i]
+                        break
         for text in texts:
             self.journal("user", text=text, queued=True, steered=True)
             self.observe("delivered", text=text, steered=True)
@@ -931,8 +947,8 @@ class Agent:
         """Take back the latest matching message. An empty list means text only, None means not withdrawn."""
         with self._inbox_lock:
             for i in range(len(self._inbox) - 1, -1, -1):
-                queued, images = self._inbox[i]
-                if queued == text:
+                queued, images, shared = self._inbox[i]
+                if queued == text and not shared:
                     if self._steer is not None and not images:  # the live transport may already have it
                         return None
                     del self._inbox[i]
@@ -942,7 +958,7 @@ class Agent:
     def take_pending(self, limit: int | None = None) -> list[tuple[str, list[dict[str, Any]]]]:
         """Take queued messages with their image parts, in delivery order."""
         with self._inbox_lock:
-            taken = self._inbox[:limit]
+            taken = [(text, images) for text, images, _ in self._inbox[:limit]]
             del self._inbox[:limit]
             return taken
 
@@ -981,6 +997,7 @@ class Agent:
             if not isinstance(data, dict):
                 raise ValueError("config.json must be a JSON object")
             _compaction.validate(data.get("compaction"))
+            validate_foreground_limits(data)
             for key in ("progress_updates", "request_user_input"):
                 if key in data and type(data[key]) is not bool:
                     raise ValueError(f"{key} must be true or false")
@@ -1746,7 +1763,6 @@ class Agent:
             blocked = self.pre_bash_hook(cmd)
             if blocked:
                 return f"bash: blocked by hook: {blocked}"
-        t1 = now()
         shell = _osutil.find_bash()
         if shell is None:
             if _osutil.WINDOWS:
@@ -1772,6 +1788,7 @@ class Agent:
                         # Cleanup must not mask the original startup error.
                         pass
                 raise
+            start = time.monotonic()
             with self._cancel_lock:
                 self._proc = p
                 cancelled = self._cancel.is_set()
@@ -1779,62 +1796,153 @@ class Agent:
                 _osutil.kill_tree(p)
             killed = False
             try:
-                rc = self._wait_command(p, timeout)
-            except KeyboardInterrupt:          # the person interrupted: the command's own session never sees Ctrl-C
-                _osutil.kill_tree(p)
-                p.wait()
-                raise
+                rc = self._wait_command(p, start, timeout)
+                if rc is None:
+                    status = outfile.with_suffix(f".{p.pid}.json")
+                    self._background_command(p, cmd, start, timeout, status)
             except subprocess.TimeoutExpired:
                 killed = True
                 _osutil.kill_tree(p)
                 rc = p.wait()
+            except BaseException:  # Ctrl-C or a failed handoff must not leave a process without an owner
+                _osutil.kill_tree(p)
+                p.wait()
+                raise
             finally:
                 with self._cancel_lock:
                     self._proc = None
-        self._check_cancel()                   # cancel() killed it: the turn ends, the output is not shown to the model
-        dur = now() - t1
+        dur = time.monotonic() - start
+        if rc is not None:
+            self._check_cancel()  # cancel() killed it: the turn ends, the output is not shown to the model
+            self._post_bash(cmd, rc, dur)
+        size = outfile.stat().st_size
+        with open(outfile, "rb") as f:
+            if size <= 4_000_000:
+                raw = f.read(size)  # a background command may still be writing
+            else:
+                raw = f.read(2_000_000) + f"\n…[{size - 4_000_000} bytes omitted here; full output: {outfile}]…\n".encode()
+                f.seek(size - 2_000_000)
+                raw += f.read(2_000_000)
+        text = raw.decode("utf-8", errors="replace")
+        prefix = f"$ {cmd}\n"
+        text = text[len(prefix):] if text.startswith(prefix) else text
+        self.meta["bash_calls"] += 1
+        shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
+        extra = {}
+        if rc is None:
+            extra = {"background_pid": p.pid, "status_file": str(status)}
+            tail = (f"Output: {outfile}\nStatus on completion: {status} (original timeout: {timeout}s)\n"
+                    f"[backgrounded, pid {p.pid}, {dur:.1f}s]")
+        else:
+            tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
+        self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1),
+                     chars=len(text), output=str(outfile), **extra)
+        return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
+
+    def _post_bash(self, cmd: str, rc: int, dur: float) -> None:
         if self.post_bash_hook:
             try:
                 self.post_bash_hook(cmd, rc, dur)
             except Exception:  # noqa: BLE001
                 pass
-        size = outfile.stat().st_size
-        with open(outfile, "rb") as f:
-            if size <= 4_000_000:
-                raw = f.read()
-            else:
-                raw = f.read(2_000_000) + f"\n…[{size - 4_000_000} bytes omitted here; full output: {outfile}]…\n".encode()
-                f.seek(size - 2_000_000)
-                raw += f.read()
-        text = raw.decode("utf-8", errors="replace")
-        prefix = f"$ {cmd}\n"
-        text = text[len(prefix):] if text.startswith(prefix) else text
-        self.meta["bash_calls"] += 1
-        self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
-        shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
-        tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
-        return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
 
-    def _wait_command(self, p: subprocess.Popen, timeout: int) -> int:
-        deadline = time.monotonic() + timeout
+    @property
+    def has_background_commands(self) -> bool:
+        with self._cancel_lock:
+            return bool(self._background)
+
+    def close_background_commands(self) -> None:
+        """The session, not the foreground turn, owns these processes until they exit or time out."""
+        with self._cancel_lock:
+            self._closing = True
+            jobs = list(self._background.items())
+        for p, _ in jobs:
+            if p.poll() is None:
+                _osutil.kill_tree(p)
+        for _, worker in jobs:
+            worker.join()
+
+    def _background_command(self, p: subprocess.Popen, cmd: str, start: float, timeout: int, status: Path) -> None:
+        def finish() -> None:
+            # The session may be on another turn by now. Only write this command's own result, never the transcript.
+            try:
+                killed = False
+                try:
+                    rc = _osutil.wait(p, timeout=max(0.0, start + timeout - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    killed = True
+                    _osutil.kill_tree(p)
+                    rc = p.wait()
+                dur = time.monotonic() - start
+                try:
+                    write_json(status, {"exit_code": rc, "killed": killed, "duration_s": round(dur, 1)})
+                except OSError:  # the session directory may no longer exist
+                    pass
+                self._post_bash(cmd, rc, dur)
+            finally:
+                with self._cancel_lock:
+                    del self._background[p]
+
+        worker = threading.Thread(target=finish, name="freehand-bash", daemon=True)
+        with self._cancel_lock:
+            self._check_cancel()
+            if self._closing:
+                raise Cancelled()
+            worker.start()
+            self._background[p] = worker
+            self._proc = None
+
+    def _wait_command(self, p: subprocess.Popen, start: float, timeout: int) -> int | None:
+        """Return the exit code, or None to hand off a live command. The hard deadline wins ties."""
+        deadline = start + timeout
+        limit = self.cfg.get("bash_max_foreground_s") if self._interactive else None
+        steer = self.cfg.get("bash_background_on_steer_after_s") if self._interactive else None
+        foreground = start + limit if limit is not None and limit < timeout else deadline
+        steer_at = start + steer if steer is not None and steer < timeout else deadline
+
+        def steering() -> bool:
+            if time.monotonic() < steer_at:
+                return False
+            with self._inbox_lock:
+                return any(not shared for _, _, shared in self._inbox)
+
+        def wait(until: float) -> int | None:
+            while True:
+                now = time.monotonic()
+                if now >= deadline:
+                    if p.poll() is not None:
+                        return p.returncode
+                    raise subprocess.TimeoutExpired(p.args, timeout)
+                if now >= foreground or steering():
+                    return p.poll()  # normal completion takes precedence over a handoff
+                if now >= until:
+                    raise subprocess.TimeoutExpired(p.args, timeout)  # cache refresh due
+                wake = min(until, foreground)
+                if steer_at < wake:  # only poll when a message could shorten the wait
+                    wake = min(wake, steer_at if now < steer_at else now + 0.1)
+                try:
+                    return _osutil.wait(p, timeout=wake - now)
+                except subprocess.TimeoutExpired:
+                    pass
+
         interval = self.cfg.get("cache_keepalive_s")
         if not self._last_wire or type(interval) not in (int, float) or not 0 < interval < 300:
-            return _osutil.wait(p, timeout=timeout)
+            return wait(deadline)
         rates = self._rates(self.meta["last_context_tokens"])
         read = float(rates.get("cached_input") or 0)
         write = float(rates.get("cache_write", rates.get("input")) or 0)
         if not 0 < read < write:
-            return _osutil.wait(p, timeout=timeout)
+            return wait(deadline)
         # A refresh is only useful while its cost is less than the write it can save.
         cap = self.cfg.get("cache_keepalive_max")
         stop_at = self.meta["cost_usd"] + self._last_cache_tokens * (write - read)
         budget = self.cfg.get("max_cost_usd")
         for _ in range(cap if isinstance(cap, int) else 200):
-            due = max(0.0, self._cache_t0 + interval - time.monotonic())
-            if not self._last_wire or due >= deadline - time.monotonic():
+            due = self._cache_t0 + interval
+            if not self._last_wire or due >= foreground:
                 break
             try:
-                return _osutil.wait(p, timeout=due)
+                return wait(due)
             except subprocess.TimeoutExpired:
                 pass
             after = self.meta["cost_usd"] + self._last_cache_tokens * read
@@ -1845,13 +1953,13 @@ class Agent:
             if self._cancel.is_set() or p.poll() is not None or time.monotonic() >= deadline:
                 break
             try:
-                self._refresh_cache(p, deadline)
+                self._refresh_cache(p, foreground, steering)
             except Exception as exc:  # noqa: BLE001 -- even failure to start the worker must not abandon the process
                 self._last_wire = None
                 self.log(f"prompt cache keep-alive failed ({exc.__class__.__name__})")
-        return _osutil.wait(p, timeout=max(0.0, deadline - time.monotonic()))
+        return wait(deadline)
 
-    def _refresh_cache(self, p: subprocess.Popen, deadline: float) -> None:
+    def _refresh_cache(self, p: subprocess.Popen, deadline: float, steering: Callable[[], bool]) -> None:
         # Only the command's owner updates the session. A stalled request must never delay killing the process.
         wire, refresh = self._last_wire, self.provider.keepalive
         usage, status = None, None
@@ -1872,7 +1980,7 @@ class Agent:
             try:
                 while worker.is_alive():
                     left = deadline - time.monotonic()
-                    if left <= 0 or self._cancel.is_set() or p.poll() is not None:
+                    if left <= 0 or self._cancel.is_set() or p.poll() is not None or steering():
                         self._last_wire = None
                         return
                     worker.join(min(left, 0.05))

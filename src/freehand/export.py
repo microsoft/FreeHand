@@ -514,7 +514,7 @@ def export_html(d: Path) -> str:
             r = e.get("result") or {}
             command = str(e["args"].get("command") or e["args"].get("_truncated") or "")    # _truncated: unreadable
             ok = r.get("exit_code") == 0 and not r.get("killed")
-            side = ("killed (timeout)" if r.get("killed") else f"exit {r.get('exit_code')}") + (
+            side = session.bash_status(r) + (
                 f" · {r.get('duration_s')}s" if r.get("duration_s") is not None else "") if r else "interrupted"
             lines = bash_output(e).rstrip("\n").splitlines()
             if len(lines) > MAX_OUTPUT_LINES:
@@ -525,7 +525,7 @@ def export_html(d: Path) -> str:
             said = " ".join(str(e["args"].get("description") or "").split())
             first = command.splitlines()[0] if command else ""
             took = f"{r['duration_s']}s" if r.get("duration_s") is not None else ""
-            failed = bool(r) and not ok                      # one that was interrupted did not fail
+            failed = bool(r) and not ok and not r.get("background_pid")
             step(not failed, _tool(said or first, took if ok else side, body, failed, code=not said))
         elif k == "apply_patch":
             r = e.get("result") or {}

@@ -1390,6 +1390,8 @@ class Handler(BaseHTTPRequestHandler):
             if before:
                 self.json(page)
                 return
+            if warning := session.bash_foreground_warning(c.agent.cfg):
+                page["bash_warning"] = warning
             self.json({"state": c.state(), **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
