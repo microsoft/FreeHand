@@ -258,6 +258,49 @@ def test_skills_command_keeps_an_indented_separator_in_a_skill_description(
     ]
 
 
+def test_sessions_json_lists_full_titles_and_working_directories(tmp_path, monkeypatch, capsys):
+    def save(cwd, title, when):
+        cwd.mkdir()
+        d = session.create(cwd, interactive=True)
+        session.set_title(d, title)
+        (d / "messages.json").write_text(json.dumps([{"time": when, "text": "hello"}]), encoding="utf-8")
+        return {"id": d.name, "title": title, "cwd": str(cwd)}
+
+    def listing(*args):
+        assert cli.main(["sessions", *args, "--json"]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    root = tmp_path.resolve()
+    here = save(root / "one", 'Review "项目" ' + "details " * 8 + "in full", 1)
+    other = save(root / "two", "More recent", 2)
+    monkeypatch.chdir(root / "one")
+    assert listing() == [here]
+    assert listing("list", "--all") == [other, here]
+    assert listing("--all", "--limit", "1") == [other]
+    assert listing("--limit", "0") == []
+
+    assert cli.main(["sessions"]) == 0
+    line, = capsys.readouterr().out.splitlines()
+    assert line.startswith(here["id"] + "  ") and line.endswith("  " + here["title"][:60])
+    monkeypatch.chdir(root)
+    assert listing() == []
+    assert cli.main(["sessions"]) == 0
+    assert capsys.readouterr().out == "No sessions here yet.\n"
+
+
+@pytest.mark.parametrize("action", ["rm", "export"])
+@pytest.mark.parametrize("json_first", [True, False])
+def test_sessions_json_rejects_non_list_actions(tmp_path, capsys, action, json_first):
+    d = session.create(tmp_path, interactive=True)
+    output = tmp_path / "export.md"
+    options = ["-y"] if action == "rm" else ["-o", str(output)]
+    args = ["sessions", action, d.name, *options]
+    assert cli.main(["--json", *args] if json_first else [*args, "--json"]) == 2
+    captured = capsys.readouterr()
+    assert not captured.out and "--json" in captured.err
+    assert d.is_dir() and not output.exists()
+
+
 # ---- headless ------------------------------------------------------------------------------------------------------ #
 def test_print_mode_expands_slash_commands_that_are_messages(tmp_path, monkeypatch):
     (auth.home() / "commands").mkdir(parents=True)

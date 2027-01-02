@@ -22,6 +22,7 @@ freehand acp              # ACP v1 over stdio for editors and other clients (see
 freehand web              # the same sessions in a browser window (see below)
 freehand mcp              # MCP servers: list, add (--persistent for long-lived stdio), remove (see below)
 freehand sessions         # list (--all), `sessions export <id> [-o page.html]`, `sessions rm <id>`
+freehand sessions list --all --json  # list saved sessions across projects for scripts and editors
 freehand stats            # token use over the last 7 days, next to Codex and Claude Code from their local logs
 freehand doctor           # offline environment and security self-check (no API calls)
 freehand gc               # reclaim disk space under ~/.freehand (--days 30, --dry-run)
@@ -33,6 +34,15 @@ Without a ChatGPT sign-in, the OpenAI API key is used: `OPENAI_API_KEY`, or the 
 ChatGPT, paste an OpenAI or an Anthropic API key, or how to set up a gateway or a local server) and sends nothing
 until one is there; a pasted key is typed unseen and kept in `~/.freehand/auth.json` only. `/login` brings the same
 list back at any time.
+
+## Listing saved sessions
+
+`freehand sessions --json` writes a JSON array to stdout, or `[]` if there are no matches. Each object contains
+only `id`, `title` (without the terminal's 60-character cutoff) and `cwd` (the working directory as saved).
+`list` is optional. `--json` is not available with `export` or `rm`.
+
+Both text and JSON list sessions in the current directory, most recent message first. `--all` includes every
+working directory but keeps the default limit of 30 sessions. Use `--limit N` to take the first N matches.
 
 ## Providers
 
