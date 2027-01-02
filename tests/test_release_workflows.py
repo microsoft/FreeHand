@@ -281,3 +281,13 @@ def test_linux_bundle_starts_on_debian_12_before_packaging():
     assert 'debian:12@sha256:' in package
     assert package.index("npm run bundle:cli") < package.index("/bundle/freehand --version") < package.index(
         "npx electron-builder")
+
+def test_runtime_python39_job_imports_every_runtime_module():
+    source = (WORKFLOWS / "ci.yml").read_text()
+    runtime_job = job(source, "runtime-python39")
+    assert "--python 3.9" in runtime_job
+    assert "src/freehand/runtime" in runtime_job
+    assert "glob('*.py')" in runtime_job
+    assert "importlib.import_module" in runtime_job
+    modules = {p.stem for p in (ROOT / "src" / "freehand" / "runtime").glob("*.py") if p.name != "__init__.py"}
+    assert {"agent", "copilot", "pylaunch"} <= modules
