@@ -1,6 +1,7 @@
 """Recovery budgets and cancellation, using scripted sends rather than a model API."""
 from __future__ import annotations
 
+import http.client
 import json
 import socket
 import ssl
@@ -195,6 +196,16 @@ def test_websocket_exhaustion_switches_transport_once(runner):
     assert agent._ws_off and len(sends) == 4
     assert len([e for k, e in events if k == "transport_fallback"]) == 1
     assert waits == [.2, .2]
+
+
+def test_wrapped_remote_disconnect_does_not_wait_for_the_network(runner):
+    mod, agent, waits, events, sends, script = runner
+    agent.cfg["stream_max_retries"] = 1
+    script([urllib.error.URLError(http.client.RemoteDisconnected("closed"))] * 2)
+    with pytest.raises(mod.ModelError):
+        agent.call_model()
+    assert len(sends) == 2 and waits == [.2]
+    assert [e["layer"] for k, e in events if k == "retry"] == ["stream"]
 
 
 @pytest.mark.parametrize("error", [ConnectionResetError("stream reset"), ssl.SSLEOFError("stream reset")])

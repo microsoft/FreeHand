@@ -222,7 +222,8 @@ Authentication differences (official documentation checked 2026-12-03; no live i
 Requests use exponential backoff starting at 200 ms with ±10% jitter. Server `Retry-After` seconds or HTTP dates
 are respected without shortening a long delay. After HTTP retries, only server advice permits another batch of
 5xx requests. Typed rate limits and interrupted streams use the stream retry count; quota, authentication and
-invalid-request errors stop. An expired ChatGPT access token is refreshed once.
+invalid-request errors stop. If the server accepts a request and closes before sending headers, that disconnect
+uses the same bounded stream retry count as a partial response. An expired ChatGPT access token is refreshed once.
 
 When a remote connection cannot be established, the default is to keep the turn alive: after request retries,
 wait 5, 10, 20, 40, then 60 seconds between new batches. Stop interrupts the wait immediately. Set

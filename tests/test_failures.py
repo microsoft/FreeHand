@@ -105,6 +105,26 @@ def test_new_sessions_use_retry_counts_and_preserve_explicit_wait_caps(tmp_path)
     assert json.loads((session.create(tmp_path, interactive=False) / "config.json").read_text())["retry_budget_s"] == 30
 
 
+@pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("budget, attempts", [(1, 2), (0, 1)])
+def test_peer_disconnect_uses_only_the_stream_retry_limit(tmp_path, partial, budget, attempts):
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            hits.append(1)
+            if partial:
+                send_sse(self, [{"type": "response.output_text.delta", "delta": "cut short"}])
+            self.close_connection = True
+
+    rc, _ = run_against(tmp_path, Handler, stream_max_retries=1, retry_budget_s=budget)
+    assert rc == 1 and len(hits) == attempts
+
+
 def test_no_answer_at_all_says_so_without_a_python_repr(tmp_path):
     rc, summary = run_against(tmp_path, failing(200, {}, []), api_base="http://127.0.0.1:9/v1", retry_budget_s=0.05)
     assert rc == 1

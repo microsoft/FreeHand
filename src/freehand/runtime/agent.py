@@ -1333,7 +1333,8 @@ class Agent:
                 cause = getattr(exc, "reason", exc)
                 if isinstance(cause, ssl.SSLCertVerificationError):
                     raise ModelError(0, _connection_problem(exc)) from None
-                if self._response_started:
+                # RemoteDisconnected is a ConnectionResetError, but the peer already accepted the request.
+                if self._response_started or isinstance(cause, http.client.RemoteDisconnected):
                     raise StreamInterrupted(_connection_problem(exc)) from None
                 local = refused_here(exc, self.cfg.get("api_base"))
                 if local and attempt >= LOCAL_REFUSED_TRIES - 1:
