@@ -629,6 +629,7 @@ async function restartService(stop = true, bin = serviceBin) {
     }
     address = server.url;
     allowedOrigin = new URL(address).origin;
+    await recovery.drain();
     await replayRecovery();
     if (win) await win.loadURL(address + hash);
   })();
@@ -710,11 +711,11 @@ ipcMain.handle("restart-service", async (event) => {
 });
 ipcMain.handle("save-ui-state", (event, changes) => {
   if (!trusted(event)) throw new Error("Untrusted window");
-  recovery.save(recoveryPath(), changes);
+  return recovery.update("save", recoveryPath(), changes);
 });
 ipcMain.handle("ack-ui-state", (event, changes) => {
   if (!trusted(event)) throw new Error("Untrusted window");
-  recovery.ack(recoveryPath(), changes);
+  return recovery.update("ack", recoveryPath(), changes);
 });
 let installedUpdates = null, backgroundUpdates = null, applyingUpdate = false;
 function updateOptions() {

@@ -28,3 +28,21 @@ try {
   assert.deepEqual(recovery.forService(pending)["freehand.draftImages"], { first: [{ data: "YWJj" }], removed: null });
   if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);   // no mode bits there
 } finally { fs.rmSync(root, { recursive: true, force: true }); }
+
+async function writes() {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "fh-writer-"));
+  const file = path.join(folder, "recovery.json");
+  const patch = text => ({ "freehand.drafts": { s: text } });
+  try {
+    const first = recovery.update("save", file, patch("first"));
+    const next = recovery.update("save", file, patch("next"));
+    const ack = recovery.update("ack", file, patch("first"));
+    await recovery.drain();
+    assert.deepEqual(recovery.read(file), patch("next"));
+    await Promise.all([first, next, ack]);
+    await assert.rejects(recovery.update("save", file, { invalid: "x" }), /Invalid UI preference/);
+    await recovery.update("ack", file, patch("next"));
+    assert.deepEqual(recovery.read(file), {});
+  } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+}
+writes().catch(error => { console.error(error); process.exitCode = 1; });

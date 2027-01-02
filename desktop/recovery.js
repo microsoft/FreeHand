@@ -65,4 +65,40 @@ function preserve(file, changes) {
 }
 const SERVICE_MAX = 64_000_000;                       // BODY_MAX in server.py
 const fits = (body) => Buffer.byteLength(JSON.stringify(body)) <= SERVICE_MAX;
-module.exports = { read, save, ack, forService, parts, preserve, fits, SERVICE_MAX };
+// Keep the full read/merge/stringify/rename cycle off the Electron event loop. There is one
+// recovery file per app instance; a single FIFO also orders acknowledgements behind their saves.
+const { Worker, parentPort, workerData } = require("node:worker_threads");
+if (workerData?.draftRecovery && parentPort) {
+  parentPort.on("message", ({ operation, file, changes }) => {
+    try {
+      if (operation === "save") save(file, changes);
+      else ack(file, changes);
+      parentPort.postMessage(null);
+    } catch (error) { parentPort.postMessage(error); }
+  });
+}
+let writer, pending = Promise.resolve();
+function update(operation, file, changes) {
+  const job = pending.then(() => new Promise((resolve, reject) => {
+    const thread = writer ??= new Worker(__filename, { workerData: { draftRecovery: true } });
+    thread.ref();
+    function finish(error) {
+      thread.off("message", finish);
+      thread.off("error", failed);
+      thread.off("exit", exited);
+      thread.unref();
+      if (error) reject(error);
+      else resolve();
+    }
+    function failed(error) { writer = null; finish(error); }
+    function exited(code) { failed(new Error(`Draft recovery worker exited (${code})`)); }
+    thread.once("error", failed);
+    thread.once("exit", exited);
+    thread.once("message", finish);
+    try { thread.postMessage({ operation, file, changes }); } catch (error) { finish(error); }
+  }));
+  pending = job.catch(() => {}); // report this error to its caller, not to the next save
+  return job;
+}
+const drain = () => pending;
+module.exports = { read, save, ack, forService, parts, preserve, fits, SERVICE_MAX, update, drain };
