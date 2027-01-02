@@ -443,6 +443,38 @@ def test_sidebar_search_and_inbox_are_reachable_without_project_tabs(client, chr
     assert not chrome_page.exceptions
 
 
+def test_project_scripts_are_available_while_git_is_pending_and_after_it_fails(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("""const originalFetch = window.fetch;
+      const git = new Promise(resolve => window.finishGit = resolve);
+      const scripts = new Promise(resolve => window.finishScripts = resolve);
+      window.fetch = async (url, opts) => {
+        if (url.startsWith('/api/workbench/git-summary?folder=')) {
+          window.gitRequested = true;
+          await git;
+          return new Response('{}', {status: 500});
+        }
+        if (url.startsWith('/api/workbench/scripts?folder=')) {
+          await scripts;
+          return Response.json({items: [{name: 'Build', command: 'echo build', setup: false}]});
+        }
+        return originalFetch(url, opts);
+      };
+      clearSession()""")
+    page.wait_for("window.gitRequested")
+    workspace_menu(page)
+    menu_item(page, "Project scripts…")
+    page.eval("window.pendingRefresh = freehandPanels.refresh({pr: false}); finishScripts()")
+    page.wait_for("document.querySelector('.workspace-scripts')?.textContent.includes('Build')")
+    page.eval("finishGit(); window.pendingRefresh")
+    page.eval("closeMenus()")
+    workspace_menu(page)
+    menu_item(page, "Project scripts…")
+    assert "Build" in page.eval("document.querySelector('.workspace-scripts').textContent")
+    assert not page.exceptions
+
+
 def test_workspace_menu_retains_git_editor_scripts_and_panels(client, chrome_page):
     sid = wb.create(client)
     cwd = client.hub.cwd
@@ -512,6 +544,98 @@ def test_workspace_menu_retains_git_editor_scripts_and_panels(client, chrome_pag
     assert chrome_page.eval("document.activeElement.matches('.workspace-menu')")
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
     assert not chrome_page.exceptions
+
+
+def open_pending_scripts(page):
+    # Hold the new conversation's folder lookup while the user opens the menu.
+    page.eval("""const originalFetch = window.fetch;
+      const pending = new Promise(resolve => window.releaseScripts = resolve);
+      window.fetch = async (url, opts) => {
+        if (url.startsWith('/api/workbench/scripts?folder=')) {
+          const response = await pending;
+          if (response) return response.clone();
+        }
+        return originalFetch(url, opts);
+      };
+      clearSession()""")
+    workspace_menu(page)
+    menu_item(page, "Project scripts…")
+
+
+def test_project_scripts_wait_for_saved_commands_before_editing(client, chrome_page):
+    sid = wb.create(client)
+    build = {"name": "Build", "command": "echo build", "setup": True}
+    assert client.request("/api/workbench/scripts", {"session": sid, "items": [build]})[0] == 200
+    page = chrome_page
+    start(page, client, sid)
+    open_pending_scripts(page)
+    assert page.eval("document.querySelector('.workspace-scripts').textContent") == "Loading…"
+    page.eval("releaseScripts()")
+    page.wait_for("document.querySelector('.workspace-scripts')?.textContent.includes('Build')")
+    menu_item(page, "Edit scripts…")
+    page.eval("""document.querySelector('.scripts .btn').click();
+      const row = document.querySelector('.script-row:last-child');
+      const fields = row.querySelectorAll('input');
+      fields[0].value = 'Test'; fields[1].value = 'echo tests';
+      fields[0].dispatchEvent(new Event('input')); fields[1].dispatchEvent(new Event('input'));
+      document.querySelector('dialog.scripts .primary').click()""")
+    page.wait_for("$('toasts').textContent.includes('Scripts saved')")
+    test = {"name": "Test", "command": "echo tests", "setup": False}
+    assert wb.get(client, "scripts", sid)[1]["items"] == [build, test]
+    assert not page.exceptions
+
+
+def test_project_scripts_can_retry_while_git_is_pending(client, chrome_page):
+    page = chrome_page
+    sid = wb.create(client)
+    build = {"name": "Build", "command": "echo build", "setup": True}
+    assert client.request("/api/workbench/scripts", {"session": sid, "items": [build]})[0] == 200
+    start(page, client, sid)
+    page.eval("""const originalFetch = window.fetch;
+      const git = new Promise(resolve => window.finishGit = resolve);
+      window.fetch = async (url, opts) => {
+        if (url.startsWith('/api/workbench/git-summary?folder=')) {
+          window.gitRequested = true;
+          await git;
+        }
+        if (url.startsWith('/api/workbench/scripts?folder=') && !window.retryScripts) {
+          return new Response('{}', {status: 500});
+        }
+        return originalFetch(url, opts);
+      };
+      clearSession()""")
+    page.wait_for("window.gitRequested")
+    workspace_menu(page)
+    menu_item(page, "Project scripts…")
+    page.wait_for("document.querySelector('.workspace-scripts')?.textContent.includes('Try again')")
+    page.eval("window.retryScripts = true")
+    menu_item(page, "Try again")
+    page.wait_for("document.querySelector('.workspace-scripts')?.textContent.includes('Build')")
+    page.eval("finishGit()")
+    assert not page.exceptions
+
+
+def test_project_scripts_retry_and_ignore_a_previous_folder(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    open_pending_scripts(page)
+    page.eval("releaseScripts(new Response('{}', {status: 500}))")
+    page.wait_for("document.querySelector('.workspace-scripts')?.textContent.includes('Try again')")
+    page.eval("""window.fetch = (url, opts) => url.startsWith('/api/workbench/scripts?folder=')
+        ? new Promise(resolve => window.finishRetry = resolve) : originalFetch(url, opts)""")
+    menu_item(page, "Try again")
+    page.wait_for("Boolean(window.finishRetry)")
+    other = client.hub.cwd.parent / "other"
+    other.mkdir()
+    session.set_trust(other, True)
+    sid = client.request("/api/sessions", {"cwd": str(other)})[1]["id"]
+    page.eval(f"window.fetch = originalFetch; openSession({json.dumps(sid)})")
+    page.eval("freehandPanels.refresh({pr:false})")
+    workspace_menu(page)
+    menu_item(page, "Project scripts…")
+    page.eval("finishRetry(Response.json({items: [{name: 'Old project'}]}))")
+    assert page.eval("document.querySelector('.workspace-scripts').textContent") == "Add script…"
+    assert not page.exceptions
 
 
 def test_start_page_keeps_project_and_composer_together_without_suggestions(client, chrome_page):

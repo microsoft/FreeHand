@@ -4,7 +4,7 @@
   const T = window.FreehandTerminal;
   const { tr } = window.freehandI18n;
   let summary = null, summaryFor = "", summaryReq = 0, scripts = [], scriptsFor = "";
-  let scriptsRevision = 0;
+  let scriptsRevision = 0, scriptsFailed = false;
 
   // ---- where the controls act: the open conversation, else the project chosen on the new-session page ----------
   const place = () => (view.session ? { session: view.session }
@@ -104,6 +104,13 @@
     if (quickButton) quickButton.title = describe(quick.action);
   });
   function showScriptsMenu() {
+    // Saving replaces the whole list, so only a successful lookup can offer an empty editor.
+    if (scriptsFor !== placeKey()) {
+      const retry = () => { scriptsFailed = false; showScriptsMenu(); refresh(); };
+      popMenu(workspaceButton, scriptsFailed ? [[tr("Try again"), retry]] : [tr("Loading…")],
+        "workspace-scripts");
+      return;
+    }
     popMenu(workspaceButton, [
       ...scripts.map((s) => [s.name, () => guard(runScript)(s)]),
       ...(scripts.length ? ["-"] : []),
@@ -131,22 +138,30 @@
     }[action] || "";
   }
 
+  async function refreshScripts(key, id, revision) {
+    if (scriptsFor === key) return;
+    const result = await get("scripts").catch(() => null);
+    if (id !== summaryReq || revision !== scriptsRevision || key !== placeKey()) return;
+    scriptsFailed = !Array.isArray(result?.items);
+    if (!scriptsFailed) {
+      scripts = result.items;
+      scriptsFor = key;
+    }
+    if (document.querySelector(".workspace-scripts")) { closeMenus(); showScriptsMenu(); }
+  }
+
   async function refresh({ pr = true } = {}) {
     const key = placeKey();
-    const id = ++summaryReq, revision = scriptsRevision;
+    const id = ++summaryReq;
     if (!key) { summary = null; scripts = []; drawAll(); return; }
-    try {
-      const [s, sc] = await Promise.all([get("git-summary", pr ? {} : { pr: "0" }),
-        scriptsFor === key ? Promise.resolve({ items: scripts }) : get("scripts")]);
-      if (id !== summaryReq) return;
-      summary = s; summaryFor = key;
-      // A background refresh must not replace scripts just saved through the workspace menu.
-      if (revision === scriptsRevision) { scripts = sc.items || []; scriptsFor = key; }
-    } catch {
-      if (id !== summaryReq) return;
-      summary = null;
-    }
+    // Saved commands are useful even if Git is slow or unavailable.
+    const commands = refreshScripts(key, id, scriptsRevision);
+    const result = await get("git-summary", pr ? {} : { pr: "0" }).catch(() => null);
+    if (id !== summaryReq || key !== placeKey()) return;
+    summary = result;
+    summaryFor = key;
     drawAll();
+    await commands;
   }
   let refreshTimer = 0;
   const soon = (delay = 250) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), delay); };
@@ -234,6 +249,7 @@
 
   // ---- project scripts ----------------------------------------------------------------------------------------------
   async function editScripts() {
+    const key = placeKey();
     let items = scripts.map((s) => ({ ...s }));
     const saved = await openDialog((box, done) => {
       const list = el("div", "script-list");
@@ -271,10 +287,12 @@
       if (!items.length) items.push({ name: "", command: "", setup: false });
       draw();
     }, "wide scripts");
-    if (!saved) return;
-    scripts = (await post("scripts", { items: saved })).items;
+    if (!saved || key !== placeKey()) return;
+    const result = await post("scripts", { items: saved });
+    if (key !== placeKey()) return;
+    scripts = result.items;
     scriptsRevision++;
-    scriptsFor = placeKey();
+    scriptsFor = key;
     drawHeader();
     toast(tr("Scripts saved"));
   }
@@ -742,9 +760,9 @@
     // The welcome names the chosen project before its overview replaces the previous folder.
     branchChip.disabled = Boolean(view.going && view.going.cwd !== view.cwd);
     if (key !== lastKey) {
-      if (view.menuFrom === branchChip) closeMenus();
+      if (view.menuFrom === branchChip || document.querySelector(".workspace-scripts")) closeMenus();
       summaryReq += 1;
-      lastKey = key; summary = null; scriptsFor = ""; scripts = [];
+      lastKey = key; summary = null; scriptsFor = ""; scripts = []; scriptsFailed = false;
       view.nextWorktree = null;                         // the branch and its base belong to the previous project
       drawAll(); soon(0); terminal.sessionChanged();
     } else if (wasBusy && !busy) soon(400);                 // a turn has ended: what it changed shows
