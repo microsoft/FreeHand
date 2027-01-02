@@ -84,7 +84,11 @@ function harness(first, installed = false, profile = ["state.json"]) {
   const context = vm.createContext({
     Date: class extends Date { static now() { return h.now; } },
     __dirname: root, URL, AbortSignal, process: { env: { FREEHAND_BIN: "/fake/freehand" }, platform: "darwin" },
-    setTimeout(fn, ms) { if (ms === 15000) h.startup = fn; return 1; }, clearTimeout() {},
+    setTimeout(fn, ms) {
+      if (ms === 15000) h.startup = fn;
+      if (ms === 750) setImmediate(() => { h.events.push("wait"); fn(); });
+      return 1;
+    }, clearTimeout() {},
     setInterval(fn, ms) { assert.equal(ms, 60_000); h.tick = fn; },
     async fetch(url, options) {
       const route = new URL(url).pathname;
@@ -93,6 +97,11 @@ function harness(first, installed = false, profile = ["state.json"]) {
         if (h.pingGate) await h.pingGate.promise;
         if (h.health instanceof Error) throw h.health;
         return { ok: !h.unavailable, json: async () => h.health };
+      }
+      if (route === "/api/shutdown" && h.shutdown) {
+        h.events.push("shutdown");
+        if (h.shutdown instanceof Error) throw h.shutdown;
+        return h.shutdown;
       }
       if (route === '/api/shutdown' && h.ready) {
         const expected = { only_if_idle: true };
@@ -232,6 +241,7 @@ function harness(first, installed = false, profile = ["state.json"]) {
   h.manual = () => context.checkUpdates();
   h.launch = () => context.launchWithRecovery();
   h.restart = () => context.restartService(false);
+  h.manualRestart = () => handlers["restart-service"](trusted());
   h.state = () => vm.runInContext("({address, allowedOrigin, serviceStale, restarting})", context);
   h.inert = () => renderer.document.body.inert;
   h.close = () => h.window.emit("closed");
@@ -251,6 +261,49 @@ async function stagedDesktop(options = {}) {
     for (let i = 0; i < n; ++i) { h.now += 60000; await h.tick(); await settle(); }
   };
   return h;
+}
+
+async function manualRestartChecks() {
+  const refused = new TypeError("connect ECONNREFUSED");
+  for (const shutdown of [refused, new DOMException("Timed out", "TimeoutError"),
+    Response.json({ error: "Unavailable" }, { status: 503 }), Response.json({ ok: true })]) {
+    const h = harness({ url: OLD });
+    await h.launch();
+    h.shutdown = shutdown;
+    h.flush = async () => shutdown.ok === true;
+    h.outputs.push({ url: NEW });
+    assert.equal((await h.manualRestart()).ok, true);
+    assert.deepEqual(h.events, ["start", "load", "keep", "save", "flush", "flushed", "shutdown",
+      ...(shutdown.ok ? ["wait"] : []), "start", "replay", "load"]);
+    assert.equal(h.pings, 0);
+    assert.equal(h.state().address, NEW);
+    assert.equal(h.state().allowedOrigin, new URL(NEW).origin);
+    assert.equal(h.loads.at(-1), NEW + "#session/s1");
+    assert.equal(h.inert(), false);
+  }
+  const busy = "Something is running here.";
+  for (const [shutdown, message] of [
+    [Response.json({ error: busy }, { status: 409 }), busy],
+    [new Response(null, { status: 409 }), "The local service refused this operation."],
+  ]) {
+    const h = harness({ url: OLD });
+    await h.launch();
+    h.shutdown = shutdown;
+    await assert.rejects(h.manualRestart(), { status: 409, message });
+    assert.equal(h.starts.length, 1);
+    assert.equal(h.loads.length, 1);
+    assert.equal(h.inert(), false);
+  }
+  {
+    const h = harness({ url: OLD });
+    await h.launch();
+    h.shutdown = refused;
+    h.outputs.push(new Error("Startup failed"));
+    await assert.rejects(h.manualRestart(), /Startup failed/);
+    assert.equal(h.loads.length, 1);
+    assert.equal(h.state().restarting, null);
+    assert.equal(h.inert(), false);
+  }
 }
 
 async function restartChecks() {
@@ -470,6 +523,7 @@ async function restartChecks() {
 }
 
 async function check() {
+  await manualRestartChecks();
   await restartChecks();
   {
     const h = harness({ url: NEW });
