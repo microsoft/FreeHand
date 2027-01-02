@@ -577,7 +577,16 @@ async function callService(route, body, url = address) {
   return data;
 }
 async function replayRecovery() {
-  const changes = recovery.read(recoveryPath());
+  let damaged;
+  const changes = recovery.read(recoveryPath(), backup => { damaged = backup; });
+  if (damaged) {
+    const answer = await dialog.showMessageBox({ type: "warning", title: "Freehand",
+      message: "Freehand could not read the draft recovery file.",
+      detail: `The original file is available at:\n${damaged}`,
+      buttons: ["Continue", "Show in folder"], defaultId: 0, cancelId: 0 });
+    if (answer.response === 1) shell.showItemInFolder(damaged);
+    return;
+  }
   if (!Object.keys(changes).length || await replay(changes)) return;
   // One draft that is too large must not take the other drafts out of the app with it.
   const refused = {};

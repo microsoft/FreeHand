@@ -5,6 +5,28 @@ const recovery = require("../desktop/recovery");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "freehand-recovery-test-"));
 const file = path.join(root, "recovery.json");
 try {
+  for (const raw of ['{"freehand.drafts":{"s":"keep"},', 'null', '[]']) {
+    fs.writeFileSync(file, raw);
+    const next = { "freehand.drafts": { t: "new" } };
+    assert.throws(() => recovery.save(file, next), SyntaxError);
+    assert.throws(() => recovery.ack(file, next), SyntaxError);
+    assert.equal(fs.readFileSync(file, "utf8"), raw);
+    let backup;
+    assert.deepEqual(recovery.read(file, name => { backup = name; }), {});
+    recovery.save(file, next);
+    assert.equal(fs.readFileSync(backup, "utf8"), raw);
+    assert.deepEqual(recovery.read(file), next);
+  }
+  assert.throws(() => recovery.read(root, () => assert.fail("not malformed JSON")), { code: "EISDIR" });
+  const invalid = Buffer.concat([Buffer.from('{"freehand.drafts":{"s":"'), Buffer.of(0xff), Buffer.from('"}}')]);
+  fs.writeFileSync(file, invalid);
+  assert.throws(() => recovery.save(file, { "freehand.drafts": { t: "edit" } }), /UTF-8/);
+  let original;
+  recovery.read(file, path => { original = path; });
+  assert.deepEqual(fs.readFileSync(original), invalid);
+  recovery.save(file, { "freehand.drafts": { s: "漢字🙂�" } });
+  assert.equal(recovery.read(file)["freehand.drafts"].s, "漢字🙂�");
+  fs.unlinkSync(file);
   recovery.save(file, { "freehand.drafts": { a: "first", b: "other" }, "freehand.sideWidth": "300" });
   recovery.save(file, { "freehand.drafts": { a: "latest" } });
   recovery.ack(file, { "freehand.drafts": { a: "first", b: "other" }, "freehand.sideWidth": "300" });
