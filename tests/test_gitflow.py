@@ -257,6 +257,37 @@ def test_a_conversation_in_a_new_worktree_is_listed_under_its_project_and_merges
     assert [(p["path"], [r["branch"] for r in p["sessions"]]) for p in projects] == [(str(cwd), ["fh/task"])]
 
 
+@pytest.fixture()
+def subfolder(client):
+    root = client.hub.cwd
+    repo(root)
+    git(root, "branch", "before-ui")
+    project = root / "apps" / "ui"
+    project.mkdir(parents=True)
+    (project / "a.txt").write_text("inner\n")
+    git(root, "add", "apps/ui/a.txt")
+    git(root, "commit", "-m", "add ui")
+    return project
+
+
+def test_new_worktree_keeps_the_project_subfolder_as_the_working_directory(client, subfolder):
+    worktree = {"branch": "fh/ui", "base": "main"}
+    status, data = client.request("/api/sessions", {"cwd": str(subfolder), "worktree": worktree})
+    assert status == 200, data
+    info = session.info(session.sessions_dir() / data["id"])
+    work = Path(info["cwd"])
+    assert info["project"] == str(subfolder) and work != subfolder
+    assert work == gitflow.git_root(work) / "apps" / "ui"
+    assert (work / "a.txt").read_text() == "inner\n"
+
+
+def test_missing_project_subfolder_on_base_does_not_create_a_branch(client, subfolder):
+    worktree = {"branch": "fh/ui", "base": "before-ui"}
+    status, data = client.request("/api/sessions", {"cwd": str(subfolder), "worktree": worktree})
+    assert status == 409 and "before-ui" in data["error"]
+    assert not git(subfolder, "branch", "--list", "fh/ui")
+
+
 def test_project_scripts_are_the_persons_and_run_in_a_terminal(client):
     cwd = client.hub.cwd
     status, saved = post(client, "scripts", None, folder=str(cwd),

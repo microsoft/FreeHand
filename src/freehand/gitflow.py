@@ -259,8 +259,7 @@ def branch_name(raw: Any) -> str:
 
 
 def new_worktree(project: Path, branch: str, base: str = "") -> Path:
-    """A worktree of *project*'s repository on a new *branch* (from *base*, else from what is checked out), in
-    ~/.freehand/worktrees/<repository>/: its own files and index, the same history."""
+    """Create a worktree on a new branch and return the selected project folder within it."""
     root = git_root(project)
     branch = branch_name(branch)
     git(root, "check-ref-format", "--branch", branch)
@@ -269,11 +268,16 @@ def new_worktree(project: Path, branch: str, base: str = "") -> Path:
     if base:
         require(not base.startswith("-"), "Invalid base branch.")
         git(root, "rev-parse", "--verify", "--quiet", base + "^{commit}")
+    folder = project.resolve().relative_to(root)
+    if folder.parts:
+        # Check before creating either the branch or the worktree. The base may predate the project folder.
+        entry = read_git(root, "ls-tree", "-d", base or "HEAD", "--", folder.as_posix(), names=[])
+        require(entry, f"The project folder {folder} is missing from {base or 'HEAD'}. Choose another base.", 409)
     parent = auth.home() / "worktrees" / (re.sub(r"[^A-Za-z0-9_.-]", "-", root.name) or "repository")
     parent.mkdir(parents=True, exist_ok=True)
     target = parent / (re.sub(r"[^A-Za-z0-9_.-]", "-", branch)[:60] + "-" + format(time.time_ns() % 16**6, "06x"))
     git(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
-    return target.resolve()
+    return target.resolve() / folder
 
 
 def merge_back(worktree: Path) -> dict[str, Any]:
