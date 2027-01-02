@@ -5603,6 +5603,7 @@ async function imageCopy(file, read, budget) {
 
 function attach(files, asPaths = false) {
   const paths = [], key = draftKey(), texts = view.files, images = view.images;
+  let reading = 0;
   // Hold the original draft's arrays, not view: a slow file read must never land in another conversation.
   draftFiles[key] = texts;
   draftImages[key] = images;
@@ -5644,6 +5645,7 @@ function attach(files, asPaths = false) {
       continue;
     }
     const promise = text ? file.text() : readImage(file, read);
+    reading += 1;
     promise.then((data) => {
       if (read.cancelled) return;
       if (text && data.includes("\u0000")) throw new Error("Not a text file");
@@ -5653,7 +5655,16 @@ function attach(files, asPaths = false) {
       draftImages[key] = images;
       attachmentReads.splice(attachmentReads.indexOf(read), 1);
     }).catch((err) => { if (!read.cancelled) read.error = err.message || "Could not read this file"; })
-      .finally(() => { saveDrafts(); if (draftKey() === key) drawThumbs(); });
+      .finally(() => {
+        // Keep showing progress. The normal draft timer and pagehide still cover slow batches.
+        if (draftKey() === key) drawThumbs();
+        else if (!read.cancelled && !read.error && reading > 1) {
+          // A background draft no longer gets drawThumbs' autosave. Persist progress even if a sibling stalls.
+          clearTimeout(draftTimer);
+          draftTimer = setTimeout(saveDrafts, 300);
+        }
+        if (--reading === 0) saveDrafts();
+      });
   }
   if (paths.length) { insertPaths(paths); toast("Paths inserted only — file contents are not attached"); }
   drawThumbs();
