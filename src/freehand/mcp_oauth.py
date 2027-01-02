@@ -237,7 +237,7 @@ def discover(url: str, header: str = "") -> dict[str, Any]:
             if meta.get("issuer") != issuer:
                 raise OAuthError("the authorization server metadata does not match the discovered issuer")
             for key in ("authorization_endpoint", "token_endpoint", "registration_endpoint"):
-                if key in meta:
+                if meta.get(key) is not None:
                     _validate_url(meta[key])
             methods = meta.get("code_challenge_methods_supported")
             if methods is not None and "S256" not in methods:

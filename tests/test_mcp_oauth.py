@@ -55,6 +55,11 @@ class TestOAuthPolicy(unittest.TestCase):
             with self.subTest(key=key, value=value), self.assertRaises(mcp_oauth.OAuthError):
                 self.discover(**{key: value})
 
+    def test_discovery_allows_null_registration_endpoint(self):
+        found = self.discover(registration_endpoint=None)
+        self.assertEqual(self.issuer, found["issuer"])
+        self.assertIsNone(found["registration_endpoint"])
+
     def test_only_literal_loopback_allows_http(self):
         for host in ("127.0.0.1", "[::1]"):
             url = f"http://{host}:8080/token"
