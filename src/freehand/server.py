@@ -1486,11 +1486,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def events(self, c: Controller, after: int | None = None) -> None:
         """Server-sent events: the session's state first, then any missed buffered events (Last-Event-ID), then live."""
-        inbox: queue.Queue[dict[str, Any]] = queue.Queue()
+        inbox: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=c.buffer.maxlen or 500)
+        overflow = threading.Event()
+
+        def enqueue(event: dict[str, Any]) -> None:
+            if overflow.is_set():
+                return
+            try:
+                inbox.put_nowait(event)
+            except queue.Full:
+                # Never block the producer or deliver a gap. EventSource reconnects with Last-Event-ID.
+                overflow.set()
+
         with c.lock:
             missed = c.replay_after(after) if after is not None else None
-            c.listeners.append(inbox.put)
-            c.questions.watch(inbox.put)
+            c.listeners.append(enqueue)
+            c.questions.watch(enqueue)
             hello_seq = c.seq
         try:
             pending: list[dict[str, Any]] = [
@@ -1514,6 +1525,8 @@ class Handler(BaseHTTPRequestHandler):
             while True:
                 if pending:
                     event: dict[str, Any] | None = pending.pop(0)
+                elif overflow.is_set():
+                    break
                 else:
                     try:
                         event = inbox.get(timeout=PING_S)
@@ -1532,9 +1545,9 @@ class Handler(BaseHTTPRequestHandler):
             pass
         finally:
             with c.lock:
-                c.questions.unwatch(inbox.put)
-                if inbox.put in c.listeners:
-                    c.listeners.remove(inbox.put)
+                c.questions.unwatch(enqueue)
+                if enqueue in c.listeners:
+                    c.listeners.remove(enqueue)
 
     def _discard_refused_body(self) -> None:
         # Closing with pending input can reset the socket on Windows before the client receives the 403.

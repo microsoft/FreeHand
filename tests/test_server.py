@@ -99,6 +99,29 @@ def project(tmp_path):
     c.close()
 
 
+def test_blocked_event_stream_closes_on_overflow_without_stalling_the_session(client):
+    from types import SimpleNamespace
+
+    sid = client.request("/api/sessions", {"project": None})[1]["id"]
+    c = client.hub.controller(sid)
+    writes = []
+
+    def write(data):
+        writes.append(data)
+        if len(writes) > 1:
+            raise BrokenPipeError
+        # No live events can drain while the writer is still handling hello.
+        for _ in range(c.buffer.maxlen + 1):
+            c.emit({"type": "tool_output", "delta": "x"})
+
+    sink = SimpleNamespace(wfile=SimpleNamespace(write=write, flush=lambda: None), send_response=lambda code: None,
+                           send_header=lambda *args: None, end_headers=lambda: None)
+    server.Handler.events(sink, c, after=0)
+    assert len(writes) == 1 and b'"hello"' in writes[0]
+    assert not c.listeners and not c.questions._windows
+    assert c.replay_after(0) is None  # the reconnect needs a fresh snapshot
+
+
 def test_the_overview_only_passes_valid_sidebar_limits_to_the_page(client):
     def limits():
         status, data = client.request("/api/state")
