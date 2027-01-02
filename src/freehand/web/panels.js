@@ -553,7 +553,9 @@
     }
     function draw() { T.render(screen, screenNode); }
     function choose(t) {
-      current = t; cursor = 0; screen.reset(); draw(); drawTermTabs(); fit(true); poll();
+      if (current?.id !== t.id) {
+        current = t; cursor = 0; screen.reset(); draw(); drawTermTabs(); fit(true); poll();
+      }
       if (!dock.hidden && !dialog.open) keys.focus();
     }
     async function poll() {
