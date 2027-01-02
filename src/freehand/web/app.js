@@ -1631,23 +1631,27 @@ async function fileAction(sid, path, action) {
   catch (err) { toast(err.message); }
 }
 
-async function fileMenu(anchor, sid, path, extra = []) {
+async function fileMenu(anchor, sid, path, extra = [], picture = null) {
+  const imageItems = picture?.naturalWidth ? [copyImageItem(picture)] : [];
   let info;
   try {
     info = await api(`/api/sessions/${sid}/file-info?path=${encodeURIComponent(path)}`);
   } catch (err) {
-    if (!err.location) return toast(err.message);
-    info = { ...err.location, locationOnly: true };
+    if (err.location) info = { ...err.location, locationOnly: true };
+    else if (!imageItems.length) return toast(err.message);
   }
   if (view.session !== sid || !anchor.isConnected) return;
+  // A reply can still show the original pixels after its file has been moved or deleted.
+  if (!info) return popMenu(anchor, imageItems);
   const reveal = [info.reveal_label, () => fileAction(sid, path, "reveal")];
   const copyPath = ["Copy path", () => copy(info.path, "file path copied")];
-  popMenu(anchor, info.locationOnly ? [info.name, reveal, copyPath] : [
+  popMenu(anchor, info.locationOnly ? [info.name, ...imageItems, reveal, copyPath] : [
     info.name,
     [isImagePath(info.name) || anchor.matches("img.md-img") ? "Preview image" : "Preview in sidebar", () => {
       if (anchor.matches("img.md-img")) viewPicture({ target: anchor });
       else previewFile(sid, path);
     }],
+    ...imageItems,
     ...(info.can_browse ? [["Open in browser", () => fileAction(sid, path, "browser")]] : []),
     ...(info.can_edit ? [["Open in editor", () => fileAction(sid, path, "editor")]] : []),
     ...(info.can_open ? [["Open with default app", () => fileAction(sid, path, "open")]] : []),
@@ -1666,8 +1670,9 @@ function fileClick(event) {
   event.preventDefault();
   if (!view.session) { toast("Open a session to use this file."); return; }
   const sid = view.session, path = target.dataset.file || target.dataset.path;
-  if (event.type === "contextmenu" || target.classList.contains("file-more")) void fileMenu(target, sid, path);
-  else if (target.matches("img.md-img")) viewPicture({ target });
+  if (event.type === "contextmenu" || target.classList.contains("file-more")) {
+    void fileMenu(target, sid, path, [], event.target.closest(PICTURES));
+  } else if (target.matches("img.md-img")) viewPicture({ target });
   else previewFile(sid, path);
 }
 
@@ -1684,6 +1689,17 @@ function viewPicture(event) {
   showPictures(shown.map((img) => ({ url: img.currentSrc || img.src, title: img.alt, path: img.dataset.path })),
                shown.indexOf(source));
 }
+
+const copyImageItem = (img, shortcut) => ["Copy image", () => copyPicture(img), "", shortcut];
+
+// Attachments and web-linked images have no file menu. Browsers already provide their own image menu.
+if (desktop) document.addEventListener("contextmenu", (event) => {
+  if (event.defaultPrevented) return;
+  const img = event.target.closest(PICTURES);
+  if (!img?.naturalWidth) return;
+  event.preventDefault();
+  popMenu(img, [copyImageItem(img)], "picture-menu", event);
+});
 
 async function copyPicture(img) {
   try {
@@ -1853,7 +1869,7 @@ function showPictures(pictures, at) {
       event.preventDefault();
       const picture = img, current = pictures[at], { path } = current;
       const rows = [
-        ["Copy image", () => copyPicture(picture), "", `${MOD}C`],
+        copyImageItem(picture, `${MOD}C`),
         ["Save image as…", () => savePicture(current), "", `${MOD}S`],
       ];
       if (sid && path) {
