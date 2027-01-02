@@ -333,6 +333,52 @@ def test_state_bad_values_are_transactional():
         workbench.parse_mcp("test", "missing-equals")
 
 
+def test_only_inactive_clients_lose_old_revisions(monkeypatch):
+    from types import SimpleNamespace
+
+    day = int(time.time() // 86400)  # The legacy-write trigger uses SQLite's real clock.
+    monkeypatch.setattr(workbench_state, "time", SimpleNamespace(time=lambda: day * 86400))
+    with workbench_state.connect() as db:
+        db.execute("INSERT INTO revisions VALUES ('theme', 'legacy', 5)")
+    workbench_state.patch({"theme": "stale"}, "legacy", 4)
+    assert "theme" not in workbench_state.read()
+    workbench_state.patch({"freehand.drafts": {"x": "saved"}}, "closed", 1)
+    workbench_state.patch({"theme": "dark"}, "active", 2)
+    day += 20
+    workbench_state.patch({"sidebar": "left"}, "active", 3)
+    day += 11
+    workbench_state.patch({"theme": "stale"}, "active", 1)
+    with workbench_state.connect() as db:
+        assert db.execute("SELECT DISTINCT client FROM revisions").fetchall() == [("active",)]
+    assert workbench_state.read()["theme"] == "dark"
+    assert json.loads(workbench_state.read()["freehand.drafts"]) == {"x": "saved"}
+
+
+def test_revisions_added_by_an_older_build_after_migration_also_expire(monkeypatch):
+    from types import SimpleNamespace
+
+    workbench_state.patch({"theme": "dark"}, "current", 1)
+    with workbench_state.connect() as db:
+        db.execute("INSERT INTO revisions VALUES ('theme', 'older-build', 5)")
+    future = workbench_state.time.time() + 32 * 86400
+    monkeypatch.setattr(workbench_state, "time", SimpleNamespace(time=lambda: future))
+    workbench_state.patch({"sidebar": "left"}, "current", 2)
+    with workbench_state.connect() as db:
+        assert db.execute("SELECT client FROM revisions WHERE client='older-build'").fetchall() == []
+    assert workbench_state.read()["theme"] == "dark"
+
+
+def test_an_active_older_build_keeps_its_draft_revision_after_cleanup():
+    workbench_state.patch({"freehand.drafts": {"A": "new"}}, "legacy", 1)
+    with workbench_state.connect() as db:
+        db.execute("UPDATE revision_clients SET last_day = last_day - 31 WHERE client = 'legacy'")
+        # An older build replaces the sequence number without updating revision_clients itself.
+        db.execute("INSERT OR REPLACE INTO revisions VALUES (?, 'legacy', 3)", ("freehand.drafts\x1fA",))
+    workbench_state.patch({"sidebar": "left"}, "current", 1)
+    workbench_state.patch({"freehand.drafts": {"A": "late"}}, "legacy", 2)
+    assert json.loads(workbench_state.read()["freehand.drafts"]) == {"A": "new"}
+
+
 def test_out_of_order_unload_writes_cannot_replace_newer_draft():
     workbench_state.patch({"freehand.drafts": {"A": "new"}}, "tab", 2)
     workbench_state.patch({"freehand.drafts": {"A": "old", "B": "other"}}, "tab", 1)
