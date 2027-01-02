@@ -1538,7 +1538,7 @@ class Controller:
             nxt = n + 1
             record = records[nxt - offset] if 0 <= nxt - offset < len(records) else None
             items, _ = ui.context_before(self.agent, self.dir, sent, shown[nxt], record)
-        d = session.create(self.cwd, interactive=True, project=session.project_path(session.info(self.dir)) is not None)
+        d = session.create(self.cwd, interactive=True, **session.project_of(session.info(self.dir)))
         for name in ("config.json", "prompt.md", "snapshots.json"):
             if (self.dir / name).exists():
                 shutil.copy2(self.dir / name, d / name)
