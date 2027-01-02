@@ -1,3 +1,4 @@
+# not Bend: upstream Freehand requires a stdlib-only Python 3.9 runtime.
 """Freeze local transcript images once and expand their session-relative references only for requests."""
 from __future__ import annotations
 
@@ -222,6 +223,10 @@ def outgoing(agent: Any, provider: str) -> list[dict[str, Any]]:
     encoded: dict[str, str] = {}
 
     def expand(url: str) -> str | None:
+        # Edits and old transcripts bypass attachment capture. Check only the wire copy, without copying
+        # a potentially large base64 payload or changing any neighboring images.
+        if url[:5].lower() == "data:" and not re.search(r",\s*\S", url):
+            raise ValueError("empty inline image data.")
         if not url.startswith(PREFIX):
             return None
         if url in encoded:

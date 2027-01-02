@@ -1,3 +1,4 @@
+# not Bend: upstream Freehand uses pytest to exercise the Python runtime.
 """A rejected image in a successful HTTP stream must not poison the rest of the run."""
 from __future__ import annotations
 
@@ -7,9 +8,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+import fake_ws
 from fakes import call, load_runtime, make_session, meta, say, send_sse, stream_events, transcript
 
 
+UNSUPPORTED = "input_image image_url unsupported image format: unknown"
 NORMALIZATION_ERROR = (
     "input_image image_url normalization error: expected normalized InputImageContentCore.image_url "
     "to contain an inline base64 image data URL; violation: must be a base64 data URL"
@@ -36,9 +39,10 @@ def images(items):
             for p in i["content"] if p.get("type") == "input_image"]
 
 
+@pytest.mark.parametrize("message", [NORMALIZATION_ERROR, UNSUPPORTED])
 @pytest.mark.parametrize("event", ["response.failed", "error"])
 @pytest.mark.parametrize("edited", [True, False], ids=["edited-transcript", "resumed-transcript"])
-def test_streamed_image_rejection_allows_the_agent_to_fix_the_input(tmp_path, event, edited):
+def test_streamed_image_rejection_allows_the_agent_to_fix_the_input(tmp_path, event, edited, message):
     requests = []
     # Local paths now resolve before sending. Exercise a genuine on-wire image rejection here.
     bad_url = "https://example.invalid/diagnostic-image.png"
@@ -53,7 +57,7 @@ def test_streamed_image_rejection_allows_the_agent_to_fix_the_input(tmp_path, ev
             requests.append(body)
             parts = images(body["input"])
             if any(p["image_url"] == bad_url for p in parts):
-                error = {"code": "unknown_error", "message": NORMALIZATION_ERROR}
+                error = {"code": "unknown_error", "message": message}
                 failure = ({"type": event, "response": {"status": "failed", "error": error}}
                            if event == "response.failed" else {"type": event, "error": error})
                 send_sse(self, [failure])
@@ -153,5 +157,28 @@ def test_chat_stream_rejecting_image_recovers_and_stays_usable_after_restart(tmp
         assert [has_image(body) for body in srv.requests] == [True, False, False]
         for body in srv.requests[1:]:
             assert "keep this text" in json.dumps(body["messages"][1:])
+    finally:
+        srv.close()
+
+
+def test_unsupported_image_recovers_over_websocket_without_http_fallback(tmp_path, monkeypatch):
+    def reject_first(response):
+        if not response["output"]:
+            yield {"type": "error", "error": {"type": "invalid_request_error", "message": UNSUPPORTED}}
+        else:
+            yield from stream_events(response)
+
+    monkeypatch.setattr(fake_ws, "stream_events", reject_first)
+    srv = fake_ws.FakeResponsesWS([[], [say("recovered")]])
+    try:
+        h = make_session(tmp_path, srv.url, auth="none", mid_turn_steering=True)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        agent.steerable = True
+        agent._sleep = lambda delay: pytest.fail("retried a rejected image")
+        agent.items.append(agent.provider.user([{"type": "input_image", "image_url": "https://example.invalid/a"}]))
+        assert agent.submit("continue") == ("replied", "recovered")
+        assert not srv.http and len(srv.creates) == 2
+        assert images(srv.creates[0]["input"]) and not images(srv.creates[1]["input"])
     finally:
         srv.close()
