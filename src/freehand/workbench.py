@@ -660,10 +660,13 @@ class Workbench:
                 raise WorkbenchError("CSV must be UTF-8 encoded.") from None
             delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
             rows = []
-            for row in csv.reader(io.StringIO(text), delimiter=delimiter):
-                rows.append(row[:100])
-                if len(rows) > 1000:
-                    break
+            try:
+                for row in csv.reader(io.StringIO(text), delimiter=delimiter):
+                    rows.append(row[:100])
+                    if len(rows) > 1000:
+                        break
+            except csv.Error:
+                raise WorkbenchError("The CSV could not be parsed.", 415) from None
             return {"rows": rows[:1000], "cut": len(rows) > 1000, "path": str(path)}
         raise WorkbenchError("Not found.", 404)
 

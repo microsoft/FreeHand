@@ -1,6 +1,7 @@
 """Workbench actions are offline, user-triggered, scoped and recoverable."""
 from __future__ import annotations
 
+import csv
 import json
 import os
 from pathlib import Path
@@ -81,6 +82,21 @@ def test_explorer_independent_of_replies_and_symlink_boundaries(client, tmp_path
     assert info["kind"] == "csv" and info["rows"][1] == ["A,B", "<script>"]
     assert not (client.hub.cwd / "notes").exists()
     assert get(client, "files", sid, root="session")[1]["root"].endswith(sid)
+
+
+@pytest.mark.parametrize("suffix, delimiter", [(".csv", ","), (".tsv", "\t")])
+def test_csv_view_rejects_oversized_fields(client, suffix, delimiter):
+    sid = create(client)
+    path = client.hub.cwd / f"report{suffix}"
+    path.write_text(f"a{delimiter}b", encoding="utf-8")
+    status, data = get(client, "csv", sid, path=path.name)
+    assert status == 200
+    assert data["rows"] == [["a", "b"]]
+
+    path.write_text(f"a{delimiter}" + "x" * (csv.field_size_limit() + 1), encoding="utf-8")
+    status, data = get(client, "csv", sid, path=path.name)
+    assert status == 415, data
+    assert data["error"] == "The CSV could not be parsed."
 
 
 def test_pdf_is_data_only_with_size_and_magic_checks(client):
