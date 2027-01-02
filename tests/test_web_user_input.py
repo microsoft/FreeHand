@@ -1,6 +1,9 @@
 """The desktop and Web share the question card and its session-scoped SSE updates."""
 import threading
 
+import pytest
+
+import browser_ui as ui
 from fakes import FakeResponses, call, say
 from freehand import session
 import test_web_e2e as e2e
@@ -191,6 +194,74 @@ def test_other_answer_survives_collapse_without_interrupting_the_turn(tmp_path, 
         e2e._press(page, "Enter", 13)
         page.wait_for("$('questions').hidden && document.body.innerText.includes('Noted.')")
         assert "Markdown" in str(srv.requests[1]["input"])
+        assert not page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
+
+
+@pytest.mark.parametrize("again", ["click", "ticket"])
+def test_drawing_the_open_conversation_again_keeps_a_half_typed_answer(tmp_path, isolated_home, chrome_page, again):
+    questions = [{"title": "Format?", "options": ["CSV", "JSON"]}, {"title": "File name?"}]
+    finish = Finish()
+    srv = FakeResponses([[call("request_user_input", 1, questions=questions)], finish, [say("Saved.")]])
+    page = chrome_page
+    httpd = e2e._serve_page(tmp_path, srv, page)
+    try:
+        e2e._type(page, "Add export")
+        e2e._press(page, "Enter", 13)
+        page.wait_for("view.state && view.state.busy && !$('questions').hidden && !view.sending")
+        page.eval("document.querySelector('.answer-choice').click()")
+        page.eval("document.querySelector('.question-actions .btn').click()")
+        page.eval("document.querySelector('.question-body:not([hidden]) .custom-answer').focus()")
+        page.call("Input.insertText", {"text": "report"})
+        page.eval("window.streamBefore = view.stream")
+        if again == "click":
+            ui.click(page, "#sessions .row.current")
+        else:                                            # the computer slept past it: the page opens the session again
+            hub = httpd.RequestHandlerClass.hub
+            with hub.lock:
+                hub.tickets.clear()
+            page.eval("void refreshAssetTicket(view.session)")
+        page.wait_for("view.stream !== streamBefore && view.stream?.readyState === 1 && !historyRequest")
+        if again == "ticket":                            # nobody left the answer, so the next words go there too
+            page.call("Input.insertText", {"text": ".csv"})
+            assert page.eval("$('input').value") == ""
+        typed = "report.csv" if again == "ticket" else "report"
+        assert page.eval("document.querySelectorAll('.custom-answer')[1].value") == typed
+        assert page.eval("document.querySelector('.question-pager span').innerText") == "2 / 2"
+        finish.after_edit(page)                          # a group with a draft outlives the turn
+        page.eval("document.querySelector('.question-actions .btn').click()")
+        page.wait_for("$('questions').hidden && document.body.innerText.includes('Saved.')")
+        sent = str(srv.requests[-1]["input"])
+        assert "CSV" in sent and typed in sent
+        assert not page.exceptions
+    finally:
+        finish.release.set()
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
+
+
+def test_drawing_the_open_conversation_again_leaves_the_cursor_in_a_side_question(tmp_path, isolated_home, chrome_page):
+    srv = FakeResponses([[say("Hello.")]])
+    page = chrome_page
+    httpd = e2e._serve_page(tmp_path, srv, page)
+    try:
+        e2e._type(page, "Hi")
+        e2e._press(page, "Enter", 13)
+        page.wait_for("view.state && !view.state.busy && !view.sending")
+        page.eval("openSide()")
+        page.call("Input.insertText", {"text": "Why use"})
+        hub = httpd.RequestHandlerClass.hub
+        with hub.lock:
+            hub.tickets.clear()
+        page.eval("window.streamBefore = view.stream; void refreshAssetTicket(view.session)")
+        page.wait_for("view.stream !== streamBefore && view.stream?.readyState === 1 && !historyRequest")
+        page.call("Input.insertText", {"text": " a lock?"})
+        assert page.eval("document.querySelector('.side-ask textarea').value") == "Why use a lock?"
+        assert page.eval("$('input').value") == ""
         assert not page.exceptions
     finally:
         httpd.shutdown()
