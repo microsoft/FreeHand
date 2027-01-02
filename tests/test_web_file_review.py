@@ -543,6 +543,31 @@ def test_office_preview_shows_a_chart_far_from_the_cells_and_a_page_break_inside
     assert pages[1].split() == ['Second', 'page', 'End']
 
 
+def test_excel_revisiting_a_sheet_discards_its_earlier_response(review):
+    import office_files
+
+    page, _, folder = review
+    office_files.xlsx(folder / "book.xlsx")
+    page.eval("previewFile(view.session, 'review/book.xlsx')")
+    page.wait_for("activeFile?.panel?.querySelectorAll('.of-tab').length === 2")
+    page.eval("""{
+      const original = api;
+      let first = true;
+      api = async (path, ...args) => {
+        if (!first || !path.includes('sheet=1')) return original(path, ...args);
+        first = false;
+        const data = await original(path, ...args);
+        return new Promise(resolve => window.finishOld = () => resolve(data));
+      };
+      activeFile.panel.querySelectorAll('.of-tab')[1].click();
+    }""")
+    page.wait_for("Boolean(window.finishOld)")
+    page.eval("for (const i of [0, 1]) activeFile.panel.querySelectorAll('.of-tab')[i].click()")
+    page.wait_for("activeFile.data.document.active === 1")
+    page.eval("window.newSheet = activeFile.data; finishOld()")
+    assert page.eval("activeFile.data === newSheet")
+
+
 def test_excel_keeps_each_sheets_place_follows_the_last_tab_chosen_and_closed_views_let_go(review):
     import office_files
 

@@ -2797,6 +2797,7 @@ function resetPreview(tab) {
   delete tab.data;
   delete tab.error;
   delete tab.searchFolder;
+  delete tab.sheetRequest;
   tab.requested = false;
   tab.loading = true;
 }
@@ -2881,15 +2882,18 @@ function officePreview(tab, panel) {
     dispose: tab.officeDispose,
     url: (part) => authURL(`/api/sessions/${sid}/office-media?${file}&part=${encodeURIComponent(part)}`),
     sheet: (index) => {                       // a workbook arrives one worksheet at a time
-      tab.office.sheet = index;                // the last choice wins: an answer for any other sheet is dropped
+      // Two requests can target the same sheet if the reader switches away and back.
+      const request = tab.sheetRequest = {};
+      const current = () => fileTabs.includes(tab) && tab.sheetRequest === request;
+      tab.office.sheet = index;
       if (index === tab.data.document.active) return;
       api(`/api/sessions/${sid}/file-preview?${file}&sheet=${index}`).then((data) => {
-        if (!fileTabs.includes(tab) || tab.office.sheet !== index) return;
+        if (!current()) return;
         tab.data = tab.info = data;
         tab.panel?.remove();
         tab.panel = null;
         if (view.session === sid && view.drawer === "files" && activeFile === tab) drawFilePreview();
-      }).catch((err) => toast(err.message));
+      }).catch((err) => { if (current()) toast(err.message); });
     },
   }, tab.office ||= {});
 }
