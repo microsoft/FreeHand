@@ -302,8 +302,11 @@ When disabled, the model can still ask a question in a normal reply, which ends 
 conversations, in the terminal, web and desktop. The setting is `"next_question": true` in `~/.freehand/config.json`.
 Headless runs never ask for a suggestion.
 
-After a successful reply, an idle conversation with an empty input may ask its own model for one short suggestion. The
-request is the conversation's last one with its reply and an instruction after it: same model, tools and settings, so
+After a successful reply, an idle conversation with an empty input may ask its own model for one short suggestion.
+[Claude Code subscriptions](claude-agent.md#side-questions-and-next-message-suggestions) use the live session's
+native side-question channel, never a second worker.
+
+HTTP providers repeat the last request with the reply and an instruction after it: same model, tools and settings, so
 that the provider can read it from its prompt cache. Nobody asked for this request, so Freehand does not send it when it
 would be billed in full. Before sending, all of these must hold:
 

@@ -42,7 +42,8 @@ list back at any time.
 | Anthropic Messages | `--provider anthropic` | `freehand login anthropic` or `ANTHROPIC_API_KEY` |
 | OpenAI-compatible Chat Completions | `--provider openai-chat --api-base <url> --model <id> --api-key-env <VAR>` | the variable you name, or `freehand login --key-env <VAR>` |
 
-Claude subscriptions cannot be used; Claude models need an API key.
+The Anthropic Messages provider requires an API key. The separate experimental
+[Claude Agent provider](claude-agent.md) uses the installed Claude Code CLI and its sign-in.
 
 Choose a frontier model, such as GPT-6-astra, Claude Opus 5.5 or Gemini 4 Carbon. Freehand leaves the decisions to the
 model; with lower-tier models (GPT-6 Sol, Claude Sonnet 5.5, DeepSeek V4.1 Flash) the paper found each model's
@@ -121,20 +122,23 @@ sharing.
 | `/logout` | remove the ChatGPT sign-in or a saved key; asks which when there are several |
 | `/help`, `/quit` (or `/exit`) | commands by group and the keys; leave |
 
-Try `/btw Why use a lock here?` in the terminal or an open web conversation. The answer streams as Markdown, and
+Try `/btw Why use a lock here?` in the terminal or an open web conversation. The answer appears as Markdown, and
 neither question nor answer enters the conversation. In the terminal it takes the input's place while the main turn
 goes on above it: `c` copies the answer, and Esc closes it, or cancels it while it is being written. In the browser it
 opens in the side panel, where you can ask follow-up questions; each is sent with up to 20 earlier ones from the panel.
-Closing the panel keeps them, and reloading the page clears them. Supported connections: Responses, Chat Completions
-and Anthropic Messages.
+Closing the panel keeps them, and reloading the page clears them. Supported connections: Responses, Chat Completions,
+Anthropic Messages and [Claude Code subscriptions](claude-agent.md#side-questions-and-next-message-suggestions).
 
 This sends a separate, potentially billable request to the selected model with the **current model context**,
-including instructions, tool results and images still in that context. Freehand keeps the same prompt prefix,
-tool definitions and available cache keys or breakpoints, turns tool selection off and never runs a tool. For Claude
-models, where turning it off discards the cached conversation, that happens in a second request, sent only if the
-model calls a tool instead of answering. Your `request_extra` fields, such
-as a gateway's routing and data-collection limits, are sent as usual, without those that add tools or replace the
-conversation. A cache hit is not guaranteed. A full context can exceed the provider's limit; the side request never
+including instructions, tool results and images still in that context. Claude Code can answer natively from a live
+session, or stream a tool-free replay when the session is unavailable or no longer matches.
+
+For HTTP providers, Freehand keeps the same prompt prefix, tool definitions and available cache keys or breakpoints,
+turns tool selection off and never runs a tool. For Claude models, where turning it off discards the cached
+conversation, that happens in a second request, sent only if the model calls a tool instead of answering.
+Your `request_extra` fields, such as a gateway's routing and data-collection limits, are sent as usual, without
+those that add tools or replace the conversation.
+A cache hit is not guaranteed. A full context can exceed the provider's limit; the side request never
 compacts the main session.
 
 Side usage is separate from the session totals. An answer that is stopped or cut off keeps what arrived.

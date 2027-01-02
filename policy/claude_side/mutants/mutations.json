@@ -1,0 +1,31 @@
+{
+  "format": "b2r-mutations-v1",
+  "mutations": [
+    {"name":"old_rejection","find":"connected && (same && Bool.not(busy))","replace":"False{}",
+     "expect":{"law":"live_snapshot"}},
+    {"name":"no_client","find":"connected && (same","replace":"True{} && (same","expect":{"law":"absent_client"}},
+    {"name":"ignore_edit","find":"same && Bool.not(busy)","replace":"Bool.not(busy)",
+     "expect":{"law":"stale_snapshot"}},
+    {"name":"interleave","find":"Bool.not(busy)","replace":"True{}","expect":{"law":"one_native_question"}},
+    {"name":"no_fallback","find":"unavailable && Bool.not(stopped)","replace":"False{}",
+     "expect":{"law":"manual_cold_start"}},
+    {"name":"paid_hint","find":"Bool.not(automatic) &&","replace":"True{} &&",
+     "expect":{"law":"no_automatic_replay"}},
+    {"name":"retry_failure","find":"unavailable && Bool.not(stopped)","replace":"Bool.not(stopped)",
+     "expect":{"law":"never_double_send"}},
+    {"name":"ignore_stop","find":"Bool.not(stopped)","replace":"True{}","expect":{"law":"cancelled_before_replay"}},
+    {"name":"meter_all","find":"Bool.not(automatic) || known","replace":"known",
+     "expect":{"law":"manual_without_meter"}},
+    {"name":"blind_hint","find":"Bool.not(automatic) || known","replace":"True{}",
+     "expect":{"law":"suggestions_need_meter"}},
+    {"name":"no_answer","find":"answer && Bool.not(synthetic || unfinished)","replace":"False{}",
+     "expect":{"law":"complete_reply"}},
+    {"name":"empty","find":"answer && Bool.not(synthetic","replace":"Bool.not(synthetic",
+     "expect":{"law":"no_reply"}},
+    {"name":"placeholder","find":"synthetic || unfinished","replace":"unfinished","expect":{"law":"no_placeholder"}},
+    {"name":"partial","find":"synthetic || unfinished","replace":"synthetic","expect":{"law":"no_partial_suggestion"}},
+    {"name":"ignore_note","find":"recorded && identical","replace":"False{}","expect":{"law":"pending_note"}},
+    {"name":"lose_edit","find":"recorded && identical","replace":"recorded","expect":{"law":"edited_note"}},
+    {"name":"invent_note","find":"recorded && identical","replace":"identical","expect":{"law":"no_recorded_note"}}
+  ]
+}

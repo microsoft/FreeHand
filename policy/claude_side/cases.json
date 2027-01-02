@@ -1,0 +1,21 @@
+[
+  {"fn":"native", "args":[true,true,false], "expected":true},
+  {"fn":"native", "args":[false,true,false], "expected":false},
+  {"fn":"native", "args":[true,false,false], "expected":false},
+  {"fn":"native", "args":[true,true,true], "expected":false},
+  {"fn":"replay", "args":[false,true,false], "expected":true},
+  {"fn":"replay", "args":[true,true,false], "expected":false},
+  {"fn":"replay", "args":[false,false,false], "expected":false},
+  {"fn":"replay", "args":[false,true,true], "expected":false},
+  {"fn":"meter_ok", "args":[false,false], "expected":true},
+  {"fn":"meter_ok", "args":[true,false], "expected":false},
+  {"fn":"meter_ok", "args":[true,true], "expected":true},
+  {"fn":"usable", "args":[true,false,false], "expected":true},
+  {"fn":"usable", "args":[false,false,false], "expected":false},
+  {"fn":"usable", "args":[true,true,false], "expected":false},
+  {"fn":"usable", "args":[true,false,true], "expected":false},
+  {"fn":"detach", "args":[true,true], "expected":true},
+  {"fn":"detach", "args":[true,false], "expected":false},
+  {"fn":"detach", "args":[false,true], "expected":false},
+  {"fn":"detach", "args":[false,false], "expected":false}
+]

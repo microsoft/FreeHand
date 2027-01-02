@@ -1,3 +1,4 @@
+# not Bend: Freehand background request and settings I/O; Claude side decisions come from claude_side_policy.
 """An optional, single background prediction of the person's next message, outside the agent's transcript."""
 from __future__ import annotations
 
@@ -163,7 +164,7 @@ class Suggestions:
                 agent = promptcache.CachedOnly(Path(td) / "request")
                 agent.log_to_stderr = False
                 agent.warm = warm
-                request = snapshot.prepare(agent, PROMPT)
+                request = snapshot.prepare(agent, PROMPT, automatic=True)
                 limit = int(request.cfg.get("max_output_tokens") or MAX_OUTPUT_TOKENS)
                 request.cfg.update(max_output_tokens=min(limit, MAX_OUTPUT_TOKENS),
                                    stream_idle_timeout_ms=TIMEOUT_S * 1000)

@@ -1,3 +1,4 @@
+# not Bend: Freehand standard-library provider adapters.
 """Model providers: how the transcript is sent to an API and how the reply is added back to it.
 
 Each provider keeps the transcript in its own API's native format, so what the model edits in transcript.json is what
@@ -48,6 +49,7 @@ except ImportError:                    # run as a script (container mode)
     import osutil as _osutil  # noqa: E402
     from calltrace import mark_cache_points  # noqa: E402
 
+CLAUDE_AGENT = "claude-agent"
 COPILOT = "copilot"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
@@ -1981,11 +1983,75 @@ class Copilot(Chat):
             agent._resp = None
 
 
-PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot}
+class ClaudeAgent(Chat):
+    """Editable Chat history, but no HTTP endpoint or API key."""
+
+    name = CLAUDE_AGENT
+    api_base = "https://claude.ai"
+    api_key_env = None
+
+    def __init__(self) -> None:
+        self.bridge = None
+
+    pending_note: str | None = None
+
+    def add_note(self, agent: Any, text: str) -> None:
+        # The final status line is already in Freehand's transcript, but not yet on the live SDK client.
+        self.pending_note = text
+        super().add_note(agent, text)
+
+    def close(self) -> None:
+        if self.bridge is not None:
+            self.bridge.close()
+
+    def sdk_body(self, agent: Any) -> dict[str, Any]:
+        cfg = agent.cfg
+        body = {"model": cfg["model"], "prompt": agent.prompt, "items": imagefiles.outgoing(agent, self.name),
+                "tools": agent.tools, "effort": cfg.get("reasoning_effort")}
+        if cfg.get("max_output_tokens"):
+            body["max_output_tokens"] = cfg["max_output_tokens"]
+        return body
+
+    def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
+        try:
+            from . import claude, copilot
+        except ImportError:
+            import claude
+            import copilot
+        cfg = agent.cfg
+        if not claude.valid(cfg):
+            raise HTTPStatusError(400, claude.CONFIG_ERROR)
+        if self.bridge is None:
+            self.bridge = claude.Bridge()
+        self.pending_note = None
+        body = self.sdk_body(agent)
+        agent.sending(body, "items")
+        agent._last_transport = "claude-agent-sdk"
+        # The bridge polls _check_cancel and can interrupt the SDK without closing its session.
+
+        def notify(message: dict[str, Any]) -> None:
+            if message.get("event"):
+                agent._response_started = True
+                agent._on_stream(message["event"], message.get("data") or {})
+        try:
+            result = self.bridge.request("call", body, timeout=response_timeout(agent), notify=notify,
+                                         check=agent._check_cancel)
+            agent._on_stream("response.output_item.done", {})
+            agent._on_stream("response.completed", {})
+            result["usage"] = Anthropic.usage(result)
+            return result
+        except copilot.CopilotError as exc:
+            agent._check_cancel()
+            # The request layer already retries 5xx. Only upstream advice should trigger a second retry budget.
+            raise HTTPStatusError(exc.status, str(exc)) from None
+
+
+PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot, CLAUDE_AGENT: ClaudeAgent}
 
 
 # ---- switching APIs mid-session (/model across Responses, Anthropic Messages and Chat Completions) ----------------- #
-FORMAT_NAMES = {RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages", CHAT: "Chat Completions"}
+FORMAT_NAMES = {CLAUDE_AGENT: "Claude Agent", RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages",
+                CHAT: "Chat Completions"}
 _OTHER_URL_IMAGE = "[harness] an image that was not inline data was left out when the transcript changed format"
 _ANTHROPIC_TOOL_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
@@ -2197,9 +2263,9 @@ def convert(items: list[dict[str, Any]], src: str, dst: str) -> list[dict[str, A
     if src == dst and src in PROVIDERS:
         return items
     to_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_responses,
-               CHAT: chat_to_responses, COPILOT: chat_to_responses}.get(src)
+               CHAT: chat_to_responses, COPILOT: chat_to_responses, CLAUDE_AGENT: chat_to_responses}.get(src)
     from_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_anthropic,
-                 CHAT: responses_to_chat, COPILOT: responses_to_chat}.get(dst)
+                 CHAT: responses_to_chat, COPILOT: responses_to_chat, CLAUDE_AGENT: responses_to_chat}.get(dst)
     return from_resp(to_resp(items)) if to_resp and from_resp else None
 
 def get(name: str | None) -> Any:
