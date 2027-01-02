@@ -43,7 +43,7 @@ jobs:
       - run: uv sync --locked --extra dev --python 3.10
       - run: uv run --no-sync pyflakes src tests .github/scripts
       - name: Check JS syntax
-        run: for file in desktop/*.js src/freehand/web/*.js; do node --check "$file"; done
+        run: git ls-files -z '*.js' '*.mjs' '*.cjs' | xargs -0 -n 1 node --check
       - name: Validate workflow syntax and expressions
         working-directory: ${{ runner.temp }}
         run: |

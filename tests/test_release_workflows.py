@@ -281,3 +281,9 @@ def test_linux_bundle_starts_on_debian_12_before_packaging():
     assert 'debian:12@sha256:' in package
     assert package.index("npm run bundle:cli") < package.index("/bundle/freehand --version") < package.index(
         "npx electron-builder")
+
+def test_js_syntax_check_covers_all_tracked_js_files():
+    source = (WORKFLOWS / "ci.yml").read_text()
+    quality = job(source, "quality")
+    assert "git ls-files -z '*.js' '*.mjs' '*.cjs' | xargs -0 -n 1 node --check" in quality
+    assert "node --check" in quality
