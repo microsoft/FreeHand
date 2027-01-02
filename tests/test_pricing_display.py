@@ -43,6 +43,14 @@ def test_a_flat_price_without_cache_write_bills_writes_as_plain_input(tmp_path):
     assert m["cost_usd"] == pytest.approx(4_000 * 1e-5 + 6_000 * 1e-6 + 100 * 5e-5)
 
 
+def test_chat_usage_prefers_an_explicit_zero_over_the_legacy_cache_count():
+    usage = {"prompt_tokens": 7, "prompt_cache_hit_tokens": 3}
+    cases = [({}, 3), ({"cached_tokens": None}, 3), ({"cached_tokens": 0}, 0), ({"cached_tokens": 2}, 2)]
+    for details, expected in cases:
+        result = providers.Chat.usage({**usage, "prompt_tokens_details": details})
+        assert result["input_tokens_details"]["cached_tokens"] == expected
+
+
 @pytest.mark.parametrize("cost_details", [None, {"upstream_inference_cost": "unavailable"}])
 def test_dotted_claude_slug_uses_list_price_without_reported_upstream_cost(tmp_path, cost_details):
     u = providers.Chat.usage({"prompt_tokens": 10, "completion_tokens": 2, "cost": 0, "is_byok": True,
