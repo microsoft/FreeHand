@@ -591,7 +591,7 @@ def bash_parts(result: str) -> tuple[str, bool, str]:
         body, tail = result, ""
     ok = tail.startswith("[exit 0")
     parts = tail.strip("[]").split(", ") if tail else ["not run"]
-    return body, ok, " · ".join(parts[1:] if ok else parts)
+    return body, ok or tail.startswith("[backgrounded, "), " · ".join(parts[1:] if ok else parts)
 
 
 class Commands:
@@ -1330,6 +1330,9 @@ class Renderer:
             line.stylize("dim")
         if failed:
             line.append(f" · {len(failed)} failed", style="err")
+        backgrounded = sum((c["result"] or "").rpartition("\n")[2].startswith("[backgrounded, ") for c in g.calls)
+        if backgrounded:
+            line.append(f" · {backgrounded} backgrounded", style="dim")
         if any(c["result"] == STOPPED for c in g.calls):
             line.append(" · stopped", style="dim")
         t = gutter(self.c, Text(BRANCH, style="rule"), line, Text(PIPE + "  ", style="rule"))
@@ -1481,12 +1484,13 @@ class Renderer:
             # as it looked live: the call, its status, and the head and tail of the output
             r = entry["result"]
             tail = (f"[killed after {r.get('duration_s')}s timeout]" if r.get("killed")
-                    else f"[exit {r.get('exit_code')}, {float(r.get('duration_s') or 0):.1f}s]")
+                    else f"[{session.bash_status(r)}, {float(r.get('duration_s') or 0):.1f}s]")
             self.tool_start("bash", entry["args"])
             self.tool_end("bash", entry["args"], export.bash_output(entry).rstrip("\n") + "\n" + tail)
         elif k in ("bash", "apply_patch", "view_image"):
             r = entry.get("result") or {}
-            ok = (r.get("exit_code") == 0 and not r.get("killed")) if k == "bash" else r.get("ok", True) is not False
+            ok = (bool(r.get("background_pid")) or r.get("exit_code") == 0 and not r.get("killed")
+                  if k == "bash" else r.get("ok", True) is not False)
             self.gap("tool")
             args = entry["args"] if "_truncated" not in entry["args"] else {"command": entry["args"]["_truncated"]}
             self.c.print(Deferred(lambda: self.header(k, args, None if ok and r else Text("failed", style="err"))))
@@ -1577,6 +1581,7 @@ class Interactive:
 
     def end_session(self) -> None:
         self.dismiss_suggestion()
+        self.agent.close_background_commands()
         hooks.run_event("on_session_end", {"session": self.dir.name, "cwd": str(self.cwd)}, cwd=self.cwd)
 
     def open(self, session_dir: Path, *, cwd: Path | None = None) -> None:
@@ -2254,7 +2259,7 @@ class Interactive:
             return
         shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"
         if self.busy:
-            self.agent.queue_message(shared)
+            self.agent.queue_message(shared, shared=True)
         else:
             try:
                 self.agent.add_user_context(shared)

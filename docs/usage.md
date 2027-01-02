@@ -529,6 +529,30 @@ first finishing what it was doing. A response that ends in a command is not cont
 then goes with the command's output, as before. `"mid_turn_steering": false` in `config.json` turns this off,
 `true` turns it on for a gateway that supports it; headless runs never use it.
 
+### Backgrounding a running command
+
+By default, a message sent during a Bash command waits for the command to finish. To let the model continue while
+that same process runs, set either or both limits in `~/.freehand/config.json` before starting an interactive session:
+
+```json
+{
+  "bash_max_foreground_s": 300,
+  "bash_background_on_steer_after_s": 10,
+  "bash_timeout_s": 3600
+}
+```
+
+Both limits count seconds **from command start**. Here, a message sent at second 3 waits until second 10, and one
+sent at second 20 backgrounds the command immediately. Taking the message back before second 10 cancels that trigger.
+A separate queued turn does not count. Even without a message, the command moves to the background at 5 minutes.
+`0` means immediately; `null` or an omitted limit disables that trigger. Headless runs always wait.
+
+The tool returns the output so far, the process ID, the output file and a JSON file written at completion with
+`exit_code`, `killed` (timeout) and `duration_s`. The model can check those files without starting the command again.
+The original timeout still applies, including time in the foreground: `timeout_s` on the call takes precedence over
+`bash_timeout_s` (default 120 seconds). A timeout wins a tie. Esc stops the foreground turn, not jobs already in the
+background. Closing the terminal session or shutting down the server stops its remaining background commands.
+
 ### Questions from the model
 
 In the terminal, browser and desktop app the model can call `request_user_input` with up to three questions.

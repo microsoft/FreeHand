@@ -20,7 +20,7 @@ from typing import Any, BinaryIO, Callable, Iterator
 
 from freehand import modelmetadata, rewinds, safepath
 from freehand.runtime import auth, imagefiles, osutil, providers
-from freehand.runtime.agent import DEFAULT_CONFIG, Agent, base_model, supports_persistent
+from freehand.runtime.agent import DEFAULT_CONFIG, Agent, base_model, supports_persistent, validate_foreground_limits
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
@@ -41,6 +41,7 @@ DISPLAY_NOTE = ("\n## Displaying images\n\n"
 INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply without a tool call ends your turn and is "
                     "shown to them; their next message continues the session.\n")
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
+                 "bash_max_foreground_s", "bash_background_on_steer_after_s",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "request_user_input", "next_question", "send_reasoning", "image_max_bytes",
@@ -178,6 +179,7 @@ def read_settings() -> dict[str, Any]:
     from freehand.runtime.compaction import validate
     try:
         validate(data.get("compaction"))
+        validate_foreground_limits(data)
     except ValueError as exc:
         raise SettingsError(f"{path}: {exc}") from None
     return data
@@ -1371,6 +1373,12 @@ def clean_title(reply: str) -> str:
     return line.rstrip(".。!！").strip()[:80]
 
 
+def bash_status(result: dict[str, Any]) -> str:
+    if result.get("background_pid"):
+        return f"backgrounded, pid {result['background_pid']}"
+    return "killed (timeout)" if result.get("killed") else f"exit {result.get('exit_code')}"
+
+
 def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     """The conversation after rewinds as Markdown: every message, command, output, patch and context edit,
     including what the model later removed from its own context."""
@@ -1422,7 +1430,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
             body = text.rstrip("\n").splitlines()
             if len(body) > max_output_lines:
                 body = body[: max_output_lines // 2] + [f"… {len(body) - max_output_lines} lines …"] + body[-max_output_lines // 2:]
-            status = "killed (timeout)" if ev.get("killed") else f"exit {ev.get('exit_code')}"
+            status = bash_status(ev)
             out += [*body, f"[{status}, {ev.get('duration_s')}s]", fence, ""]
             open_console = False
         elif kind == "transcript_edit" and ev.get("viewed"):
