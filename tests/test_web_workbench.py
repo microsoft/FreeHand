@@ -731,6 +731,47 @@ def test_unstage_a_rename_restores_both_paths_and_keeps_other_files_staged(clien
     assert not (cwd / "old.txt").exists()
 
 
+def test_editing_a_commit_draft_in_another_tab_preserves_other_repositories(client, chrome_page, tmp_path):
+    page, other = chrome_page, tmp_path / "other"
+    other.mkdir()
+    for repo in (client.hub.cwd, other):
+        git(repo, "init", "-b", "main")
+        session.set_trust(repo, True)
+        (repo / "notes.txt").write_text("change")
+    start(page, client, create(client))
+    field = "document.querySelector('.git-message input')"
+    page.eval("freehandWorkbench.open('git')")
+    page.wait_for(f"!!{field}")
+
+    def edit(tab, text):
+        page.eval(f"{tab}.{field}.value = {json.dumps(text)}; {tab}.{field}.dispatchEvent(new {tab}.Event('input'))")
+        assert page.eval(f"{tab}.freehandStorage.flush()")
+
+    edit("window", "old")
+
+    sid = client.request("/api/sessions", {"cwd": str(other)})[1]["id"]
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{sid}'); void 0", "userGesture": True})
+    page.wait_for("other.document.readyState === 'complete' && !!other.freehandWorkbench "
+                  f"&& other.localStorage.getItem('freehand.lastSession') === {json.dumps(json.dumps(sid))}")
+    page.eval("other.freehandWorkbench.open('git')")
+    page.wait_for(f"!!other.{field}")
+    assert page.eval(f"other.{field}.value") == ""
+
+    drafts = "Object.values(JSON.parse(other.localStorage.getItem('freehand.commitDrafts')))"
+    for updated, second in (("updated", "second"), ("final", "")):
+        edit("window", updated)
+        page.wait_for(f"{drafts}.includes('{updated}')")
+        edit("other", second)
+        assert set(page.eval(drafts)) == ({updated, second} if second else {updated})
+
+    page.eval("other.close()")
+    page.eval("window.beforeReload = true; location.reload()")
+    page.wait_for("!window.beforeReload && !!window.freehandWorkbench && !!view.state")
+    page.eval("freehandWorkbench.open('git')")
+    page.wait_for(f"!!{field}")
+    assert page.eval(f"{field}.value") == "final"
+
+
 def test_failed_commit_keeps_edits_made_while_waiting(client, chrome_page):
     page, cwd = chrome_page, client.hub.cwd
     git(cwd, "init", "-b", "main")
