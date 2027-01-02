@@ -128,6 +128,47 @@ def test_ping_treats_an_incomplete_response_as_unavailable(monkeypatch):
     assert daemon.ping({}) is None
 
 
+def test_ping_never_goes_through_a_configured_http_proxy(monkeypatch):
+    import threading
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    proxy_hits = []
+
+    class Target(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200 if self.path == "/api/ping" else 404)
+            self.end_headers()
+            self.wfile.write(b'{"build": "b", "busy": false}')
+
+        def log_message(self, *args):
+            pass
+
+    class RejectingProxy(Target):
+        def do_GET(self):
+            proxy_hits.append(self.path)
+            self.send_error(502)
+
+    target = HTTPServer(("127.0.0.1", 0), Target)
+    proxy = HTTPServer(("127.0.0.1", 0), RejectingProxy)
+    for server in (target, proxy):
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    try:
+        for name in ("HTTP_PROXY", "http_proxy"):
+            monkeypatch.setenv(name, f"http://127.0.0.1:{proxy.server_port}")
+        for name in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        # urlopen caches the proxies from its first call in the process, which would hide the ones set here
+        monkeypatch.setattr(urllib.request, "_opener", None)
+        answer = daemon.ping({"url": f"http://127.0.0.1:{target.server_port}/?token=t", "token": "t"})
+        assert proxy_hits == []
+        assert answer == {"build": "b", "busy": False}
+    finally:
+        for server in (target, proxy):
+            server.shutdown()
+            server.server_close()
+
+
 @pytest.mark.parametrize("status", [409, 403, 500])
 def test_a_refused_shutdown_never_starts_a_second_server(tmp_path, monkeypatch, status):
     state = {"url": "http://127.0.0.1:1/?token=t", "token": "t"}
