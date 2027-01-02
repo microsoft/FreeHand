@@ -9,7 +9,7 @@
 .of-zoom { display: inline-flex; flex: none; align-items: center; gap: 2px; color: var(--muted);
   font-size: var(--text-s); }
 .of-zoom-btn { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit;
-  font-size: 15px; line-height: 1; cursor: pointer; }
+  font-size: var(--text-xl); line-height: 1; cursor: pointer; }
 .of-zoom-btn:hover, .of-step:hover:not(:disabled), .of-tab:hover { background: var(--hover); }
 .of-zoom-value { min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
 .of-zoom.of-float { position: absolute; right: 18px; bottom: 14px; z-index: 2; padding: 2px 4px;
@@ -80,7 +80,7 @@
 .of-text.rot-stack { flex: none; margin: 0 auto; text-orientation: upright; writing-mode: vertical-rl; }
 .of-head, .of-corner { position: absolute; display: flex; align-items: center; justify-content: center;
   box-sizing: border-box; border-right: 1px solid #d0d0d0; border-bottom: 1px solid #d0d0d0; background: #f3f3f3;
-  color: #444; font-size: 12px; cursor: default; user-select: none; }
+  color: #444; font-size: var(--text-s); cursor: default; user-select: none; }
 .of-corner { top: 0; left: 0; z-index: 2; }
 .of-head.on { background: #d3e6da; color: #0e6b38; font-weight: 600; }
 .of-freeze { position: absolute; z-index: 2; background: #9a9a9a; pointer-events: none; }
@@ -139,7 +139,7 @@
 .of-bar { display: flex; flex: none; align-items: center; gap: 6px; height: 32px; padding: 0 10px;
   border-top: 1px solid var(--hair); background: var(--bg); color: var(--muted); font-size: var(--text-s); }
 .of-step { width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-s); background: none;
-  color: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+  color: inherit; font-size: var(--text-xl); line-height: 1; cursor: pointer; }
 .of-step:disabled, .of-notes-toggle:disabled { opacity: .4; cursor: default; }
 .of-count { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
 .of-hidden { padding: 1px 8px; border-radius: var(--radius-full); background: var(--fill); }
@@ -150,7 +150,7 @@
 .of-ppt.narrow .of-rail { flex-direction: row; width: auto; padding: 6px; overflow: auto hidden; border-right: 0;
   border-top: 1px solid var(--hair); zoom: .5; }
 .of-ppt.narrow .of-thumb { flex-direction: column; align-items: center; gap: 2px; }
-.of-ppt.narrow .of-thumb-n { width: auto; padding: 0; font-size: 20px; }
+.of-ppt.narrow .of-thumb-n { width: auto; padding: 0; font-size: var(--text-2xl); }
 .of-chart-box { overflow: hidden; }
 .of-chart-box.of-inline { display: inline-block; vertical-align: bottom; }
 .of-chart-box.of-card { box-sizing: border-box; border: 1px solid #d9d9d9; background: #fff; }
