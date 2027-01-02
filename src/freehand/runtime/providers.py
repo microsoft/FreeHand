@@ -1314,7 +1314,8 @@ class Chat:
     @staticmethod
     def usage(u: dict[str, Any]) -> dict[str, Any]:
         details = as_dict(u.get("prompt_tokens_details"))
-        cached = count(details.get("cached_tokens") or u.get("prompt_cache_hit_tokens"))
+        nested_cached = details.get("cached_tokens")
+        cached = count(nested_cached if nested_cached is not None else u.get("prompt_cache_hit_tokens"))
         written = count(details.get("cache_write_tokens"))
         out: dict[str, Any] = {
             "input_tokens": count(u.get("prompt_tokens")),
