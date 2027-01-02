@@ -25,7 +25,7 @@ from freehand.runtime.agent import DEFAULT_CONFIG, Agent, base_model, supports_p
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
 DEFAULT_MODELS = {providers.RESPONSES: DEFAULT_MODEL, providers.ANTHROPIC: "claude-opus-5-5", providers.CHAT: None,
-                  providers.COPILOT: "auto"}
+                  providers.COPILOT: "auto", providers.MISTRAL_VIBE: "auto"}
 DEFAULT_CATALOG_URL = "https://models.dev/api.json"
 TRASHED_AT = ".trashed-at"
 # Appended to the system prompt in web and desktop sessions only, the interfaces that render Markdown images; the
@@ -312,6 +312,9 @@ def model_efforts(config: dict[str, Any], model: str | None = None, *,
     publishes, [] when it cannot be set, and every level but "none" when nothing is known (a gateway, say).
     *synced* is synced_efforts() read beforehand."""
     name = str(model if model is not None else config.get("model") or "")
+    if config.get("provider") == providers.MISTRAL_VIBE:
+        from freehand.runtime import vibe
+        return vibe.efforts(name)
     cached = synced_efforts() if synced is None else synced
     found = modelmetadata.efforts([cached, modelmetadata.bundled_efforts()], config.get("api_base"), name)
     levels = list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
@@ -687,6 +690,9 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
     has, and for any service but the two public ones: a gateway or a local server may need no key at all."""
     name = str(cfg.get("provider") or providers.RESPONSES)
     prov = providers.get(name)
+    if name == providers.MISTRAL_VIBE:
+        from freehand.runtime import vibe
+        return vibe.problem(cfg)
     if name == providers.COPILOT:
         from freehand.runtime import copilot
         if not copilot.available():

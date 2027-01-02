@@ -1,3 +1,4 @@
+# not Bend: Freehand stdlib provider adapters pass transcript metadata to the generated ACP gate.
 """Model providers: how the transcript is sent to an API and how the reply is added back to it.
 
 Each provider keeps the transcript in its own API's native format, so what the model edits in transcript.json is what
@@ -49,6 +50,7 @@ except ImportError:                    # run as a script (container mode)
     from calltrace import mark_cache_points  # noqa: E402
 
 COPILOT = "copilot"
+MISTRAL_VIBE = "mistral-vibe"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
 
@@ -1981,11 +1983,70 @@ class Copilot(Chat):
             agent._resp = None
 
 
-PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot}
+class MistralVibe(Chat):
+    """Editable Chat history backed by an ACP agent with Freehand-owned MCP tools."""
+
+    name = MISTRAL_VIBE
+    api_base = "https://vibe.mistral.ai"
+    api_key_env = None
+
+    def __init__(self) -> None:
+        self.bridge = None
+
+    def close(self) -> None:
+        if self.bridge is not None:
+            self.bridge.close()
+
+    def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
+        try:
+            from . import copilot, vibe
+        except ImportError:
+            import copilot, vibe
+        cfg = agent.cfg
+        if not vibe.valid(cfg):
+            raise HTTPStatusError(400, vibe.CONFIG_ERROR)
+        if self.bridge is None:
+            self.bridge = vibe.Bridge()
+        body = {"model": cfg["model"], "prompt": agent.prompt, "items": imagefiles.outgoing(agent, self.name),
+                "tools": agent.tools, "effort": cfg.get("reasoning_effort"),
+                "transcript_edits": agent.meta["transcript_edits"]}
+        if cfg.get("max_output_tokens"):
+            body["max_output_tokens"] = cfg["max_output_tokens"]
+        agent.sending(body, "items")
+        agent._last_transport = self.name + "-acp"
+        # The bridge polls _check_cancel and can interrupt the ACP turn without closing its warm subprocess.
+
+        def notify(message: dict[str, Any]) -> None:
+            if message.get("event"):
+                agent._response_started = True
+                agent._on_stream(message["event"], message.get("data") or {})
+        try:
+            result = self.bridge.request("call", body, timeout=response_timeout(agent), notify=notify,
+                                         check=agent._check_cancel)
+            agent._on_stream("response.output_item.done", {})
+            agent._on_stream("response.completed", {})
+            u = result.get("usage") or {}
+            read = int(u.get("cache_read_input_tokens") or 0)
+            written = int(u.get("cache_creation_input_tokens") or 0)
+            result["usage"] = {
+                "input_tokens": int(u.get("input_tokens") or 0) + read + written,
+                "input_tokens_details": {"cached_tokens": read, "cache_write_tokens": written},
+                "output_tokens": int(u.get("output_tokens") or 0),
+                "output_tokens_details": {"reasoning_tokens": int(u.get("reasoning_tokens") or 0)},
+            }
+            return result
+        except copilot.CopilotError as exc:
+            agent._check_cancel()
+            # The request layer already retries 5xx. Only upstream advice should trigger a second retry budget.
+            raise HTTPStatusError(exc.status, str(exc)) from None
+
+
+PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot,
+             MISTRAL_VIBE: MistralVibe}
 
 
 # ---- switching APIs mid-session (/model across Responses, Anthropic Messages and Chat Completions) ----------------- #
-FORMAT_NAMES = {RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages", CHAT: "Chat Completions"}
+FORMAT_NAMES = {MISTRAL_VIBE: "Mistral Vibe", RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages", CHAT: "Chat Completions"}
 _OTHER_URL_IMAGE = "[harness] an image that was not inline data was left out when the transcript changed format"
 _ANTHROPIC_TOOL_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
@@ -2197,9 +2258,9 @@ def convert(items: list[dict[str, Any]], src: str, dst: str) -> list[dict[str, A
     if src == dst and src in PROVIDERS:
         return items
     to_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_responses,
-               CHAT: chat_to_responses, COPILOT: chat_to_responses}.get(src)
+               CHAT: chat_to_responses, COPILOT: chat_to_responses, MISTRAL_VIBE: chat_to_responses}.get(src)
     from_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_anthropic,
-                 CHAT: responses_to_chat, COPILOT: responses_to_chat}.get(dst)
+                 CHAT: responses_to_chat, COPILOT: responses_to_chat, MISTRAL_VIBE: responses_to_chat}.get(dst)
     return from_resp(to_resp(items)) if to_resp and from_resp else None
 
 def get(name: str | None) -> Any:

@@ -1,0 +1,426 @@
+[
+  {
+    "fn": "correlate",
+    "args": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "expected": true
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      true,
+      true,
+      true,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      true,
+      true,
+      false,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      true,
+      true,
+      false,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      true,
+      false,
+      true,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      true,
+      false,
+      true,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      true,
+      false,
+      false,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      true,
+      false,
+      false,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      false,
+      true,
+      true,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      false,
+      true,
+      true,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      false,
+      true,
+      false,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      false,
+      true,
+      false,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      false,
+      false,
+      true,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      false,
+      false,
+      true,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      false,
+      false,
+      false,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "correlate",
+    "args": [
+      false,
+      false,
+      false,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "fresh",
+    "args": [
+      true,
+      true,
+      true
+    ],
+    "expected": true
+  },
+  {
+    "fn": "fresh",
+    "args": [
+      true,
+      true,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "fresh",
+    "args": [
+      true,
+      false,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "fresh",
+    "args": [
+      true,
+      false,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "fresh",
+    "args": [
+      false,
+      true,
+      true
+    ],
+    "expected": true
+  },
+  {
+    "fn": "fresh",
+    "args": [
+      false,
+      true,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "fresh",
+    "args": [
+      false,
+      false,
+      true
+    ],
+    "expected": true
+  },
+  {
+    "fn": "fresh",
+    "args": [
+      false,
+      false,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "rebuild",
+    "args": [
+      true,
+      true
+    ],
+    "expected": true
+  },
+  {
+    "fn": "rebuild",
+    "args": [
+      true,
+      false
+    ],
+    "expected": true
+  },
+  {
+    "fn": "rebuild",
+    "args": [
+      false,
+      true
+    ],
+    "expected": true
+  },
+  {
+    "fn": "rebuild",
+    "args": [
+      false,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "expected": true
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      true,
+      true,
+      true,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      true,
+      true,
+      false,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      true,
+      true,
+      false,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      true,
+      false,
+      true,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      true,
+      false,
+      true,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      true,
+      false,
+      false,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      true,
+      false,
+      false,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      false,
+      true,
+      true,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      false,
+      true,
+      true,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      false,
+      true,
+      false,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      false,
+      true,
+      false,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      false,
+      false,
+      true,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      false,
+      false,
+      true,
+      false
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      false,
+      false,
+      false,
+      true
+    ],
+    "expected": false
+  },
+  {
+    "fn": "reuse",
+    "args": [
+      false,
+      false,
+      false,
+      false
+    ],
+    "expected": false
+  }
+]
