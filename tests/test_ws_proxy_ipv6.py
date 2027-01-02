@@ -29,6 +29,37 @@ def test_proxy_connect_uses_an_unambiguous_authority(monkeypatch, host, authorit
     assert sock.sent.decode().splitlines()[:2] == [f"CONNECT {authority} HTTP/1.1", f"Host: {authority}"]
 
 
+@pytest.mark.parametrize("content_length", ["12, 12", "abc", "-1"])
+def test_rejected_handshake_ignores_malformed_content_length(monkeypatch, content_length):
+    class RejectedSocket:
+        def __init__(self):
+            self.response = io.BytesIO(
+                f"HTTP/1.1 403 Forbidden\r\nContent-Length: {content_length}\r\n\r\nws forbidden".encode()
+            )
+            self.closed = False
+
+        def sendall(self, data):
+            pass
+
+        def recv(self, n):
+            return self.response.read(n)
+
+        def settimeout(self, timeout):
+            pass
+
+        def shutdown(self, how):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    sock = RejectedSocket()
+    monkeypatch.setattr(wsclient, "_connect", lambda *args, **kwargs: sock)
+    with pytest.raises(wsclient.HandshakeError) as failed:
+        wsclient.WebSocket("ws://example.test/socket", {}, timeout=1)
+    assert failed.value.status == 403
+    assert failed.value.body == "ws forbidden"
+    assert sock.closed
 @pytest.mark.parametrize('proxy', [False, True])
 @pytest.mark.parametrize('initial', [wsclient.ssl.TLSVersion.MINIMUM_SUPPORTED, wsclient.ssl.TLSVersion.TLSv1_2,
                                      wsclient.ssl.TLSVersion.TLSv1_3])

@@ -134,7 +134,8 @@ class WebSocket:
             status = int(first.split()[1]) if len(first.split()) > 1 and first.split()[1].isdigit() else 0
             if status != 101:
                 body = self._buf
-                want = int(got.get("content-length") or 0)
+                cl = got.get("content-length") or ""
+                want = int(cl) if cl.isascii() and cl.isdigit() else 0
                 while len(body) < want:
                     chunk = self.sock.recv(65536)
                     if not chunk:
