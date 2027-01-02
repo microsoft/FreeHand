@@ -986,7 +986,7 @@ class Workbench:
                 require(target != root, "Cannot remove the current worktree.")
                 require(data.get("confirm") is True, "Confirm removing the clean worktree.")
                 self.idle_folder(target, terminals=True)
-                require(not any(Path(s.get("cwd") or "/").resolve() == target for s in all_records()),
+                require(not any(Path(s.get("cwd") or "/").resolve().is_relative_to(target) for s in all_records()),
                         "Move active conversations to Trash before removing their worktree.", 409)
                 out = git(root, "worktree", "remove", "--", str(target))
             elif operation in ("stash", "stash-pop"):

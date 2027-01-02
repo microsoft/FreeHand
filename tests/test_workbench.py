@@ -189,6 +189,29 @@ def test_git_operations_and_isolated_worktree(client):
     assert not path.exists()
 
 
+@pytest.mark.parametrize("folder", [".", "docs"])
+def test_worktree_removal_protects_conversations_until_trashed(client, tmp_path, folder):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "docs").mkdir()
+    (cwd / "docs" / "note.txt").write_text("example\n")
+    git(cwd, "add", "docs/note.txt")
+    git(cwd, "commit", "-m", "initial")
+    target = tmp_path / "task"
+    git(cwd, "worktree", "add", "-b", "feature", str(target))
+    session.set_trust(target / folder, True)
+    status, chat = client.request("/api/sessions", {"cwd": str(target / folder)})
+    assert status == 200, chat
+
+    status, result = post(client, "git", sid, action="worktree-remove", path=str(target), confirm=True)
+    assert status == 409 and "Move active conversations to Trash" in result["error"], result
+    assert (target / "docs" / "note.txt").is_file()
+    assert client.request(f"/api/sessions/{chat['id']}/delete", {})[0] == 200
+    assert post(client, "git", sid, action="worktree-remove", path=str(target), confirm=True)[0] == 200
+    assert not target.exists()
+
+
 def test_git_panel_operates_on_the_selected_symbolic_link(client):
     sid = create(client)
     cwd = client.hub.cwd
