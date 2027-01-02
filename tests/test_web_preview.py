@@ -322,8 +322,9 @@ def test_document_layout_and_responsive_chrome(preview, launches, theme):
 @pytest.mark.parametrize('entry', ['link', 'attachment', 'file-browser', 'context-menu'])
 def test_image_file_entry_points_share_popup(preview, launches, entry):
     page, sid, cwd = preview
-    if entry == 'link':
+    if entry in ('link', 'context-menu'):
         page.eval("log.append(sayNode('[Image file](figure.png)'))")
+    if entry == 'link':
         click(page, '[data-file="figure.png"]')
     elif entry == 'attachment':
         page.eval('log.append(userNode({text:' + json.dumps(str(cwd / 'figure.png')) + '}))')
@@ -334,8 +335,8 @@ def test_image_file_entry_points_share_popup(preview, launches, entry):
         page.eval("[...document.querySelectorAll('.file-row .file-name')]"
                   ".find(b => b.textContent === 'figure.png').click()")
     else:
-        page.eval("log.querySelector('img.md-img').dispatchEvent(new MouseEvent('contextmenu', "
-                  "{bubbles:true, cancelable:true}))")
+        page.eval("log.querySelector('.file-open[data-file=\"figure.png\"]')"
+                  ".dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true}))")
         menu_item(page, 'Preview image')
     picture_rect(page)
     assert_fitted(page)
@@ -383,8 +384,8 @@ def test_copy_image_from_conversation_without_opening_preview(client, chrome_pag
 
     assert not right_click('img.md-img')
     page.wait_for("Boolean(document.querySelector('.pop'))")
-    menu = page.eval("document.querySelector('.pop').innerText")
-    assert 'Copy image' in menu and 'Copy path' in menu
+    menu = page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)")
+    assert menu[0] == 'Copy image' and 'Preview image' not in menu and 'Copy path' in menu
     menu_item(page, 'Copy image')
     page.wait_for('copies.length === 1')
     assert page.eval('copies') == [[1, 1]]

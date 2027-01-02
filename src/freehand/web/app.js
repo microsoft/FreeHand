@@ -1645,13 +1645,10 @@ async function fileMenu(anchor, sid, path, extra = [], picture = null) {
   if (!info) return popMenu(anchor, imageItems);
   const reveal = [info.reveal_label, () => fileAction(sid, path, "reveal")];
   const copyPath = ["Copy path", () => copy(info.path, "file path copied")];
+  const preview = [isImagePath(info.name) ? "Preview image" : "Preview in sidebar", () => previewFile(sid, path)];
   popMenu(anchor, info.locationOnly ? [info.name, ...imageItems, reveal, copyPath] : [
     info.name,
-    [isImagePath(info.name) || anchor.matches("img.md-img") ? "Preview image" : "Preview in sidebar", () => {
-      if (anchor.matches("img.md-img")) viewPicture({ target: anchor });
-      else previewFile(sid, path);
-    }],
-    ...imageItems,
+    ...(anchor === picture ? imageItems : [preview, ...imageItems]),
     ...(info.can_browse ? [["Open in browser", () => fileAction(sid, path, "browser")]] : []),
     ...(info.can_edit ? [["Open in editor", () => fileAction(sid, path, "editor")]] : []),
     ...(info.can_open ? [["Open with default app", () => fileAction(sid, path, "open")]] : []),
