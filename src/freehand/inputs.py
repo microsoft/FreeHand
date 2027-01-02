@@ -208,7 +208,9 @@ class FileIndex:
             out = subprocess.run([*GIT, "ls-files", "-z", "-co", "--exclude-standard"],
                                  cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=5)
             if out.returncode == 0:
-                return [f for f in out.stdout.split("\0") if f and not GENERATED.search(f)][:MAX_FILES]
+                # --cached still names a tracked file deleted from the working tree; lexists keeps a broken link.
+                return [f for f in out.stdout.split("\0")
+                        if f and not GENERATED.search(f) and os.path.lexists(root / f)][:MAX_FILES]
         except (OSError, subprocess.SubprocessError):
             pass
         found: list[str] = []

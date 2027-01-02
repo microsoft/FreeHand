@@ -40,3 +40,13 @@ def test_the_browser_lists_and_finds_files_by_their_actual_names(tmp_path, name,
     hub = Hub(tmp_path)
     assert sorted(hub.files(tmp_path, ".py")) == sorted([name, "plain.py"])
     assert hub.files(tmp_path, name[:4]) == [name]
+
+
+def test_file_completion_skips_a_deleted_tracked_file(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "gone.py").write_text("content")
+    (tmp_path / "kept.py").write_text("content")
+    subprocess.run(["git", "add", "--", "gone.py", "kept.py"], cwd=tmp_path, check=True)
+    (tmp_path / "gone.py").unlink()
+    assert FileIndex(tmp_path).list() == ["kept.py"]
+    assert Hub(tmp_path).files(tmp_path, ".py") == ["kept.py"]
