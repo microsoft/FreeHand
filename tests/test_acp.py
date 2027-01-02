@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -549,3 +550,375 @@ def test_retry_notice_separates_repeated_partial_text_without_echoing_errors(tmp
     text = "".join(m["params"]["update"]["content"]["text"] for m in messages)
     assert "retry" in text.lower() and "private-provider-credential" not in text
     assert text.startswith("partial") and text.endswith("replacement")
+
+
+def _set_wsl_env(monkeypatch, tmp_path, *, platform="linux", distro=None, interop=None, proc_version=None):
+    from freehand import acp
+    monkeypatch.setattr(acp.sys, "platform", platform)
+    monkeypatch.delenv("WSL_DISTRO_NAME", raising=False)
+    monkeypatch.delenv("WSL_INTEROP", raising=False)
+    if distro is not None:
+        monkeypatch.setenv("WSL_DISTRO_NAME", distro)
+    if interop is not None:
+        monkeypatch.setenv("WSL_INTEROP", interop)
+    fake_proc = tmp_path / "proc_version"
+    if proc_version is not None:
+        fake_proc.write_text(proc_version, encoding="utf-8")
+    elif fake_proc.exists():
+        fake_proc.unlink()
+    monkeypatch.setattr(acp, "_PROC_VERSION", fake_proc)
+
+
+def test_in_wsl_detection(tmp_path, monkeypatch):
+    from freehand import acp
+    _set_wsl_env(monkeypatch, tmp_path, platform="darwin", distro="Ubuntu", proc_version="microsoft")
+    assert not acp.in_wsl()
+    _set_wsl_env(monkeypatch, tmp_path, platform="win32", distro="Ubuntu", proc_version="microsoft")
+    assert not acp.in_wsl()
+    _set_wsl_env(monkeypatch, tmp_path, platform="linux", proc_version="Linux version 6.8.0-generic")
+    assert not acp.in_wsl()
+    _set_wsl_env(monkeypatch, tmp_path, platform="linux", proc_version=None)
+    assert not acp.in_wsl()
+    _set_wsl_env(monkeypatch, tmp_path, platform="linux", distro="Ubuntu", proc_version="Linux version 6.8.0")
+    assert acp.in_wsl()
+    _set_wsl_env(monkeypatch, tmp_path, platform="linux", interop="/run/WSL/1_interop", proc_version="Linux 6.8")
+    assert acp.in_wsl()
+    _set_wsl_env(monkeypatch, tmp_path, platform="linux", proc_version="Linux 5.15.153.1-microsoft-standard-WSL2")
+    assert acp.in_wsl()
+    _set_wsl_env(monkeypatch, tmp_path, platform="linux", proc_version="Linux version 4.4.0-19041-Microsoft")
+    assert acp.in_wsl()
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32", "linux"])
+def test_wsl_path_translation_outside_wsl_is_noop(tmp_path, monkeypatch, platform):
+    from freehand import acp
+    _set_wsl_env(monkeypatch, tmp_path, platform=platform, proc_version="Linux version 6.8.0-generic")
+    real_run = subprocess.run
+
+    def guard(args, **kwargs):
+        if args and args[0] == "wslpath":
+            pytest.fail("wslpath must never run outside WSL")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(acp.subprocess, "run", guard)
+    samples = [
+        r"D:\work\app",
+        "D:/work/app",
+        "file:///C:/Windows",
+        "file://wsl.localhost/Ubuntu/tmp",
+        r"\\wsl.localhost\Ubuntu\tmp",
+        r"\\wsl$\Ubuntu\tmp",
+        "//wsl.localhost/Ubuntu/tmp",
+    ]
+    for sample in samples:
+        assert acp.translate_wsl_path(sample) == sample
+        assert acp.translate_wsl_uri(sample) == sample
+
+    if platform != "win32":
+        out = []
+        server = acp.Server(out.append)
+        try:
+            server.receive(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                       "params": {"protocolVersion": 1}}).encode())
+            rel = str(tmp_path.resolve()).lstrip("/").replace("/", "\\")
+            for rid, bad_cwd in enumerate((r"D:\work\app", f"\\\\wsl.localhost\\Ubuntu\\{rel}"), start=2):
+                server.receive(json.dumps({"jsonrpc": "2.0", "id": rid, "method": "session/new",
+                                           "params": {"cwd": bad_cwd, "mcpServers": []}}).encode())
+                reply = next(m for m in out if m.get("id") == rid)
+                assert reply["error"]["code"] == -32602
+        finally:
+            server.close()
+
+
+def test_wsl_drive_paths_file_uris_and_fallback(tmp_path, monkeypatch):
+    from freehand import acp
+    _set_wsl_env(monkeypatch, tmp_path, platform="linux", distro="Ubuntu")
+    calls = []
+    real_run = subprocess.run
+
+    def missing_wslpath(args, **kwargs):
+        if not args or args[0] != "wslpath":
+            return real_run(args, **kwargs)
+        assert args[:2] == ["wslpath", "-u"] and len(args) == 3
+        calls.append(args[2])
+        raise FileNotFoundError("wslpath")
+
+    monkeypatch.setattr(acp.subprocess, "run", missing_wslpath)
+    cases = [
+        (r"D:\work\app", "/mnt/d/work/app"),
+        ("D:/work/app", "/mnt/d/work/app"),
+        ("d:\\work\\app\\", "/mnt/d/work/app"),
+        ("D:\\", "/mnt/d"),
+        ("D:/", "/mnt/d"),
+        (r"C:\Windows", "/mnt/c/Windows"),
+        (r"C:\Users\My Name\repo", "/mnt/c/Users/My Name/repo"),
+        (r"C:\Users\Иван\проект", "/mnt/c/Users/Иван/проект"),
+        (r"\\?\D:\work\app", "/mnt/d/work/app"),
+        ("file:///D:/work/app", "/mnt/d/work/app"),
+        ("file:///D%3A/work/app", "/mnt/d/work/app"),
+        ("file:///C:/Users/My%20Name/%D0%9F%D1%80%D0%BE%D0%B5%D0%BA%D1%82", "/mnt/c/Users/My Name/Проект"),
+        ("file://localhost/D:/work/app", "/mnt/d/work/app"),
+        ("file:/D:/work/app", "/mnt/d/work/app"),
+        ("file:///D:/", "/mnt/d"),
+        ("file:///D:", "/mnt/d"),
+    ]
+    for raw, expected in cases:
+        assert acp.translate_wsl_path(raw) == expected
+        assert acp.translate_wsl_uri(raw) == expected
+    assert r"D:\work\app" in calls and r"C:\Users\My Name\repo" in calls
+
+    # POSIX paths, POSIX file URIs, HTTP URLs, and malformed inputs stay untouched without invoking wslpath.
+    calls.clear()
+    untouched = [
+        "/mnt/d/work/app",
+        "/home/me/app",
+        "file:///reference.md",
+        "https://example.com/D:/work/app",
+        r"D:relative\path",
+        "file:///C:/bad%00dir",
+        "file:///C:/bad%FFdir",
+        "file://[::1/bad",
+    ]
+    for raw in untouched:
+        assert acp.translate_wsl_path(raw) == raw
+        assert acp.translate_wsl_uri(raw) == raw
+    assert calls == []
+
+    # Query/fragment on file: URIs are rejected for cwd translation but preserved for prompt resource URIs.
+    assert acp.translate_wsl_path("file:///D:/work/app/foo.py#L10-L20") == "file:///D:/work/app/foo.py#L10-L20"
+    assert acp.translate_wsl_path("file:///D:/work/app?x=1") == "file:///D:/work/app?x=1"
+    assert acp.translate_wsl_uri("file:///D:/work/app/foo.py#L10-L20") == "/mnt/d/work/app/foo.py#L10-L20"
+
+    # Non-zero exit or timeout from wslpath also falls back cleanly for drive paths.
+    for outcome in ("exit", "timeout"):
+        def failing_wslpath(args, **kwargs):
+            if not args or args[0] != "wslpath":
+                return real_run(args, **kwargs)
+            if outcome == "timeout":
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+            return subprocess.CompletedProcess(args, 1, "", "wslpath: failed\n")
+
+        monkeypatch.setattr(acp.subprocess, "run", failing_wslpath)
+        assert acp.translate_wsl_path(r"D:\work\app") == "/mnt/d/work/app"
+
+
+def test_wsl_custom_automount_via_wslpath(tmp_path, monkeypatch):
+    from freehand import acp
+    _set_wsl_env(monkeypatch, tmp_path, platform="linux", distro="Ubuntu")
+    calls = []
+    real_run = subprocess.run
+
+    def custom_wslpath(args, **kwargs):
+        if not args or args[0] != "wslpath":
+            return real_run(args, **kwargs)
+        assert args[:2] == ["wslpath", "-u"] and len(args) == 3
+        calls.append(args[2])
+        win = args[2]
+        drive = win[0].lower()
+        rest = win[2:].replace("\\", "/").strip("/")
+        out = f"/win/{drive}/{rest}" if rest else f"/win/{drive}/"
+        return subprocess.CompletedProcess(args, 0, out + "\n", "")
+
+    monkeypatch.setattr(acp.subprocess, "run", custom_wslpath)
+    assert acp.translate_wsl_path(r"D:\work\app") == "/win/d/work/app"
+    assert acp.translate_wsl_path("D:/work/app") == "/win/d/work/app"
+    assert acp.translate_wsl_path("file:///D:/work/My%20App") == "/win/d/work/My App"
+    assert acp.translate_wsl_path("D:\\") == "/win/d"
+    assert calls == [r"D:\work\app", r"D:\work\app", r"D:\work\My App", "D:\\"]
+
+    # Corrupt wslpath output falls back instead of accepting a relative or NUL-bearing path.
+    for bad_out in ("", "relative/path", "/win/d\x00bad", "/win/d\nextra"):
+        def corrupt(args, **kwargs):
+            if not args or args[0] != "wslpath":
+                return real_run(args, **kwargs)
+            return subprocess.CompletedProcess(args, 0, bad_out + "\n", "")
+
+        monkeypatch.setattr(acp.subprocess, "run", corrupt)
+        assert acp.translate_wsl_path(r"D:\work\app") == "/mnt/d/work/app"
+
+
+def test_wsl_unc_paths_and_distro_matching(tmp_path, monkeypatch):
+    from freehand import acp
+    _set_wsl_env(monkeypatch, tmp_path, platform="linux", distro="Ubuntu")
+    real_run = subprocess.run
+
+    def reject_wslpath(args, **kwargs):
+        if not args or args[0] != "wslpath":
+            return real_run(args, **kwargs)
+        return subprocess.CompletedProcess(args, 1, "", "not representable\n")
+
+    monkeypatch.setattr(acp.subprocess, "run", reject_wslpath)
+    same_distro = [
+        (r"\\wsl.localhost\Ubuntu\home\me\app", "/home/me/app"),
+        (r"\\wsl$\Ubuntu\home\me\app", "/home/me/app"),
+        ("\\\\WSL.LOCALHOST\\ubuntu\\home\\My User\\Проект\\", "/home/My User/Проект"),
+        ("//wsl.localhost/Ubuntu/home/me/app", "/home/me/app"),
+        ("//wsl$/Ubuntu/home/me/app", "/home/me/app"),
+        (r"\\?\UNC\wsl.localhost\Ubuntu\home\me\app", "/home/me/app"),
+        (r"\\wsl.localhost\Ubuntu", "/"),
+        ("\\\\wsl.localhost\\Ubuntu\\", "/"),
+        ("file://wsl.localhost/Ubuntu/home/me/foo.py", "/home/me/foo.py"),
+        ("file://wsl$/Ubuntu/home/me/foo.py", "/home/me/foo.py"),
+        ("file://wsl%24/Ubuntu/home/My%20User/foo.py", "/home/My User/foo.py"),
+        ("file:////wsl.localhost/Ubuntu/home/me/foo.py", "/home/me/foo.py"),
+    ]
+    for raw, expected in same_distro:
+        assert acp.translate_wsl_path(raw) == expected
+        assert acp.translate_wsl_uri(raw) == expected
+
+    # Another distro, device paths, and malformed authorities must not be rewritten to the current distro's root.
+    for other in (r"\\wsl.localhost\Debian\home\me\app", "file://wsl.localhost/Debian/home/me/app",
+                  r"\\wsl.localhost\..\etc", "\\\\wsl.localhost\\", r"\\.\pipe\demo", r"\\?\Volume{1}\work",
+                  "file://user@wsl.localhost/Ubuntu/tmp", "file://wsl.localhost:8080/Ubuntu/tmp"):
+        assert acp.translate_wsl_path(other) == other
+
+    # When wslpath resolves another distro or SMB share, its path is used.
+    def accept_other(args, **kwargs):
+        if not args or args[0] != "wslpath":
+            return real_run(args, **kwargs)
+        return subprocess.CompletedProcess(args, 0, "/mnt/wsl/Debian/home/me/app\n", "")
+
+    monkeypatch.setattr(acp.subprocess, "run", accept_other)
+    assert acp.translate_wsl_path(r"\\wsl.localhost\Debian\home\me\app") == "/mnt/wsl/Debian/home/me/app"
+
+    # Without WSL_DISTRO_NAME: trust wslpath result/rejection, fall back only if wslpath is absent.
+    _set_wsl_env(monkeypatch, tmp_path, platform="linux", interop="/run/WSL/1_interop")
+    monkeypatch.setattr(acp.subprocess, "run", accept_other)
+    assert acp.translate_wsl_path(r"\\wsl.localhost\Debian\home\me\app") == "/mnt/wsl/Debian/home/me/app"
+    monkeypatch.setattr(acp.subprocess, "run", reject_wslpath)
+    assert acp.translate_wsl_path(r"\\wsl.localhost\Other\tmp") == r"\\wsl.localhost\Other\tmp"
+
+    def absent_wslpath(args, **kwargs):
+        if not args or args[0] != "wslpath":
+            return real_run(args, **kwargs)
+        raise FileNotFoundError("wslpath")
+
+    monkeypatch.setattr(acp.subprocess, "run", absent_wslpath)
+    assert acp.translate_wsl_path(r"\\wsl.localhost\Ubuntu\home\me\app") == "/home/me/app"
+
+
+def test_wsl_session_new_load_and_prompt_resources(tmp_path, monkeypatch):
+    import base64
+    from urllib.parse import quote
+    from freehand import acp
+    _set_wsl_env(monkeypatch, tmp_path, platform="linux", distro="Ubuntu")
+
+    repo = (tmp_path / "My Repo" / "Проект").resolve()
+    repo.mkdir(parents=True)
+    other = (tmp_path / "Other").resolve()
+    other.mkdir()
+    missing = tmp_path / "missing-dir"
+    repo_rel = str(repo).lstrip("/")
+    repo_rel_win = repo_rel.replace("/", "\\")
+    repo_rel_url = quote(repo_rel, safe="/")
+
+    mapping = {
+        r"D:\My Repo\Проект": str(repo),
+        r"D:\Other": str(other),
+        r"D:\Missing": str(missing),
+        r"D:\work\app\foo.py": "/custom/d/work/app/foo.py",
+        r"C:\Users\My Name\note.md": "/mnt/c/Users/My Name/note.md",
+    }
+    real_run = subprocess.run
+
+    def fake_wslpath(args, **kwargs):
+        if not args or args[0] != "wslpath":
+            return real_run(args, **kwargs)
+        assert args[:2] == ["wslpath", "-u"] and len(args) == 3
+        if args[2] in mapping:
+            return subprocess.CompletedProcess(args, 0, mapping[args[2]] + "\n", "")
+        return subprocess.CompletedProcess(args, 1, "", "not found\n")
+
+    monkeypatch.setattr(acp.subprocess, "run", fake_wslpath)
+    srv = FakeResponses([[say("ok")], [say("fallback ok")]])
+    configure(srv)
+    out = []
+    server = acp.Server(out.append)
+
+    def ask(rid, method, params):
+        server.receive(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}).encode())
+        deadline = time.monotonic() + 10
+        while not any(m.get("id") == rid for m in out):
+            assert time.monotonic() < deadline, "ACP response did not arrive"
+            time.sleep(.01)
+        return next(m for m in out if m.get("id") == rid)
+
+    try:
+        assert "result" in ask(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        # session/new accepts Windows drive path with spaces & Cyrillic and passes the WSL cwd to session MCP.
+        mcp_spec = {"name": "demo", "command": sys.executable, "args": ["-c", "pass"], "env": []}
+        new_reply = ask(2, "session/new", {"cwd": r"D:\My Repo\Проект", "mcpServers": [mcp_spec]})
+        assert "result" in new_reply, new_reply
+        sid = new_reply["result"]["sessionId"]
+        saved = json.loads((session.sessions_dir() / sid / "config.json").read_text())
+        assert Path(saved["workdir"]).resolve() == repo
+        assert server.sessions[sid].broker.slots["demo"].spec["cwd"] == str(repo)
+
+        # session/load accepts every equivalent Windows, file: URI, WSL UNC, and POSIX spelling.
+        load_cwds = [
+            "D:/My Repo/Проект",
+            "file:///D:/My%20Repo/%D0%9F%D1%80%D0%BE%D0%B5%D0%BA%D1%82",
+            f"\\\\wsl.localhost\\Ubuntu\\{repo_rel_win}",
+            f"\\\\wsl$\\Ubuntu\\{repo_rel_win}",
+            f"//wsl.localhost/Ubuntu/{repo_rel}",
+            f"file://wsl.localhost/Ubuntu/{repo_rel_url}",
+            f"file://wsl$/Ubuntu/{repo_rel_url}",
+            str(repo),
+        ]
+        rid = 10
+        for cwd_value in load_cwds:
+            reply = ask(rid, "session/load", {"sessionId": sid, "cwd": cwd_value, "mcpServers": []})
+            assert reply.get("result") == {}, (cwd_value, reply)
+            rid += 1
+
+        # Mismatched, non-existent, malformed, and other-distro cwds are rejected with -32602.
+        mismatch = ask(rid, "session/load", {"sessionId": sid, "cwd": r"D:\Other", "mcpServers": []})
+        assert mismatch["error"]["code"] == -32602
+        rid += 1
+        for bad_cwd in (r"D:\Missing", r"D:relative", "file:///D:/My%20Repo/%D0%9F%D1%80%D0%BE%D0%B5%D0%BA%D1%82?a=1",
+                        f"\\\\wsl.localhost\\Debian\\{repo_rel_win}"):
+            bad = ask(rid, "session/new", {"cwd": bad_cwd, "mcpServers": []})
+            assert bad["error"]["code"] == -32602, (bad_cwd, bad)
+            rid += 1
+
+        # Prompt resource_link and resource URIs are translated into WSL paths while POSIX/HTTP URIs stay intact.
+        blocks = [
+            {"type": "resource_link", "name": "foo.py", "uri": "file:///D:/work/app/foo.py"},
+            {"type": "resource_link", "name": "note.md", "uri": "file:///C:/Users/My%20Name/note.md#L10-L20"},
+            {"type": "resource_link", "name": "bar.py", "uri": "file://wsl.localhost/Ubuntu/home/me/bar.py"},
+            {"type": "resource_link", "name": "baz.py", "uri": "file://wsl$/Ubuntu/home/me/baz.py"},
+            {"type": "resource_link", "name": "ref", "uri": "file:///reference.md"},
+            {"type": "resource_link", "name": "web", "uri": "https://example.com/doc"},
+            {"type": "resource", "resource": {"uri": "file:///D:/work/app/foo.py", "text": "print(1)"}},
+            {"type": "resource", "resource": {"uri": "file://wsl.localhost/Ubuntu/home/me/blob.txt",
+                                              "blob": base64.b64encode(b"hello").decode()}},
+        ]
+        prompt_reply = ask(rid, "session/prompt", {"sessionId": sid, "prompt": blocks})
+        assert prompt_reply["result"] == {"stopReason": "end_turn"}
+        sent = srv.requests[0]["input"][0]["content"][0]["text"]
+        assert "foo.py: /custom/d/work/app/foo.py" in sent
+        assert "note.md: /mnt/c/Users/My Name/note.md#L10-L20" in sent
+        assert "bar.py: /home/me/bar.py" in sent
+        assert "baz.py: /home/me/baz.py" in sent
+        assert "ref: file:///reference.md" in sent
+        assert "web: https://example.com/doc" in sent
+        assert "/custom/d/work/app/foo.py:\nprint(1)" in sent
+        assert "/home/me/blob.txt:\nhello" in sent
+
+        # When wslpath is unavailable, prompt resource translation still falls back to /mnt/<drive>/...
+        def missing_wslpath(args, **kwargs):
+            if not args or args[0] != "wslpath":
+                return real_run(args, **kwargs)
+            raise FileNotFoundError("wslpath")
+
+        monkeypatch.setattr(acp.subprocess, "run", missing_wslpath)
+        rid += 1
+        fallback_reply = ask(rid, "session/prompt", {"sessionId": sid, "prompt": [
+            {"type": "resource_link", "name": "foo.py", "uri": "file:///D:/work/app/foo.py"},
+        ]})
+        assert fallback_reply["result"] == {"stopReason": "end_turn"}
+        latest = [i for i in srv.requests[1]["input"] if i.get("role") == "user"][-1]["content"][0]["text"]
+        assert "foo.py: /mnt/d/work/app/foo.py" in latest
+    finally:
+        server.close()
+        srv.close()

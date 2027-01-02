@@ -10,18 +10,158 @@ import queue
 import re
 import select
 import signal
+import subprocess
 import sys
 import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import unquote, urlsplit
 
 from freehand import __version__, acp_mcp, control, mcp, session
 from freehand.runtime import osutil
 from freehand.runtime.agent import image_part
 
 MAX_BYTES = 16 * 1024 * 1024
+_PROC_VERSION = Path("/proc/version")
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_WSL_UNC_RE = re.compile(r"^(?:\\\\|//)(wsl\.localhost|wsl\$)[\\/]([^\\/]+)(?:[\\/](.*))?$", re.I)
+_WIN_UNC_RE = re.compile(r"^\\\\([^\\/]+)\\([^\\/]+)(?:\\(.*))?$")
+_EXTENDED_DRIVE_RE = re.compile(r"^\\\\\?\\([A-Za-z]:[\\/].*)$")
+_EXTENDED_UNC_RE = re.compile(r"^\\\\\?\\UNC\\(.*)$", re.I)
+_FILE_DRIVE_RE = re.compile(r"^/([A-Za-z]:)(?:([\\/].*))?$")
+
+
+def in_wsl() -> bool:
+    if not sys.platform.startswith("linux"):
+        return False
+    if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
+        return True
+    try:
+        return "microsoft" in _PROC_VERSION.read_text(encoding="utf-8", errors="ignore").lower()
+    except OSError:
+        return False
+
+
+def _posix_subpath(rest: str) -> str:
+    cleaned = re.sub(r"/+", "/", rest.replace("\\", "/")).strip("/")
+    return f"/{cleaned}" if cleaned else "/"
+
+
+def _fallback_drive_path(win_path: str) -> str:
+    drive = win_path[0].lower()
+    rest = re.sub(r"/+", "/", win_path[2:].replace("\\", "/")).strip("/")
+    return f"/mnt/{drive}/{rest}" if rest else f"/mnt/{drive}"
+
+
+def _run_wslpath(win_path: str) -> tuple[str | None, bool]:
+    # wslpath respects custom /etc/wsl.conf automount roots and mounts for other UNC shares.
+    try:
+        out = subprocess.run(["wslpath", "-u", win_path], capture_output=True, text=True, encoding="utf-8", timeout=2)
+    except FileNotFoundError:
+        return None, False
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None, True
+    translated = out.stdout.rstrip("\r\n")
+    if out.returncode == 0 and translated.startswith("/") and "\x00" not in translated and "\n" not in translated:
+        return translated.rstrip("/") or "/", True
+    return None, True
+
+
+def _translate_windows_path(raw: str) -> str | None:
+    if not raw or "\x00" in raw or "\n" in raw or "\r" in raw:
+        return None
+    if m := _EXTENDED_DRIVE_RE.match(raw):
+        raw = m.group(1)
+    elif m := _EXTENDED_UNC_RE.match(raw):
+        raw = "\\\\" + m.group(1)
+    if _WIN_DRIVE_RE.match(raw):
+        win_path = raw.replace("/", "\\")
+        translated, _ = _run_wslpath(win_path)
+        return translated if translated is not None else _fallback_drive_path(win_path)
+    if m := _WSL_UNC_RE.match(raw):
+        host, distro, rest = m.group(1), m.group(2), m.group(3) or ""
+        if distro in (".", ".."):
+            return None
+        current = os.environ.get("WSL_DISTRO_NAME", "")
+        if current and distro.casefold() == current.casefold():
+            return _posix_subpath(rest)
+        unc_rest = rest.replace("/", "\\").lstrip("\\")
+        unc = f"\\\\{host}\\{distro}\\{unc_rest}"
+        translated, available = _run_wslpath(unc)
+        if translated is not None:
+            return translated
+        # Without WSL_DISTRO_NAME, fall back only if wslpath is absent; never override a wslpath rejection.
+        if not current and not available:
+            return _posix_subpath(rest)
+        return None
+    if m := _WIN_UNC_RE.match(raw):
+        if m.group(1) in (".", "..", "?") or m.group(2) in (".", ".."):
+            return None
+        translated, _ = _run_wslpath(raw)
+        return translated
+    return None
+
+
+def _translate_file_uri(raw: str, *, allow_suffix: bool) -> str | None:
+    if raw[:5].lower() != "file:":
+        return None
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return None
+    if parsed.scheme != "file":
+        return None
+    if not allow_suffix and (parsed.query or parsed.fragment):
+        return None
+    try:
+        netloc = unquote(parsed.netloc, errors="strict")
+        path = unquote(parsed.path, errors="strict")
+    except UnicodeDecodeError:
+        return None
+    if any(c in netloc + path for c in "\x00\r\n"):
+        return None
+    translated: str | None = None
+    if not netloc or netloc.casefold() == "localhost":
+        if m := _FILE_DRIVE_RE.match(path):
+            drive, rest = m.group(1), m.group(2) or "\\"
+            translated = _translate_windows_path(drive + rest)
+        elif path.startswith("//"):
+            translated = _translate_windows_path(path)
+        elif path.startswith(r"/\\"):
+            translated = _translate_windows_path(path[1:])
+    elif not any(c in netloc for c in "@/\\:"):
+        unc_path = path.replace("/", "\\")
+        translated = _translate_windows_path(f"\\\\{netloc}{unc_path}")
+    if translated is None:
+        return None
+    if allow_suffix:
+        if parsed.query:
+            translated += f"?{parsed.query}"
+        if parsed.fragment:
+            translated += f"#{parsed.fragment}"
+    return translated
+
+
+def translate_wsl_path(raw: str) -> str:
+    if not in_wsl():
+        return raw
+    translated = _translate_file_uri(raw, allow_suffix=False)
+    if translated is not None:
+        return translated
+    translated = _translate_windows_path(raw)
+    return translated if translated is not None else raw
+
+
+def translate_wsl_uri(raw: str) -> str:
+    if not in_wsl():
+        return raw
+    translated = _translate_file_uri(raw, allow_suffix=True)
+    if translated is not None:
+        return translated
+    translated = _translate_windows_path(raw)
+    return translated if translated is not None else raw
 
 
 class RpcError(Exception):
@@ -50,12 +190,12 @@ def content(blocks: Any) -> tuple[str, list[tuple[str, bytes]]]:
                 raise RpcError(-32602, "Text content must be a string.")
             texts.append(text)
         elif kind == "resource_link":
-            texts.append(f"{string(block, 'name')}: {string(block, 'uri')}")
+            texts.append(f"{string(block, 'name')}: {translate_wsl_uri(string(block, 'uri'))}")
         elif kind in ("image", "resource"):
             resource = block if kind == "image" else block.get("resource")
             if not isinstance(resource, dict):
                 raise RpcError(-32602, "resource must be an object.")
-            label = "image" if kind == "image" else string(resource, "uri")
+            label = "image" if kind == "image" else translate_wsl_uri(string(resource, "uri"))
             if kind == "resource" and isinstance(resource.get("text"), str):
                 texts.append(f"{label}:\n{resource['text']}")
                 continue
@@ -315,7 +455,7 @@ class Server:
     def open(self, params: dict[str, Any], *, load: bool) -> dict[str, Any]:
         if len(self.sessions) >= 64 and (not load or params.get("sessionId") not in self.sessions):
             raise RpcError(-32001, "Too many open sessions; start another ACP connection.")
-        cwd = Path(string(params, "cwd"))
+        cwd = Path(translate_wsl_path(string(params, "cwd")))
         if not cwd.is_absolute() or not cwd.is_dir():
             raise RpcError(-32602, "cwd must be an existing absolute directory.")
         cwd = cwd.resolve()
