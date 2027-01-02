@@ -30,6 +30,7 @@ KEY_SERVICES = {
     "aimlapi": ("AI/ML API", providers.CHAT, "AIMLAPI_API_KEY"),
     "gemini": ("Google Gemini", providers.CHAT, "GEMINI_API_KEY"),
     "deepseek": ("DeepSeek", providers.CHAT, "DEEPSEEK_API_KEY"),
+    "deepinfra": ("DeepInfra", providers.CHAT, "DEEPINFRA_API_KEY"),
     "kimi": ("Moonshot Kimi", providers.CHAT, "MOONSHOT_API_KEY"),
     "kimi-cn": ("Moonshot Kimi (CN)", providers.CHAT, "MOONSHOT_API_KEY"),
     "qwen": ("Alibaba Qwen", providers.CHAT, "DASHSCOPE_API_KEY"),

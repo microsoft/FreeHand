@@ -477,10 +477,23 @@ def logout(store: Store) -> bool:
     return revoked
 
 
+# Model lists that can be asked for in this app's own order: the query for a service's GET /models, by address.
+# DeepInfra sorts its catalog for the app with sort_by and returns each model's metadata (context window) with
+# filter=with_meta.
+MODEL_LIST_QUERY = {"https://api.deepinfra.com/v1/openai/models": "sort_by=freehand&filter=with_meta"}
+
+
+def models_url(api_base: str) -> str:
+    """The model list address. A service whose catalog sorts for this app is asked in that order."""
+    url = f"{api_base.rstrip('/')}/models"
+    query = MODEL_LIST_QUERY.get(url)
+    return f"{url}?{query}" if query else url
+
+
 def list_models(token: str, api_base: str = RESOURCE, timeout: float = 5) -> list[dict[str, Any]]:
     """Models this credential may use, in the server's order. Plan sign-in returns {"models": [...]} with slug,
     display_name and visibility (show only "list"); an API key returns the standard {"data": [{"id": ...}]}."""
-    data = get_json(f"{api_base.rstrip('/')}/models", token, timeout=timeout)
+    data = get_json(models_url(api_base), token, timeout=timeout)
     if isinstance(data.get("models"), list):
         return [{"slug": m.get("slug"), "name": m.get("display_name") or m.get("slug")}
                 for m in data["models"] if m.get("visibility", "list") == "list" and m.get("slug")]
