@@ -47,6 +47,7 @@ from typing import Any, Callable, Iterator, NamedTuple
 try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
     from . import providers as _providers
+    from . import cache_preview as _preview
     from . import compaction as _compaction
     from . import progress as _progress
     from . import shellenv as _shellenv
@@ -57,6 +58,7 @@ except ImportError:                    # run as a script (container mode): its o
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import auth as _auth  # noqa: E402
     import providers as _providers  # noqa: E402
+    import cache_preview as _preview  # noqa: E402
     import compaction as _compaction  # noqa: E402
     import progress as _progress  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
@@ -204,6 +206,19 @@ def base_model(model: Any) -> str:
         if i >= 0:
             return low[i:]
     return max((k for k in PRICING if low.endswith("-" + k)), key=len, default=slug)
+
+
+def token_rates(cfg: dict[str, Any], inp: int, table: bool = True, byok: bool = False) -> dict[str, Any]:
+    model = str(cfg.get("model"))
+    pr = cfg.get("pricing_per_token")
+    if not pr and table:
+        base = base_model(model)
+        pr = PRICING.get(base) or cached_pricing(model)
+        if not pr and byok and base.startswith("claude-") and "." in base:
+            pr = PRICING.get(base.replace(".", "-"))
+    pr = pr or {}
+    return pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
+
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "model": "gpt-6-astra",
@@ -1121,10 +1136,14 @@ class Agent:
             return
         if sha(raw) == self.transcript_sha:
             return
-        start = self.step_len if when == "mid-turn" and self.step_len is not None else self.saved_len
-        tail = self.items[start:]
+        if when == "mid-turn" and self.step_len is not None:
+            # After the first edit the live batch may be far from its original offset.
+            tail = self._edit_tail if self.edited_pending else self.items[self.step_len:]
+        else:
+            tail = self.items[self.saved_len:]
         try:
             items = self._transcript_items(raw)
+            merged = _compaction.checked_edit(items, tail, self.cfg)
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] transcript.json was edited but could not be loaded ({exc}); the previous transcript is used.")
             self.transcript_sha = sha(raw)
@@ -1135,31 +1154,33 @@ class Agent:
         extra = items[before:]
         append_view = (when == "mid-turn" and bool(extra) and items[:before] == old
                        and all(_image_message(item) for item in extra))
+        preview = None
+        if not viewed and not self.edited_pending:
+            preview = _preview.estimate(self.cfg, self.meta, old, items, token_rates, mid_turn=when == "mid-turn")
         self.trace.edit(self.meta["turn"], when, old, items)
         if not self.edited_pending:
             # Rejection discards the entire edit, including calls the editor kept. Only deduplicate the live view.
             self._edit_tail = tail
-        tail = [item for item in tail if item not in items]
-        self.items = self.items + extra if append_view else items + tail
+        added = len(merged) - len(items)
+        self.items = self.items + extra if append_view else merged
         self.transcript_sha = sha(raw)
         if not append_view:
             # What the file now holds, so that a second edit before the next save takes only the items added after it.
             self.saved_len, self.saved_bytes = len(items), len(raw)
         self.edited_pending = True
         self.meta["transcript_edits"] += 1
-        kept = f"; the {len(tail)} items of the current turn were appended after them" if tail and not append_view else ""
+        kept = f"; the {added} items of the current turn were appended after them" if added and not append_view else ""
         self.notes.append(f"[harness] loaded your edited transcript.json ({before} -> {len(items)} items{kept}).")
-        # tokens: the context before the edit (the last request's real input, or the previous edit's estimate when
-        # two edits come before the next request), and an estimate of the edited context until the next request
+        # For multiple edits before a model call there is no new cache baseline. Chain the size estimates only.
         t0 = self.context_est or int(self.meta.get("last_context_tokens") or 0)
         t1, i0, i1 = estimate_tokens(t0, old, items)
+        if preview:
+            t0, t1 = preview["tokens_before"], preview["tokens_after"]
         self.context_est = t1
-        self.journal("transcript_edit", when=when, items_before=before, items_after=len(items), tail=len(tail),
-                     bytes_before=bytes_before, bytes_after=len(raw), tokens_before=t0 or None, tokens_after_est=t1,
-                     images_before=i0, images_after=i1, viewed=viewed)
-        self.observe("transcript_edit", when=when, before=before, after=len(items), bytes_before=bytes_before,
-                     bytes_after=len(raw), tokens_before=t0 or None, tokens_after_est=t1, images_before=i0,
-                     images_after=i1, viewed=viewed)
+        details = dict(when=when, bytes_before=bytes_before, bytes_after=len(raw), tokens_before=t0 or None,
+                       tokens_after_est=t1, images_before=i0, images_after=i1, viewed=viewed, cache_preview=preview)
+        self.journal("transcript_edit", items_before=before, items_after=len(items), tail=added, **details)
+        self.observe("transcript_edit", before=before, after=len(items), **details)
 
     def sync(self) -> bool:
         """Between turns: take up what another Freehand process did with this session since this one last saved it
@@ -1519,17 +1540,6 @@ class Agent:
         if self._req is not None:
             self.trace.response(self._req, ok, **fields)
 
-    def _rates(self, inp: int, table: bool = True, byok: bool = False) -> dict[str, Any]:
-        model = str(self.cfg.get("model"))
-        pr = self.cfg.get("pricing_per_token")
-        if not pr and table:
-            base = base_model(model)
-            pr = PRICING.get(base) or cached_pricing(model)
-            if not pr and byok and base.startswith("claude-") and "." in base:
-                pr = PRICING.get(base.replace(".", "-"))
-        pr = pr or {}
-        return pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
-
     def account(self, resp: dict[str, Any], *, keepalive: bool = False) -> None:
         u, count = _providers.as_dict(resp.get("usage")), _providers.count
         details = _providers.as_dict(u.get("input_tokens_details"))
@@ -1542,7 +1552,7 @@ class Agent:
         byok = "byok_cost_usd" in u
         reported_cost = u.get("byok_cost_usd" if byok else "cost_usd")
         # A reported bring-your-own-key total beats the price table; only a configured price overrides it.
-        rate = self._rates(inp, table=not byok or reported_cost is None, byok=byok)
+        rate = token_rates(self.cfg, inp, table=not byok or reported_cost is None, byok=byok)
         m = self.meta
         if rate:
             plain = max(inp - cached - written, 0)          # input tokens neither read from nor written to the cache
@@ -1575,6 +1585,11 @@ class Agent:
         m["model_calls"] += 1
         context = resp.get("_provider_context_tokens") if self.cfg.get("provider") == _providers.COPILOT else None
         m["last_context_tokens"] = context if type(context) is int and context > 0 else inp
+        if not self._compacting:
+            # Bash runs after the new output is saved. Record the input boundary, not another copy of the input.
+            m["cache_baseline"] = {"items": len(self.items), "model": priced, "provider": self.provider.name,
+                                   "fixed": _compaction.estimate(self.prompt) + _compaction.estimate(self.tools),
+                                   "writes": written > 0}
         self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
@@ -1820,7 +1835,7 @@ class Agent:
         interval = self.cfg.get("cache_keepalive_s")
         if not self._last_wire or type(interval) not in (int, float) or not 0 < interval < 300:
             return _osutil.wait(p, timeout=timeout)
-        rates = self._rates(self.meta["last_context_tokens"])
+        rates = token_rates(self.cfg, self.meta["last_context_tokens"])
         read = float(rates.get("cached_input") or 0)
         write = float(rates.get("cache_write", rates.get("input")) or 0)
         if not 0 < read < write:
@@ -2007,8 +2022,7 @@ class Agent:
             self._append_user(text)
             self.journal("user", text=text, context_only=True)
             self.save_transcript()
-            if self.edited_pending:
-                self.save_meta()
+            self.save_meta()  # The saved hash must also cover shared shell output between turns.
 
     def can_resume(self, turn: int) -> bool:
         status = self.meta.get("status")
@@ -2075,11 +2089,20 @@ class Agent:
             self.save_meta()
             return status, summary
 
+    def _add_tool_result(self, call_id: str, result: str) -> None:
+        answer = self.provider.tool_result(call_id, result)
+        if self.edited_pending:
+            # Both normal and interrupted results must survive a rollback of the edit.
+            self._edit_tail.append(answer)
+            _compaction.append_tail_item(self.items, answer)
+        else:
+            self.items.append(answer)
+
     def interrupted(self) -> None:
         """The person stopped the turn. Close tool calls left without a result so the transcript stays valid.
         submit() calls this itself, under the session lock; call it only for a turn that did not go through it."""
         for call_id in self.provider.open_calls(self.items):
-            self.items.append(self.provider.tool_result(call_id, "[interrupted by the user before this finished]"))
+            self._add_tool_result(call_id, "[interrupted by the user before this finished]")
         self.notes.append("[harness] the user interrupted your previous turn.")
         self.journal("interrupt")
         self.meta["status"] = "idle"
@@ -2263,9 +2286,13 @@ class Agent:
             transformations = resp.get("input_transformations")
             if transformations:                           # reasoning/thinking blocks the API dropped (e.g. after edits)
                 self.journal("input_transformations", entries=transformations)
-            prune = None
-            if isinstance(transformations, list) and transformations:
-                prune = getattr(self.provider, "prune_transformations", None)
+            prune = getattr(self.provider, "prune_transformations", None)
+            if prune is not None and isinstance(transformations, list) and transformations:
+                # Remove rejected input before appending output, even if a new item reuses a removed ID.
+                # The saved cache boundary must not slide into the answer or the next tool batch.
+                removed = prune(self.items, transformations)
+                m["cache_baseline"]["items"] -= removed
+                self.step_len -= removed
             if persistent:
                 deadline = latest_deadline(new_items) or deadline
                 if not deadline:
@@ -2274,8 +2301,6 @@ class Agent:
                 # A paid, accepted input, but no usable assistant output. Never replay or run a partial call.
                 self.items.extend(item for item in new_items if item.get("role") == "user"
                                   or (persistent and item.get("type") == "reasoning_deadline"))
-                if prune is not None:
-                    prune(self.items, transformations)
                 self.save_transcript()
                 self.save_meta()
                 if rollback is None:
@@ -2292,10 +2317,6 @@ class Agent:
                 empty_replies += 1
                 kept_new = [item for item in new_items if persistent or item.get("role") == "user"]
                 self.items.extend(kept_new)
-                if prune is not None:  # The retry must honor input removals, but not drop what this response added.
-                    prune(self.items, transformations, {
-                        it["id"] for it in kept_new
-                        if it.get("type") == "reasoning" and isinstance(it.get("id"), str)})
                 self.save_transcript()
                 self.save_meta()
                 if empty_replies >= 3:
@@ -2346,21 +2367,13 @@ class Agent:
                     except Exception as exc:  # noqa: BLE001  -- a tool error is the model's to see, not a crash
                         result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
                         self.journal("tool_error", tool=name, error=result[:3000])
-                self.items.append(self.provider.tool_result(call.get("call_id"), result))
-                if self.edited_pending:              # an earlier tool in this batch edited the transcript
-                    self._edit_tail.append(self.items[-1])
+                self._add_tool_result(call.get("call_id"), result)
                 self.save_mid_turn()                 # and the result, before the next step or a crash
                 self.observe("tool_end", name=name, args=args, result=result)
             # The next disposable session imports the new tool output too. Keep this estimate out of billing.
             if calls and self.cfg.get("provider") == _providers.COPILOT:
                 self.context_est = m["last_context_tokens"] + _compaction.estimate(self.items[response_start:])
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
-            if prune is not None:
-                new_ids = {
-                    it["id"] for it in new_items
-                    if isinstance(it, dict) and it.get("type") == "reasoning" and isinstance(it.get("id"), str)
-                }
-                prune(self.items, transformations, new_ids)
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
             if self.cfg.get("status_line", True):
                 self.append_note(self.status_line())

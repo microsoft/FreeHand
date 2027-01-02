@@ -131,6 +131,12 @@ def call(name, k, **args):
             "arguments": json.dumps(args)}
 
 
+def rejected_exchange():
+    # Locally paired, but our fake gateway rejects this call ID. Exercise the provider rollback path, not preflight.
+    return [{**call("bash", "foreign", command="true"), "call_id": "orphan"},
+            {"type": "function_call_output", "call_id": "orphan", "output": "invalid edit"}]
+
+
 def say(text):
     return {"type": "message", "id": "msg1", "role": "assistant", "status": "completed",
             "content": [{"type": "output_text", "text": text, "annotations": []}]}

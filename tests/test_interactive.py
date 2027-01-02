@@ -17,8 +17,8 @@ from prompt_toolkit.key_binding import KeyPress
 from prompt_toolkit.keys import Keys
 from rich.console import Console
 
-from fakes import (FakeResponses, call, developer_texts, load_runtime, make_session, say, send_json, send_sse,
-                   stream_events, transcript)
+from fakes import (FakeResponses, call, developer_texts, load_runtime, make_session, rejected_exchange, say, send_json,
+                   send_sse, stream_events, transcript)
 from repl_driver import Driver, wait_until
 from freehand import cli, session, ui
 from freehand.runtime import agent as runtime, progress
@@ -197,15 +197,15 @@ def test_interactive_session_layout_and_user_settings(tmp_path):
     cfg = json.loads((d / "config.json").read_text())
     assert cfg["workdir"] == str(tmp_path) and cfg["model"] == "gpt-6.1-sol" and cfg["reasoning_effort"] == "medium"
     assert cfg["max_turns"] is None and cfg["reasoning_summary"] == "auto"
-    # The terminal interface and headless runs get the paper's prompt; only web and desktop sessions, which render
-    # Markdown images, are told how to show one.
+    # All CLI-backed sessions can preview edits. Only the web and desktop interfaces display images.
+    base = session.PROMPT.read_text() + session.preview_note()
+    assert f"`{session.own_command()} context-preview FILE`" in base
     assert "## Displaying images" not in session.PROMPT.read_text()
-    assert (d / "prompt.md").read_text() == session.PROMPT.read_text() + session.INTERACTIVE_NOTE
+    assert (d / "prompt.md").read_text() == base + session.INTERACTIVE_NOTE
     web = session.create(tmp_path, interactive=True, web=True)
-    assert (web / "prompt.md").read_text() == (session.PROMPT.read_text() + session.DISPLAY_NOTE
-                                               + session.INTERACTIVE_NOTE)
+    assert (web / "prompt.md").read_text() == base + session.DISPLAY_NOTE + session.INTERACTIVE_NOTE
     headless = session.create(tmp_path, interactive=False)
-    assert (headless / "prompt.md").read_text() == session.PROMPT.read_text()
+    assert (headless / "prompt.md").read_text() == base
     assert "max_turns" not in json.loads((headless / "config.json").read_text())
 
 
@@ -499,8 +499,8 @@ def test_a_rewound_message_stays_removed_when_an_earlier_context_edit_is_rejecte
         agent = app.agent
         assert agent.submit("first") == ("replied", "ok")
         path = d / "transcript.json"
-        orphan = {"type": "function_call_output", "call_id": "orphan", "output": "invalid edit"}
-        path.write_text(json.dumps({"items": [*json.loads(path.read_text())["items"], orphan]}))
+        exchange = rejected_exchange()
+        path.write_text(json.dumps({"items": [*json.loads(path.read_text())["items"], *exchange]}))
         agent.add_user_context("kept")
         assert agent.submit("rewound")[0] == "error"
         picks = iter([1, 0])                            # the newest message, then "Restore conversation"
@@ -511,7 +511,7 @@ def test_a_rewound_message_stays_removed_when_an_earlier_context_edit_is_rejecte
     finally:
         server.shutdown()
         server.server_close()
-    assert len(requests) == 4 and orphan in requests[2] and orphan not in requests[3]
+    assert len(requests) == 4 and exchange[1] in requests[2] and exchange[1] not in requests[3]
     assert [ui.user_item_text(i) for i in requests[3] if i.get("role") == "user"] == ["first", "kept", "again"]
 
 

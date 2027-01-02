@@ -185,6 +185,13 @@ def edit_note(data: dict[str, Any]) -> str:
     images = int(data.get("images_after") or 0) - int(data.get("images_before") or 0)
     if images:
         note += f" · {images:+d} image{'s' if abs(images) != 1 else ''}"
+    preview = data.get("cache_preview")
+    if preview:
+        note += f" · ≈{kfmt(preview['prefix_tokens'])} matching prefix"
+        cost = preview.get("cost")
+        if cost and cost["savings_pct"] is not None:
+            change = -cost["savings_pct"]
+            note += f" · next input cost ≈{change:+.0f}%" if abs(change) >= 0.5 else " · next input cost ≈unchanged"
     return note
 
 
@@ -1463,7 +1470,7 @@ class Renderer:
             data = {"when": "between turns" if entry["you"] else "", "before": entry["before"], "after": entry["after"],
                     "tokens_before": entry.get("tokens_before"), "tokens_after_est": entry.get("tokens_after_est"),
                     "images_before": entry.get("images_before"), "images_after": entry.get("images_after"),
-                    "viewed": entry.get("viewed")}
+                    "viewed": entry.get("viewed"), "cache_preview": entry.get("cache_preview")}
             self.images_viewed(data) if data["viewed"] else self.context_edit(data)
         elif k in ("compaction", "compaction_failed"):
             self.notice(compaction_note(entry), "warn" if entry.get("error") else "dim")

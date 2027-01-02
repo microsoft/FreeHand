@@ -16,7 +16,7 @@ import pytest
 import freehand
 from freehand.runtime import calltrace
 from fakes import (FakeResponses, call, developer_texts, expected_prompt, load_runtime, make_session, meta, run_runner,
-                   say, send_sse, transcript)
+                   rejected_exchange, say, send_sse, transcript)
 
 
 def serve(handler_cls):
@@ -342,8 +342,7 @@ def test_rejected_edit_keeps_the_new_message_and_attachment(tmp_path, resume):
         agent = mod.Agent(h)
         agent.start()
         assert agent.submit("first") == ("replied", "ok")
-        orphan = {"type": "function_call_output", "call_id": "orphan", "output": "invalid edit"}
-        (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), orphan]}))
+        (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), *rejected_exchange()]}))
         from test_anthropic_images import PNG
         image = mod.image_part(PNG)
         snapshot = {**image, "image_url": "freehand-image:" + mod.sha(PNG)}
@@ -367,6 +366,7 @@ def test_rejected_edit_keeps_the_new_message_and_attachment(tmp_path, resume):
         server.shutdown()
         server.server_close()
 
+    orphan = rejected_exchange()[1]
     assert len(requests) == (4 if resume else 3) and orphan in requests[-2]
     expected = [[{"type": "input_text", "text": "first"}], [{"type": "input_text", "text": "next"}, image]]
     if resume:
@@ -403,8 +403,7 @@ def test_rejected_edit_does_not_bring_back_a_rewound_message(tmp_path):
         agent = load_runtime(h).Agent(h)
         agent.start()
         assert agent.submit("first") == ("replied", "ok")
-        orphan = {"type": "function_call_output", "call_id": "orphan", "output": "invalid edit"}
-        (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), orphan]}))
+        (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), *rejected_exchange()]}))
         agent.add_user_context("kept")
         before = len(agent.items)
         assert agent.submit("rewound")[0] == "error"
@@ -434,7 +433,7 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
         "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'",
         "t = json.loads(p.read_text())",
         "" if batch == "append" else "t['items'] = t['items'][:1]",
-        "t['items'].append({'type': 'function_call_output', 'call_id': 'orphan', 'output': 'invalid edit'})",
+        f"t['items'].extend({rejected_exchange()!r})",
         "p.write_text(json.dumps(t))",
         "PY",
     ])
@@ -536,7 +535,7 @@ def test_stopped_offline_transcript_edit_stays_provisional_on_resume(tmp_path):
         assert first.submit("first") == ("replied", "ok")
         p = h / "transcript.json"
         t = json.loads(p.read_text())
-        t["items"].append({"type": "function_call_output", "call_id": "orphan", "output": "invalid"})
+        t["items"].extend(rejected_exchange())
         p.write_text(json.dumps(t))
         resumed = mod.Agent(h)
         resumed.start()

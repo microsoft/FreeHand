@@ -411,13 +411,16 @@ class Responses:
         return [it for it in items if not (isinstance(it, dict) and it.get("type") == "reasoning"
                                            and not it.get("encrypted_content"))]
 
+    @classmethod
+    def input_items(cls, items: list[dict[str, Any]], persistent: bool) -> list[dict[str, Any]]:
+        return [{k: v for k, v in it.items() if k != "id"} if it.get("type") in cls.UNSENT_ID and "id" in it else it
+                for it in cls.sendable(items) if persistent or it.get("type") not in cls.TIMING]
+
     def body(self, agent: Any, plan: bool) -> dict[str, Any]:
         cfg = agent.cfg
         effort = cfg.get("reasoning_effort") or "medium"
         persistent = effort == "persistent"
-        items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
-                 for it in self.sendable(imagefiles.outgoing(agent, self.name))
-                 if persistent or it.get("type") not in self.TIMING]
+        items = self.input_items(imagefiles.outgoing(agent, self.name), persistent)
         body: dict[str, Any] = {
             "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),
@@ -1220,14 +1223,15 @@ class Chat:
         return [{**m, "content": [part(b) for b in m["content"]]} if isinstance(m.get("content"), list) else m
                 for m in items]
 
-    def body(self, agent: Any) -> dict[str, Any]:
-        cfg = agent.cfg
-        host, raw, slug = _chat_target(cfg.get("api_base"), cfg.get("model"))
-        send_reasoning, fill_empty = _chat_sends_reasoning(cfg.get("send_reasoning", "auto"), host, slug, agent.items)
+    @classmethod
+    def input_items(cls, cfg: dict[str, Any], items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Normalize the same message fields for a local preview and an actual request."""
+        host, _, slug = _chat_target(cfg.get("api_base"), cfg.get("model"))
+        send_reasoning, fill_empty = _chat_sends_reasoning(cfg.get("send_reasoning", "auto"), host, slug, items)
         mistral = host.endswith("mistral.ai") or slug.startswith(_MISTRAL_MODELS)
         id_map: dict[str, str] = {}
-        messages: list[dict[str, Any]] = [{"role": "system", "content": agent.prompt}]
-        for it in self.normalize_parts(imagefiles.outgoing(agent, self.name)):
+        messages: list[dict[str, Any]] = []
+        for it in cls.normalize_parts(items):
             role = it.get("role")
             if role == "assistant":
                 m = dict(it) if send_reasoning else {
@@ -1250,6 +1254,13 @@ class Chat:
                 # A tool result the model wrote as content parts is refused by a gateway that wants a
                 # string there; the transcript keeps what the model wrote.
                 messages.append({**it, "content": _plain(it.get("content"))} if role == "tool" else it)
+        return messages
+
+    def body(self, agent: Any) -> dict[str, Any]:
+        cfg = agent.cfg
+        host, raw, slug = _chat_target(cfg.get("api_base"), cfg.get("model"))
+        messages = [{"role": "system", "content": agent.prompt}]
+        messages.extend(self.input_items(cfg, imagefiles.outgoing(agent, self.name)))
         if "openrouter.ai" in host and ("anthropic/" in raw or slug.startswith("claude-")):
             messages = _chat_mark_anthropic_cache(messages)
         stream = bool(cfg.get("stream", True))

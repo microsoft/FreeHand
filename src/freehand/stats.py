@@ -51,7 +51,7 @@ def estimate(model: str | None, inp: int, cached: int, written: int, out: int) -
     if not pr:
         return None
     plain = max(inp - cached - written, 0)
-    return (plain * pr["input"] + cached * pr["cached_input"] + written * pr.get("cache_write", pr["input"])
+    return (plain * pr["input"] + cached * pr.get("cached_input", 0) + written * pr.get("cache_write", pr["input"])
             + out * pr["output"])
 
 

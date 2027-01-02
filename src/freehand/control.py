@@ -81,7 +81,7 @@ def edit_event(data: dict[str, Any], you: bool) -> dict[str, Any]:
         return {"type": "context_edit", "viewed": True, "note": ui.viewed_note(data["viewed"])}
     before, after = data.get("tokens_before"), data.get("tokens_after_est")
     return {"type": "context_edit", "you": you, "note": ui.edit_note(data),
-            "tokens_before": before, "tokens_after": after}
+            "tokens_before": before, "tokens_after": after, "cache_preview": data.get("cache_preview")}
 
 
 class TurnStart(NamedTuple):
@@ -213,7 +213,8 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
         elif k == "finish":
             out.append({"type": "finish", "summary": e["summary"], "at": e.get("ts")})
         elif k == "edit":
-            keys = ("tokens_before", "tokens_after_est", "before", "after", "viewed", "images_before", "images_after")
+            keys = ("tokens_before", "tokens_after_est", "before", "after", "viewed", "images_before", "images_after",
+                    "cache_preview")
             out.append(edit_event({key: e.get(key) for key in keys}, bool(e.get("you"))))
         elif k in ("compaction", "compaction_failed"):
             out.append({"type": "compaction", "note": ui.compaction_note(e)})
