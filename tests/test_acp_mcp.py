@@ -188,6 +188,41 @@ for line in sys.stdin:
         pytest.fail("MCP subprocess outlived its session")
 
 
+def test_an_error_reply_keeps_the_server_running_and_a_crash_restarts_it(tmp_path):
+    script = tmp_path / "server.py"
+    script.write_text('''import json, os, sys
+calls = 0
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    reply = {"jsonrpc": "2.0", "id": msg["id"]}
+    if msg["method"] == "initialize":
+        reply["result"] = {"protocolVersion": "2025-03-26", "capabilities": {}}
+    elif msg["params"]["name"] == "count":
+        calls += 1
+        reply["result"] = {"calls": calls, "pid": os.getpid()}
+    elif msg["params"]["name"] == "crash":
+        sys.exit(1)
+    else:
+        reply["error"] = {"code": -32602, "message": "unknown tool"}
+    print(json.dumps(reply), flush=True)
+''')
+    spec = {"name": "host", "command": sys.executable, "args": [str(script)], "env": []}
+    b = acp_mcp.Broker(tmp_path, acp_mcp.validate([spec], tmp_path))
+    try:
+        first = remote(tmp_path).call("count", {})
+        with pytest.raises(mcp.McpError):
+            remote(tmp_path).call("nosuch", {})
+        assert remote(tmp_path).call("count", {}) == {"calls": 2, "pid": first["pid"]}
+        with pytest.raises(mcp.McpError):
+            remote(tmp_path).call("crash", {})
+        again = remote(tmp_path).call("count", {})
+        assert again["calls"] == 1 and again["pid"] != first["pid"]
+    finally:
+        b.close()
+
+
 @pytest.mark.parametrize("spec", [
     {"name": "bad name", "command": "x", "args": [], "env": []},
     {"name": "host", "type": "sse", "url": "http://localhost", "headers": []},

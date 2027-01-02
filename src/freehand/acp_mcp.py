@@ -209,8 +209,11 @@ class Slot:
             raw = self.replies.get(timeout=max(.1, min(float(msg.get("timeout", 120)), 120)))
             result = json.loads(raw)
             if "error" in result:
-                raise mcp.McpError("Session MCP request failed.")
+                failure = mcp.McpErrorReply if result.get("answered") else mcp.McpError
+                raise failure("Session MCP request failed.")
             return result["result"]
+        except mcp.McpErrorReply:
+            raise                        # stopping the server would lose what it holds (a browser page, a connection)
         except Exception:
             self.stop()
             raise
@@ -319,6 +322,8 @@ def worker() -> None:
                 result = (client.tools() if msg["method"] == "tools"
                           else client.call(msg["tool"], msg["arguments"]))
                 reply = {"result": result}
+            except mcp.McpErrorReply:
+                reply = {"error": "Session MCP request failed.", "answered": True}
             except Exception:
                 reply = {"error": "Session MCP request failed."}
             sys.stdout.write(json.dumps(reply) + "\n")

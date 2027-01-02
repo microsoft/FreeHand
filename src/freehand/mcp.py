@@ -68,6 +68,10 @@ class McpTimeout(McpError):
     pass
 
 
+class McpErrorReply(McpError):
+    """The server answered the request with an error (an unknown tool, bad arguments), so it is still running."""
+
+
 def expand(value: Any) -> str:
     """`${NAME}` from the environment; a name that is not set becomes nothing."""
     return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", lambda m: os.environ.get(m.group(1), ""), str(value))
@@ -305,7 +309,7 @@ class Client:
                 continue
             if message.get("error"):
                 err = message["error"]
-                raise McpError(str(err.get("message") if isinstance(err, dict) else err))
+                raise McpErrorReply(str(err.get("message") if isinstance(err, dict) else err))
             result = message.get("result")
             return result if isinstance(result, dict) else {}
 
