@@ -558,3 +558,32 @@ def test_a_folder_outside_any_repository_is_said_to_be_one_rather_than_a_failure
     assert get(client, "git", sid) == (200, {"repo": False})
     git(client.hub.cwd, "init", "-b", "main")
     assert get(client, "git", sid)[1]["branch"] == "main"
+
+
+def test_session_files_lists_entries_when_session_dir_uses_a_symlink_or_junction(tmp_path):
+    import os
+    import subprocess
+    from unittest.mock import Mock
+
+    real_sess = tmp_path / "real_sess"
+    real_sess.mkdir()
+    (real_sess / "hello.txt").write_text("hi", encoding="utf-8")
+    link_sess = tmp_path / "link_sess"
+    try:
+        os.symlink(real_sess, link_sess, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            pytest.skip("symlinks unavailable")
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link_sess), str(real_sess)], check=True)
+    try:
+        ctl = Mock(dir=link_sess, cwd=tmp_path)
+        ctl.agent.cfg = {"workdir": str(tmp_path)}
+        hub = Mock()
+        hub.controller.return_value = ctl
+        items = workbench.Workbench(hub).get("files", {"session": "s1", "root": "session"})["items"]
+        assert [row["name"] for row in items] == ["hello.txt"]
+    finally:
+        try:
+            link_sess.unlink()
+        except OSError:
+            os.rmdir(link_sess)

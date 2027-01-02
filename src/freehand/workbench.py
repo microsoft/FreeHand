@@ -593,7 +593,7 @@ class Workbench:
             return gitflow.summary(cwd, pr=data.get("pr") != "0")
         c, cwd = self.context(data)
         if action == "files":
-            base = c.dir if data.get("root") == "session" else cwd
+            base = (c.dir if data.get("root") == "session" else cwd).resolve()
             folder = inside(base, data.get("path") or ".")
             require(folder.is_dir(), "Select a directory.")
             rows = []
