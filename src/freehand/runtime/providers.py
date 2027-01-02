@@ -49,6 +49,7 @@ except ImportError:                    # run as a script (container mode)
     from calltrace import mark_cache_points  # noqa: E402
 
 COPILOT = "copilot"
+GROK_BUILD = "grok-build"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
 
@@ -1981,11 +1982,51 @@ class Copilot(Chat):
             agent._resp = None
 
 
-PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot}
+class GrokBuild(Chat):
+    """Grok Build's ACP session. Grok proposes a turn and calls Freehand's bash tool; Freehand owns the transcript."""
+
+    name = GROK_BUILD
+    api_base = ""
+    api_key_env = ""
+
+    def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
+        try:
+            from . import grok
+        except ImportError:
+            import grok
+        cfg = agent.cfg
+        # A new session inherits the runtime's default OpenAI address even when its provider has no address of its own.
+        base = str(cfg.get("api_base") or "").rstrip("/")
+        if (cfg.get("gateway") or base not in ("", "https://api.openai.com/v1") or cfg.get("api_key_env")
+                or cfg.get("request_extra") or cfg.get("max_output_tokens")
+                or cfg.get("auth") not in (None, "auto")):
+            raise HTTPStatusError(400, "Grok Build uses the official CLI's own login; custom endpoints, keys, "
+                                  "request_extra and max_output_tokens are not supported.")
+        agent.sending({"model": cfg.get("model"), "transcript": grok.render_transcript(agent.items)}, "items")
+        agent._last_transport = "grok-acp"
+        try:
+            turn = grok.run(agent)
+        except grok.GrokError as exc:
+            agent._check_cancel()
+            raise HTTPStatusError(exc.status, str(exc)) from None
+        if turn.stop_reason == "max_tokens":
+            marker = "\n\n[The response was cut off by Grok Build's output limit; it was not resumed.]"
+            turn.final += marker
+            if turn.items and turn.items[-1].get("role") == "assistant":
+                turn.items[-1]["content"] = str(turn.items[-1].get("content") or "") + marker
+        return {"output": {}, "_grok_items": turn.items, "_grok_text": turn.final, "status": "completed",
+                "usage": turn.usage, "model": cfg.get("model")}
+
+    def digest(self, resp: dict[str, Any], keep_reasoning: bool = True) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+        return list(resp.get("_grok_items") or []), [], str(resp.get("_grok_text") or "")
+
+
+PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot, GROK_BUILD: GrokBuild}
 
 
 # ---- switching APIs mid-session (/model across Responses, Anthropic Messages and Chat Completions) ----------------- #
-FORMAT_NAMES = {RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages", CHAT: "Chat Completions"}
+FORMAT_NAMES = {RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages", CHAT: "Chat Completions",
+               GROK_BUILD: "Grok Build (ACP)"}
 _OTHER_URL_IMAGE = "[harness] an image that was not inline data was left out when the transcript changed format"
 _ANTHROPIC_TOOL_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
@@ -2197,9 +2238,9 @@ def convert(items: list[dict[str, Any]], src: str, dst: str) -> list[dict[str, A
     if src == dst and src in PROVIDERS:
         return items
     to_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_responses,
-               CHAT: chat_to_responses, COPILOT: chat_to_responses}.get(src)
+               CHAT: chat_to_responses, COPILOT: chat_to_responses, GROK_BUILD: chat_to_responses}.get(src)
     from_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_anthropic,
-                 CHAT: responses_to_chat, COPILOT: responses_to_chat}.get(dst)
+                 CHAT: responses_to_chat, COPILOT: responses_to_chat, GROK_BUILD: responses_to_chat}.get(dst)
     return from_resp(to_resp(items)) if to_resp and from_resp else None
 
 def get(name: str | None) -> Any:

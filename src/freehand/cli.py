@@ -391,6 +391,16 @@ def cmd_models(args: argparse.Namespace) -> int:
         for model in result["models"]:
             print(model["slug"])
         return 0
+    if name == providers.GROK_BUILD:
+        from freehand.runtime import grok
+        try:
+            names = grok.list_models()
+        except grok.GrokError as exc:
+            print(f"Could not list Grok Build models: {exc}", file=sys.stderr)
+            return 1
+        for model in names:
+            print(model)
+        return 0
     prov = providers.get(name)
     mine = (settings.get("provider") or providers.RESPONSES) == name     # api_base and the key variable are its own
     base = str((gw or {}).get("api_base") or (mine and settings.get("api_base")) or prov.api_base)
